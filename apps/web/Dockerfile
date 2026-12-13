@@ -7,11 +7,11 @@ ENV NEXT_PUBLIC_API_URL=$NEXT_PUBLIC_API_URL
 ENV NEXT_TELEMETRY_DISABLED=1
 ENV NODE_OPTIONS="--max-old-space-size=2048"
 
-COPY package.json package-lock.json* ./
+COPY package.json ./
 COPY apps/api/package.json ./apps/api/
 COPY apps/web/package.json ./apps/web/
 COPY apps/worker/package.json ./apps/worker/
-RUN npm ci --workspace=@aikodx/web --include-workspace-root=false
+RUN npm install --workspace=@aikodx/web --include-workspace-root=false --no-audit --no-fund
 
 COPY apps/web ./apps/web
 RUN npm --workspace=@aikodx/web run build
