@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 600">
+  <defs>
+    <linearGradient id="g7" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#334155"/>
+      <stop offset="60%" stop-color="#1E293B"/>
+      <stop offset="100%" stop-color="#0B1426"/>
+    </linearGradient>
+  </defs>
+  <rect width="480" height="600" fill="url(#g7)"/>
+  <rect x="90" y="90" width="300" height="340" rx="18" fill="none" stroke="#94A3B8" stroke-width="2" opacity="0.45"/>
+  <circle cx="240" cy="260" r="85" fill="#0EA5E9" opacity="0.28"/>
+  <circle cx="240" cy="260" r="45" fill="#F8FAFC" opacity="0.75"/>
+  <text x="28" y="556" fill="#E2E8F0" font-family="system-ui,sans-serif" font-size="18" font-weight="600" letter-spacing="2">07 · STUDIO MONOLITH</text>
+</svg>

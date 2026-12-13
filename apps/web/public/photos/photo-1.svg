@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 600">
+  <defs>
+    <linearGradient id="g1" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0B1426"/>
+      <stop offset="55%" stop-color="#1E3A5F"/>
+      <stop offset="100%" stop-color="#38BDF8"/>
+    </linearGradient>
+  </defs>
+  <rect width="480" height="600" fill="url(#g1)"/>
+  <circle cx="340" cy="150" r="68" fill="#E0F2FE" opacity="0.85"/>
+  <path d="M0 430 L150 280 L280 390 L380 310 L480 410 L480 600 L0 600 Z" fill="#0F172A" opacity="0.72"/>
+  <path d="M0 490 L190 360 L340 460 L480 380 L480 600 L0 600 Z" fill="#090F1C" opacity="0.92"/>
+  <text x="28" y="556" fill="#E2E8F0" font-family="system-ui,sans-serif" font-size="18" font-weight="600" letter-spacing="2">01 · ALPINE DUSK</text>
+</svg>

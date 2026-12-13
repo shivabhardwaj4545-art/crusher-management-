@@ -1,0 +1,96 @@
+import { MiddlewareConsumer, Module, NestModule } from "@nestjs/common";
+import { APP_GUARD } from "@nestjs/core";
+import { ThrottlerGuard, ThrottlerModule } from "@nestjs/throttler";
+import { ApprovalsController } from "./approvals/approvals.controller";
+import { ApprovalsService } from "./approvals/approvals.service";
+import { AuthController } from "./auth/auth.controller";
+import { AuthGuard } from "./auth/auth.guard";
+import { AuthService } from "./auth/auth.service";
+import { CsrfGuard } from "./auth/csrf.guard";
+import { RequestIdMiddleware } from "./common/middleware/request-id.middleware";
+import { CrusherController } from "./crusher/crusher.controller";
+import { CrusherService } from "./crusher/crusher.service";
+import { DocumentsController } from "./documents/documents.controller";
+import { DocumentsService } from "./documents/documents.service";
+import { FinanceController } from "./finance/finance.controller";
+import { FinanceService } from "./finance/finance.service";
+import { FleetController } from "./fleet/fleet.controller";
+import { FleetService } from "./fleet/fleet.service";
+import { HealthController } from "./health/health.controller";
+import { HrController } from "./hr/hr.controller";
+import { HrService } from "./hr/hr.service";
+import { OperationsController } from "./operations/operations.controller";
+import { NotificationsController } from "./notifications/notifications.controller";
+import { InventoryController } from "./inventory/inventory.controller";
+import { InventoryService } from "./inventory/inventory.service";
+import { OutboxService } from "./outbox/outbox.service";
+import { PrismaService } from "./prisma/prisma.service";
+import { ProcurementController } from "./procurement/procurement.controller";
+import { ProcurementService } from "./procurement/procurement.service";
+import { ProjectsController } from "./projects/projects.controller";
+import { ProjectsService } from "./projects/projects.service";
+import { PermissionsGuard } from "./rbac/permissions.guard";
+import { RealtimeGateway } from "./realtime/realtime.gateway";
+import { RedisService } from "./redis/redis.service";
+import { SearchReportsController } from "./reports/search-reports.controller";
+import { DashboardController } from "./reports/dashboard.controller";
+import { TransfersController } from "./transfers/transfers.controller";
+import { TransfersService } from "./transfers/transfers.service";
+
+@Module({
+  imports: [
+    ThrottlerModule.forRoot([
+      {
+        ttl: Number(process.env.THROTTLE_API_TTL_MS ?? 60_000),
+        limit: Number(process.env.THROTTLE_API_LIMIT ?? 120),
+      },
+    ]),
+  ],
+  controllers: [
+    HealthController,
+    AuthController,
+    DocumentsController,
+    InventoryController,
+    ProjectsController,
+    TransfersController,
+    CrusherController,
+    ProcurementController,
+    FinanceController,
+    ApprovalsController,
+    FleetController,
+    HrController,
+    SearchReportsController,
+    OperationsController,
+    DashboardController,
+    NotificationsController,
+  ],
+  providers: [
+    PrismaService,
+    RedisService,
+    AuthService,
+    AuthGuard,
+    CsrfGuard,
+    PermissionsGuard,
+    RealtimeGateway,
+    OutboxService,
+    DocumentsService,
+    InventoryService,
+    ProjectsService,
+    TransfersService,
+    CrusherService,
+    ProcurementService,
+    FinanceService,
+    ApprovalsService,
+    FleetService,
+    HrService,
+    {
+      provide: APP_GUARD,
+      useClass: ThrottlerGuard,
+    },
+  ],
+})
+export class AppModule implements NestModule {
+  configure(consumer: MiddlewareConsumer) {
+    consumer.apply(RequestIdMiddleware).forRoutes("*");
+  }
+}

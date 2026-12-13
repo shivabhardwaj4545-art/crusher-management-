@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 600">
+  <defs>
+    <linearGradient id="g5" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#0B1426"/>
+      <stop offset="45%" stop-color="#0369A1"/>
+      <stop offset="100%" stop-color="#BAE6FD"/>
+    </linearGradient>
+  </defs>
+  <rect width="480" height="600" fill="url(#g5)"/>
+  <path d="M0 360 Q140 310 260 360 T480 350 L480 600 L0 600 Z" fill="#0F172A" opacity="0.65"/>
+  <path d="M0 440 Q180 390 320 450 T480 430 L480 600 L0 600 Z" fill="#090F1C" opacity="0.9"/>
+  <circle cx="130" cy="150" r="42" fill="#FFFFFF" opacity="0.9"/>
+  <text x="28" y="556" fill="#E2E8F0" font-family="system-ui,sans-serif" font-size="18" font-weight="600" letter-spacing="2">05 · COASTAL HORIZON</text>
+</svg>

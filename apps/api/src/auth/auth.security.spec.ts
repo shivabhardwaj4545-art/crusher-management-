@@ -1,0 +1,181 @@
+import {
+  ExecutionContext,
+  ForbiddenException,
+  UnauthorizedException,
+} from "@nestjs/common";
+import { Reflector } from "@nestjs/core";
+import jwt from "jsonwebtoken";
+import { describe, expect, it, vi } from "vitest";
+import { AuthGuard } from "./auth.guard";
+import { AuthService } from "./auth.service";
+import { CsrfGuard } from "./csrf.guard";
+import { generateTotpCode, generateTotpSecret, verifyTotpCode } from "./totp";
+import { PermissionsGuard } from "../rbac/permissions.guard";
+import { RedisService } from "../redis/redis.service";
+
+function mockHttpContext(req: Record<string, unknown>): ExecutionContext {
+  return {
+    switchToHttp: () => ({
+      getRequest: () => req,
+      getResponse: () => ({}),
+    }),
+    getHandler: () => (() => {}),
+    getClass: () => class {},
+  } as unknown as ExecutionContext;
+}
+
+describe("Phase 1 Security Controls", () => {
+  it("AuthGuard rejects requests without token (auth bypass blocked)", async () => {
+    const redis = { get: vi.fn().mockResolvedValue(null) } as unknown as RedisService;
+    const guard = new AuthGuard(redis);
+
+    await expect(
+      guard.canActivate(mockHttpContext({ cookies: {}, headers: {} }))
+    ).rejects.toThrow(UnauthorizedException);
+  });
+
+  it("AuthGuard rejects revoked sessions in Redis", async () => {
+    process.env.JWT_ACCESS_SECRET = "test-secret-key-min-32-chars-long";
+    const token = jwt.sign(
+      {
+        userId: "u1",
+        organizationId: "org1",
+        email: "a@b.com",
+        jti: "revoked-jti",
+        sessionId: "s1",
+      },
+      process.env.JWT_ACCESS_SECRET
+    );
+
+    const redis = { get: vi.fn().mockResolvedValue("1") } as unknown as RedisService;
+    const guard = new AuthGuard(redis);
+
+    await expect(
+      guard.canActivate(
+        mockHttpContext({ cookies: { aikodx_access: token }, headers: {} })
+      )
+    ).rejects.toThrow("Session has been revoked");
+  });
+
+  it("CsrfGuard blocks cookie-authenticated POST without matching X-CSRF-Token", () => {
+    const guard = new CsrfGuard();
+    expect(() =>
+      guard.canActivate(
+        mockHttpContext({
+          method: "POST",
+          cookies: { aikodx_access: "abc", aikodx_csrf: "csrf-token-12345678" },
+          headers: {},
+        })
+      )
+    ).toThrow(ForbiddenException);
+
+    expect(
+      guard.canActivate(
+        mockHttpContext({
+          method: "POST",
+          cookies: { aikodx_access: "abc", aikodx_csrf: "csrf-token-12345678" },
+          headers: {
+            "x-csrf-token": "csrf-token-12345678",
+            origin: "http://localhost:3000",
+          },
+        })
+      )
+    ).toBe(true);
+  });
+
+  it("PermissionsGuard blocks missing permissions and allows exact/wildcard", async () => {
+    const reflector = {
+      getAllAndOverride: () => ({ resource: "sessions", action: "manage" }),
+    } as unknown as Reflector;
+
+    const redis = {
+      get: vi.fn().mockResolvedValue(JSON.stringify(["sessions:read"])),
+      set: vi.fn(),
+    } as unknown as RedisService;
+
+    const guard = new PermissionsGuard(reflector, {} as never, redis);
+
+    await expect(
+      guard.canActivate(
+        mockHttpContext({
+          user: { userId: "u1", organizationId: "org1" },
+        })
+      )
+    ).rejects.toThrow(ForbiddenException);
+
+    const redisWildcard = {
+      get: vi.fn().mockResolvedValue(JSON.stringify(["*:*"])),
+      set: vi.fn(),
+    } as unknown as RedisService;
+
+    const ownerGuard = new PermissionsGuard(
+      reflector,
+      {} as never,
+      redisWildcard
+    );
+    await expect(
+      ownerGuard.canActivate(
+        mockHttpContext({
+          user: { userId: "u1", organizationId: "org1" },
+        })
+      )
+    ).resolves.toBe(true);
+  });
+
+  it("AuthService.refresh revokes entire session family on token reuse", async () => {
+    process.env.JWT_REFRESH_SECRET = "test-refresh-secret-min-32-chars";
+    const refreshToken = jwt.sign(
+      {
+        userId: "u1",
+        organizationId: "org1",
+        familyId: "fam-1",
+        jti: "jti-used",
+      },
+      process.env.JWT_REFRESH_SECRET
+    );
+
+    const updateMany = vi.fn().mockResolvedValue({ count: 2 });
+    const findMany = vi.fn().mockResolvedValue([{ jti: "jti-active" }]);
+    const prisma = {
+      runInTenantTransaction: vi.fn(async (_orgId, fn) =>
+        fn({
+          userSession: {
+            findUnique: vi.fn().mockResolvedValue({
+              id: "s1",
+              userId: "u1",
+              organizationId: "org1",
+              familyId: "fam-1",
+              jti: "jti-used",
+              revokedAt: new Date(), // already rotated -> reuse!
+              tokenHash: "mismatch",
+              expiresAt: new Date(Date.now() + 60_000),
+            }),
+            findMany,
+            updateMany,
+          },
+        })
+      ),
+    };
+
+    const redis = { set: vi.fn() } as unknown as RedisService;
+    const service = new AuthService(prisma as never, redis);
+
+    await expect(service.refresh(refreshToken, {})).rejects.toThrow(
+      "Refresh token reuse detected"
+    );
+    expect(updateMany).toHaveBeenCalled();
+    expect(redis.set).toHaveBeenCalledWith(
+      "sess:revoked:jti-active",
+      "1",
+      expect.any(Number)
+    );
+  });
+
+  it("TOTP MFA generates and verifies 6-digit codes", () => {
+    const secret = generateTotpSecret();
+    const step = Math.floor(Date.now() / 1000 / 30);
+    const code = generateTotpCode(secret, step);
+    expect(verifyTotpCode(secret, code)).toBe(true);
+    expect(verifyTotpCode(secret, "000000")).toBe(false);
+  });
+});
