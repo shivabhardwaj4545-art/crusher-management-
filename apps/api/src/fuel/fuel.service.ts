@@ -1,0 +1,648 @@
+import {
+  BadRequestException,
+  ConflictException,
+  Injectable,
+  NotFoundException,
+} from "@nestjs/common";
+import { Prisma } from "@prisma/client";
+import { OutboxService } from "../outbox/outbox.service";
+import { PrismaService } from "../prisma/prisma.service";
+import { REALTIME_EVENTS } from "../realtime/events";
+
+function dec(v: string | number | Prisma.Decimal | undefined | null): Prisma.Decimal {
+  if (v === undefined || v === null || v === "") return new Prisma.Decimal(0);
+  return new Prisma.Decimal(v);
+}
+
+@Injectable()
+export class FuelService {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly outbox: OutboxService
+  ) {}
+
+  async getFuelDashboard(organizationId: string) {
+    return this.prisma.runInTenantTransaction(organizationId, async (tx) => {
+      const todayStr = new Date().toISOString().slice(0, 10);
+      const monthPrefix = todayStr.slice(0, 7);
+
+      const [tanks, purchases, issues, returns, reconciliations, trips, logs] =
+        await Promise.all([
+          tx.fuelTank.findMany({
+            where: { organizationId },
+            include: { crusherPlant: { select: { code: true, name: true } } },
+            orderBy: { code: "asc" },
+          }),
+          tx.fuelPurchase.findMany({
+            where: { organizationId },
+            include: {
+              tank: { select: { code: true, name: true } },
+              vehicle: { select: { registrationNo: true } },
+              machinery: { select: { code: true, name: true } },
+            },
+            orderBy: [{ purchaseDate: "desc" }, { createdAt: "desc" }],
+            take: 100,
+          }),
+          tx.fuelIssue.findMany({
+            where: { organizationId },
+            include: {
+              tank: { select: { code: true, name: true } },
+              vehicle: { select: { id: true, registrationNo: true } },
+              machinery: { select: { id: true, code: true, name: true, category: true } },
+              trip: { select: { tripNumber: true, distanceTravelled: true } },
+            },
+            orderBy: { issuedAt: "desc" },
+            take: 150,
+          }),
+          tx.fuelReturn.findMany({
+            where: { organizationId },
+            include: { tank: { select: { code: true, name: true } } },
+            orderBy: { returnedAt: "desc" },
+            take: 50,
+          }),
+          tx.fuelReconciliation.findMany({
+            where: { organizationId },
+            include: { tank: { select: { code: true, name: true } } },
+            orderBy: { reconcileDate: "desc" },
+            take: 50,
+          }),
+          tx.vehicleTrip.findMany({
+            where: { organizationId, status: "COMPLETED" },
+            select: {
+              vehicleId: true,
+              vehicleNumber: true,
+              distanceTravelled: true,
+              fuelIssuedLitres: true,
+              actualFuelConsumedLitres: true,
+            },
+          }),
+          tx.machineryRunningLog.findMany({
+            where: { organizationId },
+            select: {
+              machineryId: true,
+              totalRunningHours: true,
+              dieselIssuedLitres: true,
+              actualDieselConsumed: true,
+            },
+          }),
+        ]);
+
+      const todayPurchases = purchases.filter(
+        (p) => p.purchaseDate.toISOString().slice(0, 10) === todayStr
+      );
+      const monthPurchases = purchases.filter(
+        (p) => p.purchaseDate.toISOString().slice(0, 7) === monthPrefix
+      );
+      const todayIssues = issues.filter(
+        (i) => i.issuedAt.toISOString().slice(0, 10) === todayStr
+      );
+
+      const openingBalance = tanks.reduce(
+        (s, t) => s.plus(t.openingBalance),
+        new Prisma.Decimal(0)
+      );
+      const availableStock = tanks.reduce(
+        (s, t) => s.plus(t.currentBalance),
+        new Prisma.Decimal(0)
+      );
+      const purchasedToday = todayPurchases.reduce(
+        (s, p) => s.plus(p.quantityLitres),
+        new Prisma.Decimal(0)
+      );
+      const issuedToday = todayIssues.reduce(
+        (s, i) => s.plus(i.quantityLitres),
+        new Prisma.Decimal(0)
+      );
+      const returnedTotal = returns.reduce(
+        (s, r) => s.plus(r.quantityLitres),
+        new Prisma.Decimal(0)
+      );
+      const actualConsumedTotal = issues.reduce(
+        (s, i) => s.plus(i.actualConsumed ?? 0),
+        new Prisma.Decimal(0)
+      );
+      const dailySpend = todayPurchases.reduce(
+        (s, p) => s.plus(p.totalCost),
+        new Prisma.Decimal(0)
+      );
+      const monthlySpend = monthPurchases.reduce(
+        (s, p) => s.plus(p.totalCost),
+        new Prisma.Decimal(0)
+      );
+
+      // Vehicle-wise efficiency & consumption summary
+      const vehicleMap = new Map<
+        string,
+        {
+          vehicleNumber: string;
+          issuedLitres: number;
+          actualConsumedLitres: number;
+          distanceKm: number;
+          tripCount: number;
+          costRs: number;
+        }
+      >();
+      for (const iss of issues) {
+        if (!iss.vehicle) continue;
+        const key = iss.vehicle.registrationNo;
+        const cur = vehicleMap.get(key) ?? {
+          vehicleNumber: key,
+          issuedLitres: 0,
+          actualConsumedLitres: 0,
+          distanceKm: 0,
+          tripCount: 0,
+          costRs: 0,
+        };
+        cur.issuedLitres += Number(iss.quantityLitres);
+        cur.actualConsumedLitres += Number(iss.actualConsumed ?? 0);
+        cur.costRs += Number(iss.estimatedCost);
+        vehicleMap.set(key, cur);
+      }
+      for (const tr of trips) {
+        const cur = vehicleMap.get(tr.vehicleNumber) ?? {
+          vehicleNumber: tr.vehicleNumber,
+          issuedLitres: 0,
+          actualConsumedLitres: 0,
+          distanceKm: 0,
+          tripCount: 0,
+          costRs: 0,
+        };
+        cur.distanceKm += Number(tr.distanceTravelled ?? 0);
+        cur.tripCount += 1;
+        vehicleMap.set(tr.vehicleNumber, cur);
+      }
+
+      const vehicleEfficiency = Array.from(vehicleMap.values()).map((v) => {
+        const usedBasis = v.actualConsumedLitres > 0 ? v.actualConsumedLitres : v.issuedLitres;
+        const mileageKmPerL = usedBasis > 0 && v.distanceKm > 0 ? v.distanceKm / usedBasis : null;
+        return {
+          ...v,
+          isEstimatedMileage: v.actualConsumedLitres === 0 && v.issuedLitres > 0,
+          mileageKmPerL: mileageKmPerL !== null ? Number(mileageKmPerL.toFixed(2)) : null,
+          costPerTrip: v.tripCount > 0 ? Number((v.costRs / v.tripCount).toFixed(2)) : null,
+          costPerKm: v.distanceKm > 0 ? Number((v.costRs / v.distanceKm).toFixed(2)) : null,
+        };
+      });
+
+      // Machinery-wise consumption summary
+      const machMap = new Map<
+        string,
+        {
+          code: string;
+          name: string;
+          category: string;
+          issuedLitres: number;
+          actualConsumedLitres: number;
+          runningHours: number;
+        }
+      >();
+      for (const iss of issues) {
+        if (!iss.machinery) continue;
+        const cur = machMap.get(iss.machinery.id) ?? {
+          code: iss.machinery.code,
+          name: iss.machinery.name,
+          category: iss.machinery.category,
+          issuedLitres: 0,
+          actualConsumedLitres: 0,
+          runningHours: 0,
+        };
+        cur.issuedLitres += Number(iss.quantityLitres);
+        cur.actualConsumedLitres += Number(iss.actualConsumed ?? 0);
+        machMap.set(iss.machinery.id, cur);
+      }
+      for (const lg of logs) {
+        const cur = machMap.get(lg.machineryId);
+        if (cur) {
+          cur.runningHours += Number(lg.totalRunningHours);
+        }
+      }
+      const machineryConsumption = Array.from(machMap.values()).map((m) => {
+        const basis = m.actualConsumedLitres > 0 ? m.actualConsumedLitres : m.issuedLitres;
+        return {
+          ...m,
+          litresPerHour:
+            m.runningHours > 0 ? Number((basis / m.runningHours).toFixed(2)) : null,
+          isEstimatedRate: m.actualConsumedLitres === 0 && m.issuedLitres > 0,
+        };
+      });
+
+      return {
+        summary: {
+          openingBalance: openingBalance.toFixed(2),
+          purchasedToday: purchasedToday.toFixed(2),
+          issuedToday: issuedToday.toFixed(2),
+          returnedTotal: returnedTotal.toFixed(2),
+          actualConsumedTotal: actualConsumedTotal.toFixed(2),
+          availableStock: availableStock.toFixed(2),
+          dailySpend: dailySpend.toFixed(2),
+          monthlySpend: monthlySpend.toFixed(2),
+          lowTanksCount: tanks.filter((t) =>
+            new Prisma.Decimal(t.currentBalance).lte(t.minStockThreshold)
+          ).length,
+          abnormalIssuesCount: issues.filter((i) => i.abnormalFlag).length,
+        },
+        tanks,
+        purchases,
+        issues,
+        returns,
+        reconciliations,
+        vehicleEfficiency,
+        machineryConsumption,
+      };
+    });
+  }
+
+  async createTank(
+    organizationId: string,
+    input: {
+      crusherPlantId?: string;
+      code: string;
+      name: string;
+      location?: string;
+      fuelType?: string;
+      capacityLitres: string;
+      openingBalance?: string;
+      minStockThreshold?: string;
+    }
+  ) {
+    const capacity = dec(input.capacityLitres);
+    const opening = dec(input.openingBalance);
+    if (capacity.lte(0)) throw new BadRequestException("Tank capacity must be positive");
+    if (opening.lt(0) || opening.gt(capacity)) {
+      throw new BadRequestException("Opening balance must be between 0 and capacity");
+    }
+
+    const code = input.code.trim().toUpperCase();
+    return this.prisma.runInTenantTransaction(organizationId, async (tx) => {
+      const exists = await tx.fuelTank.findUnique({
+        where: { organizationId_code: { organizationId, code } },
+        select: { id: true },
+      });
+      if (exists) throw new ConflictException(`Fuel tank ${code} already exists`);
+
+      return tx.fuelTank.create({
+        data: {
+          organizationId,
+          crusherPlantId: input.crusherPlantId || null,
+          code,
+          name: input.name.trim(),
+          location: input.location?.trim() || null,
+          fuelType: input.fuelType || "HSD_DIESEL",
+          capacityLitres: capacity,
+          openingBalance: opening,
+          currentBalance: opening,
+          minStockThreshold: dec(input.minStockThreshold || "200"),
+        },
+      });
+    });
+  }
+
+  async recordFuelPurchase(
+    organizationId: string,
+    userId: string,
+    input: {
+      purchaseMode: "BULK_TANK" | "DIRECT_PUMP" | "DIRECT_VEHICLE" | "DIRECT_MACHINERY";
+      tankId?: string;
+      vehicleId?: string;
+      machineryId?: string;
+      supplierName: string;
+      fuelType?: string;
+      purchaseDate: string;
+      quantityLitres: string;
+      ratePerLitre: string;
+      invoiceNumber?: string;
+      paymentStatus?: string;
+      remarks?: string;
+      idempotencyKey?: string;
+    }
+  ) {
+    const qty = dec(input.quantityLitres);
+    const rate = dec(input.ratePerLitre);
+    if (qty.lte(0) || rate.lte(0)) {
+      throw new BadRequestException("Fuel quantity and rate must be positive");
+    }
+    if (input.purchaseMode === "BULK_TANK" && !input.tankId) {
+      throw new BadRequestException("BULK_TANK purchase requires tankId");
+    }
+
+    const totalCost = qty.mul(rate).toDecimalPlaces(2);
+
+    return this.prisma.runInTenantTransaction(organizationId, async (tx) => {
+      if (input.idempotencyKey) {
+        const dup = await tx.fuelPurchase.findFirst({
+          where: { organizationId, idempotencyKey: input.idempotencyKey },
+        });
+        if (dup) return dup;
+      }
+
+      if (input.tankId) {
+        const tankRows = await tx.$queryRaw<
+          Array<{ id: string; current_balance: Prisma.Decimal; capacity_litres: Prisma.Decimal }>
+        >`
+          SELECT id, current_balance, capacity_litres
+          FROM fuel_tanks
+          WHERE id = ${input.tankId}::uuid
+            AND organization_id = ${organizationId}::uuid
+          FOR UPDATE
+        `;
+        if (tankRows.length === 0) throw new NotFoundException("Fuel tank not found");
+
+        const nextBal = new Prisma.Decimal(tankRows[0].current_balance).plus(qty);
+        await tx.fuelTank.update({
+          where: { id: input.tankId },
+          data: { currentBalance: nextBal, version: { increment: 1 } },
+        });
+      }
+
+      const purchaseNumber = `FP-${Date.now().toString().slice(-6)}-${Math.floor(
+        10 + Math.random() * 89
+      )}`;
+
+      const created = await tx.fuelPurchase.create({
+        data: {
+          organizationId,
+          purchaseNumber,
+          purchaseMode: input.purchaseMode,
+          tankId: input.tankId || null,
+          vehicleId: input.vehicleId || null,
+          machineryId: input.machineryId || null,
+          supplierName: input.supplierName.trim(),
+          fuelType: input.fuelType || "HSD_DIESEL",
+          purchaseDate: new Date(input.purchaseDate),
+          quantityLitres: qty,
+          ratePerLitre: rate,
+          totalCost,
+          invoiceNumber: input.invoiceNumber?.trim() || null,
+          paymentStatus: input.paymentStatus || "PAID",
+          remarks: input.remarks?.trim() || null,
+          idempotencyKey: input.idempotencyKey || null,
+          createdById: userId,
+        },
+      });
+
+      await tx.auditLog.create({
+        data: {
+          organizationId,
+          actorId: userId,
+          action: "crusher.fuel.purchased",
+          resource: "fuel_purchases",
+          resourceId: created.id,
+          metadata: {
+            purchaseMode: created.purchaseMode,
+            quantityLitres: qty.toFixed(2),
+            totalCost: totalCost.toFixed(2),
+          },
+        },
+      });
+
+      return created;
+    });
+  }
+
+  async issueFuel(
+    organizationId: string,
+    userId: string,
+    input: {
+      tankId: string;
+      targetType: "VEHICLE" | "MACHINERY";
+      vehicleId?: string;
+      machineryId?: string;
+      tripId?: string;
+      operatorOrDriver?: string;
+      quantityLitres: string;
+      actualConsumed?: string;
+      odometerReading?: string;
+      hourMeterReading?: string;
+      ratePerLitreEstimate?: string;
+      abnormalThresholdLitres?: string;
+      remarks?: string;
+      idempotencyKey?: string;
+    }
+  ) {
+    const qty = dec(input.quantityLitres);
+    if (qty.lte(0)) {
+      throw new BadRequestException("Issued fuel quantity must be positive");
+    }
+    if (input.targetType === "VEHICLE" && !input.vehicleId) {
+      throw new BadRequestException("VEHICLE fuel issue requires vehicleId");
+    }
+    if (input.targetType === "MACHINERY" && !input.machineryId) {
+      throw new BadRequestException("MACHINERY fuel issue requires machineryId");
+    }
+
+    const result = await this.prisma.runInTenantTransaction(
+      organizationId,
+      async (tx) => {
+        if (input.idempotencyKey) {
+          const dup = await tx.fuelIssue.findFirst({
+            where: { organizationId, idempotencyKey: input.idempotencyKey },
+          });
+          if (dup) return { issue: dup, outboxIds: [] as string[], deduplicated: true };
+        }
+
+        const tankRows = await tx.$queryRaw<
+          Array<{
+            id: string;
+            code: string;
+            current_balance: Prisma.Decimal;
+            min_stock_threshold: Prisma.Decimal;
+          }>
+        >`
+          SELECT id, code, current_balance, min_stock_threshold
+          FROM fuel_tanks
+          WHERE id = ${input.tankId}::uuid
+            AND organization_id = ${organizationId}::uuid
+          FOR UPDATE
+        `;
+        if (tankRows.length === 0) throw new NotFoundException("Fuel tank not found");
+
+        const currentBal = new Prisma.Decimal(tankRows[0].current_balance);
+        const nextBal = currentBal.minus(qty);
+        if (nextBal.isNegative()) {
+          throw new ConflictException(
+            `Insufficient fuel in tank ${tankRows[0].code}: available ${currentBal.toFixed(
+              2
+            )}L, requested ${qty.toFixed(2)}L`
+          );
+        }
+
+        await tx.fuelTank.update({
+          where: { id: input.tankId },
+          data: { currentBalance: nextBal, version: { increment: 1 } },
+        });
+
+        const threshold = dec(input.abnormalThresholdLitres || "300");
+        const abnormalFlag = qty.gt(threshold);
+        const rateEst = dec(input.ratePerLitreEstimate || "91.50");
+        const estimatedCost = qty.mul(rateEst).toDecimalPlaces(2);
+
+        const issueNumber = `FI-${Date.now().toString().slice(-6)}-${Math.floor(
+          10 + Math.random() * 89
+        )}`;
+
+        const issue = await tx.fuelIssue.create({
+          data: {
+            organizationId,
+            issueNumber,
+            tankId: input.tankId,
+            targetType: input.targetType,
+            vehicleId: input.vehicleId || null,
+            machineryId: input.machineryId || null,
+            tripId: input.tripId || null,
+            operatorOrDriver: input.operatorOrDriver?.trim() || null,
+            quantityLitres: qty,
+            actualConsumed: input.actualConsumed ? dec(input.actualConsumed) : null,
+            odometerReading: input.odometerReading ? dec(input.odometerReading) : null,
+            hourMeterReading: input.hourMeterReading ? dec(input.hourMeterReading) : null,
+            estimatedCost,
+            abnormalFlag,
+            remarks: input.remarks?.trim() || null,
+            idempotencyKey: input.idempotencyKey || null,
+            issuedById: userId,
+          },
+        });
+
+        const outboxIds: string[] = [];
+        if (nextBal.lte(new Prisma.Decimal(tankRows[0].min_stock_threshold))) {
+          outboxIds.push(
+            await this.outbox.enqueueInTx(
+              tx,
+              organizationId,
+              REALTIME_EVENTS.INVENTORY_LOW_STOCK,
+              `org:${organizationId}`,
+              { tankId: input.tankId, code: tankRows[0].code, balanceAfter: nextBal.toFixed(2) }
+            )
+          );
+        }
+
+        await tx.auditLog.create({
+          data: {
+            organizationId,
+            actorId: userId,
+            action: "crusher.fuel.issued",
+            resource: "fuel_issues",
+            resourceId: issue.id,
+            metadata: {
+              tankCode: tankRows[0].code,
+              quantityLitres: qty.toFixed(2),
+              balanceAfter: nextBal.toFixed(2),
+              abnormalFlag,
+            },
+          },
+        });
+
+        return { issue, outboxIds, deduplicated: false };
+      }
+    );
+
+    if (!result.deduplicated && result.outboxIds.length > 0) {
+      await this.outbox.publishAfterCommit(organizationId, result.outboxIds);
+    }
+    return result.issue;
+  }
+
+  async returnFuel(
+    organizationId: string,
+    userId: string,
+    input: { tankId: string; quantityLitres: string; reason: string }
+  ) {
+    const qty = dec(input.quantityLitres);
+    if (qty.lte(0)) throw new BadRequestException("Return quantity must be positive");
+
+    return this.prisma.runInTenantTransaction(organizationId, async (tx) => {
+      const tankRows = await tx.$queryRaw<
+        Array<{ id: string; current_balance: Prisma.Decimal }>
+      >`
+        SELECT id, current_balance
+        FROM fuel_tanks
+        WHERE id = ${input.tankId}::uuid
+          AND organization_id = ${organizationId}::uuid
+        FOR UPDATE
+      `;
+      if (tankRows.length === 0) throw new NotFoundException("Fuel tank not found");
+
+      const nextBal = new Prisma.Decimal(tankRows[0].current_balance).plus(qty);
+      await tx.fuelTank.update({
+        where: { id: input.tankId },
+        data: { currentBalance: nextBal, version: { increment: 1 } },
+      });
+
+      return tx.fuelReturn.create({
+        data: {
+          organizationId,
+          tankId: input.tankId,
+          quantityLitres: qty,
+          reason: input.reason.trim(),
+          recordedById: userId,
+        },
+      });
+    });
+  }
+
+  async reconcileTank(
+    organizationId: string,
+    userId: string,
+    input: {
+      tankId: string;
+      reconcileDate: string;
+      physicalLitres: string;
+      reason: string;
+    }
+  ) {
+    const physical = dec(input.physicalLitres);
+    if (physical.lt(0)) {
+      throw new BadRequestException("Physical fuel measurement cannot be negative");
+    }
+
+    return this.prisma.runInTenantTransaction(organizationId, async (tx) => {
+      const tankRows = await tx.$queryRaw<
+        Array<{ id: string; current_balance: Prisma.Decimal }>
+      >`
+        SELECT id, current_balance
+        FROM fuel_tanks
+        WHERE id = ${input.tankId}::uuid
+          AND organization_id = ${organizationId}::uuid
+        FOR UPDATE
+      `;
+      if (tankRows.length === 0) throw new NotFoundException("Fuel tank not found");
+
+      const book = new Prisma.Decimal(tankRows[0].current_balance);
+      const discrepancy = physical.minus(book);
+
+      await tx.fuelTank.update({
+        where: { id: input.tankId },
+        data: { currentBalance: physical, version: { increment: 1 } },
+      });
+
+      const rec = await tx.fuelReconciliation.create({
+        data: {
+          organizationId,
+          tankId: input.tankId,
+          reconcileDate: new Date(input.reconcileDate),
+          bookStockLitres: book,
+          physicalLitres: physical,
+          discrepancyLitres: discrepancy,
+          reason: input.reason.trim(),
+          recordedById: userId,
+        },
+      });
+
+      await tx.auditLog.create({
+        data: {
+          organizationId,
+          actorId: userId,
+          action: "crusher.fuel.reconciled",
+          resource: "fuel_reconciliations",
+          resourceId: rec.id,
+          metadata: {
+            book: book.toFixed(2),
+            physical: physical.toFixed(2),
+            discrepancy: discrepancy.toFixed(2),
+          },
+        },
+      });
+
+      return rec;
+    });
+  }
+}

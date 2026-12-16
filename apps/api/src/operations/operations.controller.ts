@@ -3,6 +3,9 @@ import {
   Controller,
   Get,
   Header,
+  NotFoundException,
+  Param,
+  Patch,
   Post,
   Query,
   Req,
@@ -10,11 +13,14 @@ import {
 } from "@nestjs/common";
 import { Prisma } from "@prisma/client";
 import {
+  IsArray,
   IsBoolean,
   IsDateString,
+  IsInt,
   IsNumberString,
   IsOptional,
   IsString,
+  Min,
 } from "class-validator";
 import { Request } from "express";
 import { AuthenticatedUser, AuthGuard } from "../auth/auth.guard";
@@ -30,6 +36,14 @@ class CreatePartyDto {
   @IsString()
   name!: string;
 
+  @IsOptional()
+  @IsString()
+  businessName?: string;
+
+  @IsOptional()
+  @IsString()
+  partyCategory?: string;
+
   @IsBoolean()
   isCustomer!: boolean;
 
@@ -42,7 +56,101 @@ class CreatePartyDto {
 
   @IsOptional()
   @IsString()
+  email?: string;
+
+  @IsOptional()
+  @IsString()
+  billingAddress?: string;
+
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  deliveryAddresses?: string[];
+
+  @IsOptional()
+  @IsString()
   gstin?: string;
+
+  @IsOptional()
+  @IsString()
+  pan?: string;
+
+  @IsOptional()
+  @IsNumberString()
+  creditLimit?: string;
+
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  paymentTermsDays?: number;
+
+  @IsOptional()
+  @IsNumberString()
+  openingBalance?: string;
+
+  @IsOptional()
+  @IsString()
+  salespersonName?: string;
+}
+
+class UpdatePartyDto {
+  @IsOptional()
+  @IsString()
+  name?: string;
+
+  @IsOptional()
+  @IsString()
+  businessName?: string | null;
+
+  @IsOptional()
+  @IsString()
+  partyCategory?: string;
+
+  @IsOptional()
+  @IsString()
+  phone?: string | null;
+
+  @IsOptional()
+  @IsString()
+  email?: string | null;
+
+  @IsOptional()
+  @IsString()
+  billingAddress?: string | null;
+
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  deliveryAddresses?: string[];
+
+  @IsOptional()
+  @IsString()
+  gstin?: string | null;
+
+  @IsOptional()
+  @IsString()
+  pan?: string | null;
+
+  @IsOptional()
+  @IsNumberString()
+  creditLimit?: string;
+
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  paymentTermsDays?: number;
+
+  @IsOptional()
+  @IsNumberString()
+  openingBalance?: string;
+
+  @IsOptional()
+  @IsString()
+  salespersonName?: string | null;
+
+  @IsOptional()
+  @IsBoolean()
+  isActive?: boolean;
 }
 
 class CreateExpenseDto {
@@ -121,14 +229,68 @@ export class OperationsController {
         data: {
           organizationId: orgId,
           code: dto.code.trim().toUpperCase(),
-          name: dto.name,
+          name: dto.name.trim(),
+          businessName: dto.businessName?.trim() || null,
+          partyCategory: dto.partyCategory?.trim() || "GENERAL",
           isCustomer: dto.isCustomer,
           isSupplier: dto.isSupplier,
-          phone: dto.phone,
-          gstin: dto.gstin,
+          phone: dto.phone?.trim() || null,
+          email: dto.email?.trim() || null,
+          billingAddress: dto.billingAddress?.trim() || null,
+          deliveryAddresses: dto.deliveryAddresses ?? [],
+          gstin: dto.gstin?.trim().toUpperCase() || null,
+          pan: dto.pan?.trim().toUpperCase() || null,
+          creditLimit: new Prisma.Decimal(dto.creditLimit || "0"),
+          paymentTermsDays: dto.paymentTermsDays ?? 0,
+          openingBalance: new Prisma.Decimal(dto.openingBalance || "0"),
+          salespersonName: dto.salespersonName?.trim() || null,
         },
       })
     );
+  }
+
+  @Patch("parties/:id")
+  @UseGuards(CsrfGuard)
+  @RequirePermission("parties", "manage")
+  @Header("Cache-Control", "private, no-store")
+  updateParty(
+    @Req() req: Request & { user: AuthenticatedUser },
+    @Param("id") id: string,
+    @Body() dto: UpdatePartyDto
+  ) {
+    const orgId = req.user.organizationId;
+    return this.prisma.runInTenantTransaction(orgId, async (tx) => {
+      const existing = await tx.businessParty.findFirst({
+        where: { id, organizationId: orgId },
+        select: { id: true },
+      });
+      if (!existing) throw new NotFoundException("Party not found");
+
+      return tx.businessParty.update({
+        where: { id },
+        data: {
+          ...(dto.name !== undefined ? { name: dto.name.trim() } : {}),
+          ...(dto.businessName !== undefined ? { businessName: dto.businessName } : {}),
+          ...(dto.partyCategory !== undefined ? { partyCategory: dto.partyCategory } : {}),
+          ...(dto.phone !== undefined ? { phone: dto.phone } : {}),
+          ...(dto.email !== undefined ? { email: dto.email } : {}),
+          ...(dto.billingAddress !== undefined ? { billingAddress: dto.billingAddress } : {}),
+          ...(dto.deliveryAddresses !== undefined ? { deliveryAddresses: dto.deliveryAddresses } : {}),
+          ...(dto.gstin !== undefined ? { gstin: dto.gstin } : {}),
+          ...(dto.pan !== undefined ? { pan: dto.pan } : {}),
+          ...(dto.creditLimit !== undefined
+            ? { creditLimit: new Prisma.Decimal(dto.creditLimit || "0") }
+            : {}),
+          ...(dto.paymentTermsDays !== undefined ? { paymentTermsDays: dto.paymentTermsDays } : {}),
+          ...(dto.openingBalance !== undefined
+            ? { openingBalance: new Prisma.Decimal(dto.openingBalance || "0") }
+            : {}),
+          ...(dto.salespersonName !== undefined ? { salespersonName: dto.salespersonName } : {}),
+          ...(dto.isActive !== undefined ? { isActive: dto.isActive } : {}),
+          version: { increment: 1 },
+        },
+      });
+    });
   }
 
   @Get("expenses")

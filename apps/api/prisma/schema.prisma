@@ -28,10 +28,19 @@ model Organization {
   auditLogs      AuditLog[]
   outboxEvents   OutboxEvent[]
   documents      Document[]
-  units          UnitOfMeasure[]
-  warehouses     Warehouse[]
-  materials      Material[]
-  balances       InventoryBalance[]
+  units              UnitOfMeasure[]
+  warehouses         Warehouse[]
+  crusherPlants      CrusherPlant[]
+  materialCategories MaterialCategory[]
+  materials          Material[]
+  unitConversions    MaterialUnitConversion[]
+  materialSources    MaterialSource[]
+  vehicleTrips       VehicleTrip[]
+  sourcingRecords    SourcingRecord[]
+  purchaseInvoices   PurchaseInvoice[]
+  supplierPayments   SupplierPayment[]
+  purchaseReturns    PurchaseReturn[]
+  balances           InventoryBalance[]
   movements      InventoryMovement[]
   projects           Project[]
   projectAssignments ProjectAssignment[]
@@ -50,9 +59,42 @@ model Organization {
   approvalRules      ApprovalRule[]
   approvalRequests   ApprovalRequest[]
   vehicles           Vehicle[]
+  drivers            Driver[]
+  vehicleDocuments   VehicleDocument[]
+  vehicleRentals     VehicleRentalAgreement[]
   machinery          Machinery[]
+  machineryLogs      MachineryRunningLog[]
   maintenanceLogs    MaintenanceLog[]
+  maintenanceRecords MaintenanceRecord[]
+  fuelTanks          FuelTank[]
+  fuelPurchases      FuelPurchase[]
+  fuelIssues         FuelIssue[]
+  fuelReturns        FuelReturn[]
+  fuelReconciliations FuelReconciliation[]
+  stockReservations  StockReservation[]
+  stockAdjustments   StockAdjustment[]
+  productionBatches  CrusherProductionBatch[]
+  priceLists         PriceList[]
+  rateApprovalRules  RateApprovalRule[]
+  customerOrders     CustomerOrder[]
+  rateApprovals      RateApprovalRequest[]
+  salesDispatches    SalesDispatch[]
+  invoiceItems       InvoiceItem[]
+  salesReturns       SalesReturn[]
+  customerPayments   CustomerPayment[]
+  expenseCategories  CrusherExpenseCategory[]
   employees          Employee[]
+  employeeAdvances   EmployeeAdvance[]
+  salaryRecords      SalaryRecord[]
+  firmProfiles       FirmProfile[]
+  complianceTypes    ComplianceDocumentType[]
+  complianceDocs     ComplianceDocument[]
+  complianceRenewals ComplianceDocumentRenewal[]
+  royaltyTransits    RoyaltyTransitRecord[]
+  gpsProviders       GpsProvider[]
+  gpsDevices         GpsDevice[]
+  gpsGeofences       GpsGeofence[]
+  gpsLocations       GpsLocationRecord[]
   attendanceRecords  AttendanceRecord[]
   legalEntities      LegalEntity[]
   financialYears     FinancialYear[]
@@ -95,6 +137,7 @@ model Branch {
   organization    Organization         @relation(fields: [organizationId], references: [id], onDelete: Restrict)
   roleAssignments UserRoleAssignment[]
   warehouses      Warehouse[]
+  crusherPlants   CrusherPlant[]
   projects        Project[]
 
   @@unique([organizationId, code])
@@ -303,9 +346,11 @@ model UnitOfMeasure {
   version        Int      @default(1)
   createdAt      DateTime @default(now()) @map("created_at")
 
-  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
-  materials    Material[]
-  boqItems     BoqItem[]
+  organization    Organization             @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  materials       Material[]
+  boqItems        BoqItem[]
+  conversionsFrom MaterialUnitConversion[] @relation("ConversionFromUnit")
+  conversionsTo   MaterialUnitConversion[] @relation("ConversionToUnit")
 
   @@unique([organizationId, code])
   @@index([organizationId])
@@ -316,14 +361,17 @@ model Warehouse {
   id             String   @id @default(uuid()) @db.Uuid
   organizationId String   @map("organization_id") @db.Uuid
   branchId       String   @map("branch_id") @db.Uuid
+  crusherPlantId String?  @map("crusher_plant_id") @db.Uuid
   code           String   @db.VarChar(32)
   name           String   @db.VarChar(120)
+  warehouseType  String   @default("GENERAL") @map("warehouse_type") @db.VarChar(32)
   version        Int      @default(1)
   createdAt      DateTime @default(now()) @map("created_at")
   updatedAt      DateTime @updatedAt @map("updated_at")
 
   organization  Organization        @relation(fields: [organizationId], references: [id], onDelete: Restrict)
   branch        Branch              @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  crusherPlant  CrusherPlant?       @relation(fields: [crusherPlantId], references: [id], onDelete: SetNull)
   balances      InventoryBalance[]
   movements     InventoryMovement[]
   transfersFrom InterDeptTransfer[] @relation("TransferFromWarehouse")
@@ -333,37 +381,205 @@ model Warehouse {
   weighbridgeTickets WeighbridgeTicket[]
   crusherDispatches  CrusherDispatch[]
   goodsReceipts      GoodsReceiptNote[]
+  sourcingRecords    SourcingRecord[]
+  purchaseReturns    PurchaseReturn[]
+  stockReservations  StockReservation[]
+  stockAdjustments   StockAdjustment[]
+  productionInputs   CrusherProductionInput[]
+  productionOutputs  CrusherProductionOutput[]
+  salesDispatchItems SalesDispatchItem[]
+  salesReturns       SalesReturn[]
 
   @@unique([organizationId, code])
   @@index([organizationId])
   @@map("warehouses")
 }
 
-model Material {
+model CrusherPlant {
+  id                String   @id @default(uuid()) @db.Uuid
+  organizationId    String   @map("organization_id") @db.Uuid
+  branchId          String   @map("branch_id") @db.Uuid
+  code              String   @db.VarChar(32)
+  name              String   @db.VarChar(160)
+  location          String?  @db.VarChar(180)
+  address           String?  @db.Text
+  hasWeighbridge    Boolean  @default(false) @map("has_weighbridge")
+  weighbridgeMode   String   @default("MANUAL") @map("weighbridge_mode") @db.VarChar(24) // NONE, MANUAL, DIGITAL
+  invoiceTiming     String   @default("AT_DISPATCH") @map("invoice_timing") @db.VarChar(32) // AT_DISPATCH, AFTER_DELIVERY, CONSOLIDATED
+  productionCadence String   @default("DAILY") @map("production_cadence") @db.VarChar(24) // DAILY, SHIFT, BATCH
+  isActive          Boolean  @default(true) @map("is_active")
+  version           Int      @default(1)
+  createdAt         DateTime @default(now()) @map("created_at")
+  updatedAt         DateTime @updatedAt @map("updated_at")
+
+  organization Organization     @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  branch       Branch           @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  warehouses   Warehouse[]
+  sources      MaterialSource[]
+  vehicleTrips    VehicleTrip[]
+  sourcingRecords SourcingRecord[]
+  vehicles          Vehicle[]
+  machinery         Machinery[]
+  fuelTanks         FuelTank[]
+  productionBatches CrusherProductionBatch[]
+  priceLists        PriceList[]
+  rateApprovalRules RateApprovalRule[]
+  customerOrders    CustomerOrder[]
+  salesDispatches   SalesDispatch[]
+  invoices          Invoice[]
+  expenses          Expense[]
+  employees         Employee[]
+  complianceDocs    ComplianceDocument[]
+
+  @@unique([organizationId, code])
+  @@index([organizationId])
+  @@map("crusher_plants")
+}
+
+model MaterialCategory {
   id             String   @id @default(uuid()) @db.Uuid
   organizationId String   @map("organization_id") @db.Uuid
-  unitId         String   @map("unit_id") @db.Uuid
-  code           String   @db.VarChar(48)
-  name           String   @db.VarChar(160)
-  reorderLevel   Decimal  @default(0) @map("reorder_level") @db.Decimal(18, 4)
-  version        Int      @default(1)
+  code           String   @db.VarChar(32)
+  name           String   @db.VarChar(120)
+  description    String?  @db.VarChar(255)
+  isActive       Boolean  @default(true) @map("is_active")
   createdAt      DateTime @default(now()) @map("created_at")
-  updatedAt      DateTime @updatedAt @map("updated_at")
 
-  organization  Organization            @relation(fields: [organizationId], references: [id], onDelete: Restrict)
-  unit          UnitOfMeasure           @relation(fields: [unitId], references: [id], onDelete: Restrict)
-  balances      InventoryBalance[]
-  movements     InventoryMovement[]
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  materials    Material[]
+
+  @@unique([organizationId, code])
+  @@index([organizationId])
+  @@map("material_categories")
+}
+
+model Material {
+  id                  String   @id @default(uuid()) @db.Uuid
+  organizationId      String   @map("organization_id") @db.Uuid
+  unitId              String   @map("unit_id") @db.Uuid
+  categoryId          String?  @map("category_id") @db.Uuid
+  taxConfigId         String?  @map("tax_config_id") @db.Uuid
+  code                String   @db.VarChar(48)
+  name                String   @db.VarChar(160)
+  localName           String?  @map("local_name") @db.VarChar(160)
+  classification      String   @default("RAW_MATERIAL") @db.VarChar(32) // RAW_MATERIAL, FINISHED_GOOD, CONSUMABLE, ACCESSORY
+  canPurchase         Boolean  @default(true) @map("can_purchase")
+  canSell             Boolean  @default(true) @map("can_sell")
+  canConsumeInProd    Boolean  @default(false) @map("can_consume_in_prod")
+  canProduceInProd    Boolean  @default(false) @map("can_produce_in_prod")
+  defaultPurchaseRate Decimal  @default(0) @map("default_purchase_rate") @db.Decimal(18, 2)
+  defaultSellingRate  Decimal  @default(0) @map("default_selling_rate") @db.Decimal(18, 2)
+  reorderLevel        Decimal  @default(0) @map("reorder_level") @db.Decimal(18, 4)
+  hsnCode             String?  @map("hsn_code") @db.VarChar(24)
+  description         String?  @db.Text
+  isActive            Boolean  @default(true) @map("is_active")
+  version             Int      @default(1)
+  createdAt           DateTime @default(now()) @map("created_at")
+  updatedAt           DateTime @updatedAt @map("updated_at")
+
+  organization       Organization             @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  unit               UnitOfMeasure            @relation(fields: [unitId], references: [id], onDelete: Restrict)
+  category           MaterialCategory?        @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  taxConfig          TaxConfig?               @relation(fields: [taxConfigId], references: [id], onDelete: SetNull)
+  unitConversions    MaterialUnitConversion[]
+  sourceItems        MaterialSourceItem[]
+  sourcingItems      SourcingRecordItem[]
+  vehicleTrips       VehicleTrip[]
+  purchaseReturns    PurchaseReturn[]
+  balances           InventoryBalance[]
+  movements          InventoryMovement[]
   dprUsages          DprMaterialUsage[]
   transferItems      InterDeptTransferItem[]
   weighbridgeTickets WeighbridgeTicket[]
   crusherDispatches  CrusherDispatch[]
   purchaseOrders     PurchaseOrder[]
   goodsReceipts      GoodsReceiptNote[]
+  stockReservations  StockReservation[]
+  stockAdjustments   StockAdjustment[]
+  productionInputs   CrusherProductionInput[]
+  productionOutputs  CrusherProductionOutput[]
+  priceListItems     PriceListItem[]
+  customerOrderItems CustomerOrderItem[]
+  rateApprovals      RateApprovalRequest[]
+  salesDispatchItems SalesDispatchItem[]
+  invoiceItems       InvoiceItem[]
+  salesReturns       SalesReturn[]
 
   @@unique([organizationId, code])
-  @@index([organizationId])
+  @@index([organizationId, classification])
   @@map("materials")
+}
+
+model MaterialUnitConversion {
+  id               String   @id @default(uuid()) @db.Uuid
+  organizationId   String   @map("organization_id") @db.Uuid
+  materialId       String   @map("material_id") @db.Uuid
+  fromUnitId       String   @map("from_unit_id") @db.Uuid
+  toUnitId         String   @map("to_unit_id") @db.Uuid
+  conversionFactor Decimal  @map("conversion_factor") @db.Decimal(18, 6)
+  densityNote      String?  @map("density_note") @db.VarChar(180)
+  isApproved       Boolean  @default(true) @map("is_approved")
+  createdAt        DateTime @default(now()) @map("created_at")
+  updatedAt        DateTime @updatedAt @map("updated_at")
+
+  organization Organization  @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  material     Material      @relation(fields: [materialId], references: [id], onDelete: Cascade)
+  fromUnit     UnitOfMeasure @relation("ConversionFromUnit", fields: [fromUnitId], references: [id], onDelete: Restrict)
+  toUnit       UnitOfMeasure @relation("ConversionToUnit", fields: [toUnitId], references: [id], onDelete: Restrict)
+
+  @@unique([materialId, fromUnitId, toUnitId])
+  @@index([organizationId, materialId])
+  @@map("material_unit_conversions")
+}
+
+model MaterialSource {
+  id                 String    @id @default(uuid()) @db.Uuid
+  organizationId     String    @map("organization_id") @db.Uuid
+  crusherPlantId     String?   @map("crusher_plant_id") @db.Uuid
+  code               String    @db.VarChar(48)
+  name               String    @db.VarChar(160)
+  location           String?   @db.VarChar(180)
+  address            String?   @db.Text
+  ownershipType      String    @default("OWNED") @map("ownership_type") @db.VarChar(32) // OWNED, LEASED, GOVT_PERMIT
+  landownerName      String?   @map("landowner_name") @db.VarChar(160)
+  landownerContact   String?   @map("landowner_contact") @db.VarChar(64)
+  miningPermitNo     String?   @map("mining_permit_no") @db.VarChar(80)
+  leaseAgreementRef  String?   @map("lease_agreement_ref") @db.VarChar(80)
+  approvedLimitQty   Decimal?  @map("approved_limit_qty") @db.Decimal(18, 4)
+  extractedToDate    Decimal   @default(0) @map("extracted_to_date") @db.Decimal(18, 4)
+  permitValidFrom    DateTime? @map("permit_valid_from") @db.Date
+  permitValidUntil   DateTime? @map("permit_valid_until") @db.Date
+  royaltyRatePerUnit Decimal   @default(0) @map("royalty_rate_per_unit") @db.Decimal(18, 2)
+  royaltyUnitCode    String?   @map("royalty_unit_code") @db.VarChar(24)
+  notes              String?   @db.Text
+  isActive           Boolean   @default(true) @map("is_active")
+  version            Int       @default(1)
+  createdAt          DateTime  @default(now()) @map("created_at")
+  updatedAt          DateTime  @updatedAt @map("updated_at")
+
+  organization    Organization         @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  crusherPlant    CrusherPlant?        @relation(fields: [crusherPlantId], references: [id], onDelete: SetNull)
+  materials       MaterialSourceItem[]
+  sourcingRecords SourcingRecord[]
+
+  @@unique([organizationId, code])
+  @@index([organizationId, isActive])
+  @@map("material_sources")
+}
+
+model MaterialSourceItem {
+  id             String   @id @default(uuid()) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  sourceId       String   @map("source_id") @db.Uuid
+  materialId     String   @map("material_id") @db.Uuid
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  source   MaterialSource @relation(fields: [sourceId], references: [id], onDelete: Cascade)
+  material Material       @relation(fields: [materialId], references: [id], onDelete: Cascade)
+
+  @@unique([sourceId, materialId])
+  @@index([organizationId, sourceId])
+  @@map("material_source_items")
 }
 
 model InventoryBalance {
@@ -429,6 +645,7 @@ model Project {
   boqItems     BoqItem[]
   dprs         DailyProgressReport[]
   assignments  ProjectAssignment[]
+  transfers    InterDeptTransfer[]
 
   @@unique([organizationId, code])
   @@index([organizationId, departmentId])
@@ -525,6 +742,12 @@ model InterDeptTransfer {
   toDeptId        String   @map("to_dept_id") @db.Uuid
   fromWarehouseId String   @map("from_warehouse_id") @db.Uuid
   toWarehouseId   String   @map("to_warehouse_id") @db.Uuid
+  projectId       String?  @map("project_id") @db.Uuid
+  vehicleNumber   String?  @map("vehicle_number") @db.VarChar(32)
+  driverName      String?  @map("driver_name") @db.VarChar(120)
+  isInterEntitySale Boolean @default(false) @map("is_inter_entity_sale")
+  valuationAmount Decimal  @default(0) @map("valuation_amount") @db.Decimal(18, 2)
+  remarks         String?  @db.VarChar(255)
   status          String   @default("REQUESTED") @db.VarChar(32) // REQUESTED, APPROVED, IN_TRANSIT, RECEIVED, REJECTED
   requestedById   String   @map("requested_by_id") @db.Uuid
   approvedById    String?  @map("approved_by_id") @db.Uuid
@@ -537,6 +760,7 @@ model InterDeptTransfer {
   toDept        Department              @relation("TransferToDept", fields: [toDeptId], references: [id], onDelete: Restrict)
   fromWarehouse Warehouse               @relation("TransferFromWarehouse", fields: [fromWarehouseId], references: [id], onDelete: Restrict)
   toWarehouse   Warehouse               @relation("TransferToWarehouse", fields: [toWarehouseId], references: [id], onDelete: Restrict)
+  project       Project?                @relation(fields: [projectId], references: [id], onDelete: SetNull)
   items         InterDeptTransferItem[]
 
   @@index([organizationId, status])
@@ -549,7 +773,11 @@ model InterDeptTransferItem {
   transferId     String  @map("transfer_id") @db.Uuid
   materialId     String  @map("material_id") @db.Uuid
   requestedQty   Decimal @map("requested_qty") @db.Decimal(18, 4)
+  dispatchedQty  Decimal @default(0) @map("dispatched_qty") @db.Decimal(18, 4)
   receivedQty    Decimal @default(0) @map("received_qty") @db.Decimal(18, 4)
+  transitLossQty Decimal @default(0) @map("transit_loss_qty") @db.Decimal(18, 4)
+  rejectedQty    Decimal @default(0) @map("rejected_qty") @db.Decimal(18, 4)
+  unitRate       Decimal @default(0) @map("unit_rate") @db.Decimal(18, 2)
 
   transfer InterDeptTransfer @relation(fields: [transferId], references: [id], onDelete: Cascade)
   material Material          @relation(fields: [materialId], references: [id], onDelete: Restrict)
@@ -682,6 +910,7 @@ model TaxConfig {
 
   organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
   invoices     Invoice[]
+  materials    Material[]
 
   @@unique([organizationId, code])
   @@index([organizationId])
@@ -705,24 +934,43 @@ model InvoiceSequenceConfig {
 }
 
 model Invoice {
-  id             String   @id @default(uuid()) @db.Uuid
-  organizationId String   @map("organization_id") @db.Uuid
-  taxConfigId    String   @map("tax_config_id") @db.Uuid
-  invoiceNumber  String   @map("invoice_number") @db.VarChar(64)
-  customerName   String   @map("customer_name") @db.VarChar(160)
-  subtotal       Decimal  @db.Decimal(18, 2)
-  taxAmount      Decimal  @map("tax_amount") @db.Decimal(18, 2)
-  totalAmount    Decimal  @map("total_amount") @db.Decimal(18, 2)
-  paidAmount     Decimal  @default(0) @map("paid_amount") @db.Decimal(18, 2)
-  status         String   @default("ISSUED") @db.VarChar(32) // ISSUED, PARTIAL, PAID
-  idempotencyKey String?  @map("idempotency_key") @db.VarChar(80)
-  issuedById     String   @map("issued_by_id") @db.Uuid
-  version        Int      @default(1)
-  createdAt      DateTime @default(now()) @map("created_at")
+  id               String    @id @default(uuid()) @db.Uuid
+  organizationId   String    @map("organization_id") @db.Uuid
+  taxConfigId      String    @map("tax_config_id") @db.Uuid
+  crusherPlantId   String?   @map("crusher_plant_id") @db.Uuid
+  customerId       String?   @map("customer_id") @db.Uuid
+  invoiceNumber    String    @map("invoice_number") @db.VarChar(64)
+  invoiceType      String    @default("TAX_INVOICE") @map("invoice_type") @db.VarChar(24) // QUOTATION, TAX_INVOICE, BILL_OF_SUPPLY, PROFORMA
+  customerName     String    @map("customer_name") @db.VarChar(160)
+  billingAddress   String?   @map("billing_address") @db.Text
+  deliveryAddress  String?   @map("delivery_address") @db.Text
+  customerGstin    String?   @map("customer_gstin") @db.VarChar(20)
+  subtotal         Decimal   @db.Decimal(18, 2)
+  discountAmount   Decimal   @default(0) @map("discount_amount") @db.Decimal(18, 2)
+  transportCharges Decimal   @default(0) @map("transport_charges") @db.Decimal(18, 2)
+  royaltyCharges   Decimal   @default(0) @map("royalty_charges") @db.Decimal(18, 2)
+  taxAmount        Decimal   @map("tax_amount") @db.Decimal(18, 2)
+  totalAmount      Decimal   @map("total_amount") @db.Decimal(18, 2)
+  paidAmount       Decimal   @default(0) @map("paid_amount") @db.Decimal(18, 2)
+  vehicleNumbers   String?   @map("vehicle_numbers") @db.VarChar(255)
+  paymentTerms     String?   @map("payment_terms") @db.VarChar(120)
+  status           String    @default("ISSUED") @db.VarChar(32) // ISSUED, PARTIAL, PAID, CANCELLED
+  cancelledAt      DateTime? @map("cancelled_at")
+  cancelReason     String?   @map("cancel_reason") @db.VarChar(255)
+  idempotencyKey   String?   @map("idempotency_key") @db.VarChar(80)
+  issuedById       String    @map("issued_by_id") @db.Uuid
+  version          Int       @default(1)
+  createdAt        DateTime  @default(now()) @map("created_at")
 
-  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
-  taxConfig    TaxConfig    @relation(fields: [taxConfigId], references: [id], onDelete: Restrict)
-  payments     Payment[]
+  organization        Organization                @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  taxConfig           TaxConfig                   @relation(fields: [taxConfigId], references: [id], onDelete: Restrict)
+  crusherPlant        CrusherPlant?               @relation(fields: [crusherPlantId], references: [id], onDelete: SetNull)
+  customer            BusinessParty?              @relation(fields: [customerId], references: [id], onDelete: SetNull)
+  payments            Payment[]
+  customerAllocations CustomerPaymentAllocation[]
+  items               InvoiceItem[]
+  dispatchAllocations InvoiceDispatchAllocation[]
+  salesReturns        SalesReturn[]
 
   @@unique([organizationId, invoiceNumber])
   @@unique([organizationId, idempotencyKey])
@@ -792,14 +1040,38 @@ model ApprovalRequest {
 model Vehicle {
   id                 String    @id @default(uuid()) @db.Uuid
   organizationId     String    @map("organization_id") @db.Uuid
+  crusherPlantId     String?   @map("crusher_plant_id") @db.Uuid
   registrationNo     String    @map("registration_no") @db.VarChar(32)
+  vehicleCategory    String    @default("TIPPER") @map("vehicle_category") @db.VarChar(32) // TIPPER, DUMPER, TRUCK, TRACTOR, TANKER, PICKUP
+  make               String?   @db.VarChar(80)
   model              String    @db.VarChar(120)
+  manufacturingYear  Int?      @map("manufacturing_year")
+  ownershipType      String    @default("COMPANY") @map("ownership_type") @db.VarChar(24) // COMPANY, RENTED, SUPPLIER, CUSTOMER, THIRD_PARTY
+  ownerName          String?   @map("owner_name") @db.VarChar(160)
+  ownerContact       String?   @map("owner_contact") @db.VarChar(48)
+  assignedDriverId   String?   @map("assigned_driver_id") @db.Uuid
+  loadCapacity       Decimal?  @map("load_capacity") @db.Decimal(14, 2)
+  capacityUnitCode   String?   @map("capacity_unit_code") @db.VarChar(24)
+  fuelType           String    @default("DIESEL") @map("fuel_type") @db.VarChar(24)
+  currentOdometer    Decimal   @default(0) @map("current_odometer") @db.Decimal(14, 2)
+  gpsDeviceRef       String?   @map("gps_device_ref") @db.VarChar(64)
+  operationalStatus  String    @default("AVAILABLE") @map("operational_status") @db.VarChar(32)
   documentExpiryDate DateTime? @map("document_expiry_date") @db.Date
   status             String    @default("ACTIVE") @db.VarChar(32)
   version            Int       @default(1)
   createdAt          DateTime  @default(now()) @map("created_at")
 
-  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  organization       Organization             @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  crusherPlant       CrusherPlant?            @relation(fields: [crusherPlantId], references: [id], onDelete: SetNull)
+  assignedDriver     Driver?                  @relation("AssignedVehicleDriver", fields: [assignedDriverId], references: [id], onDelete: SetNull)
+  trips              VehicleTrip[]
+  documents          VehicleDocument[]
+  rentalAgreements   VehicleRentalAgreement[]
+  fuelPurchases      FuelPurchase[]
+  fuelIssues         FuelIssue[]
+  maintenanceRecords MaintenanceRecord[]
+  salesDispatches    SalesDispatch[]
+  gpsDevices         GpsDevice[]
 
   @@unique([organizationId, registrationNo])
   @@index([organizationId, documentExpiryDate])
@@ -809,15 +1081,33 @@ model Vehicle {
 model Machinery {
   id                String    @id @default(uuid()) @db.Uuid
   organizationId    String    @map("organization_id") @db.Uuid
+  crusherPlantId    String?   @map("crusher_plant_id") @db.Uuid
   code              String    @db.VarChar(48)
   name              String    @db.VarChar(160)
+  category          String    @default("CRUSHER") @db.VarChar(32) // EXCAVATOR, DG_SET, LOADER, CRUSHER, SCREEN, CONVEYOR, OTHER
+  manufacturer      String?   @db.VarChar(120)
+  model             String?   @db.VarChar(120)
+  serialNumber      String?   @map("serial_number") @db.VarChar(80)
+  purchaseDate      DateTime? @map("purchase_date") @db.Date
+  purchaseCost      Decimal?  @map("purchase_cost") @db.Decimal(18, 2)
+  assignedLocation  String?   @map("assigned_location") @db.VarChar(160)
+  assignedOperator  String?   @map("assigned_operator") @db.VarChar(120)
+  fuelType          String?   @map("fuel_type") @db.VarChar(24)
+  currentHourMeter  Decimal   @default(0) @map("current_hour_meter") @db.Decimal(14, 2)
   nextMaintenanceAt DateTime? @map("next_maintenance_at") @db.Date
   status            String    @default("OPERATIONAL") @db.VarChar(32)
   version           Int       @default(1)
   createdAt         DateTime  @default(now()) @map("created_at")
 
-  organization    Organization     @relation(fields: [organizationId], references: [id], onDelete: Restrict)
-  maintenanceLogs MaintenanceLog[]
+  organization       Organization          @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  crusherPlant       CrusherPlant?         @relation(fields: [crusherPlantId], references: [id], onDelete: SetNull)
+  maintenanceLogs    MaintenanceLog[]
+  maintenanceRecords MaintenanceRecord[]
+  runningLogs        MachineryRunningLog[]
+  fuelPurchases      FuelPurchase[]
+  fuelIssues         FuelIssue[]
+  sourcingRecords    SourcingRecord[]
+  productionBatches  CrusherProductionBatch[]
 
   @@unique([organizationId, code])
   @@index([organizationId, nextMaintenanceAt])
@@ -840,17 +1130,33 @@ model MaintenanceLog {
 }
 
 model Employee {
-  id             String   @id @default(uuid()) @db.Uuid
-  organizationId String   @map("organization_id") @db.Uuid
-  employeeCode   String   @map("employee_code") @db.VarChar(48)
-  fullName       String   @map("full_name") @db.VarChar(160)
-  roleTitle      String   @map("role_title") @db.VarChar(120)
-  isActive       Boolean  @default(true) @map("is_active")
-  version        Int      @default(1)
-  createdAt      DateTime @default(now()) @map("created_at")
+  id               String    @id @default(uuid()) @db.Uuid
+  organizationId   String    @map("organization_id") @db.Uuid
+  crusherPlantId   String?   @map("crusher_plant_id") @db.Uuid
+  employeeCode     String    @map("employee_code") @db.VarChar(48)
+  fullName         String    @map("full_name") @db.VarChar(160)
+  roleTitle        String    @map("role_title") @db.VarChar(120)
+  departmentCode   String    @default("CRUSHER") @map("department_code") @db.VarChar(32)
+  phone            String?   @db.VarChar(32)
+  address          String?   @db.Text
+  employmentType   String    @default("FULL_TIME") @map("employment_type") @db.VarChar(24)
+  joiningDate      DateTime? @map("joining_date") @db.Date
+  salaryType       String    @default("MONTHLY") @map("salary_type") @db.VarChar(24) // MONTHLY, DAILY, PER_TRIP
+  salaryRate       Decimal   @default(0) @map("salary_rate") @db.Decimal(18, 2)
+  assignedAssetRef String?   @map("assigned_asset_ref") @db.VarChar(120)
+  drivingLicenseNo String?   @map("driving_license_no") @db.VarChar(64)
+  identityDocRef   String?   @map("identity_doc_ref") @db.VarChar(120)
+  bankAccountRef   String?   @map("bank_account_ref") @db.VarChar(120)
+  emergencyContact String?   @map("emergency_contact") @db.VarChar(120)
+  isActive         Boolean   @default(true) @map("is_active")
+  version          Int       @default(1)
+  createdAt        DateTime  @default(now()) @map("created_at")
 
-  organization Organization       @relation(fields: [organizationId], references: [id], onDelete: Restrict)
-  attendance   AttendanceRecord[]
+  organization  Organization       @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  crusherPlant  CrusherPlant?      @relation(fields: [crusherPlantId], references: [id], onDelete: SetNull)
+  attendance    AttendanceRecord[]
+  advances      EmployeeAdvance[]
+  salaryRecords SalaryRecord[]
 
   @@unique([organizationId, employeeCode])
   @@index([organizationId])
@@ -858,13 +1164,17 @@ model Employee {
 }
 
 model AttendanceRecord {
-  id             String   @id @default(uuid()) @db.Uuid
-  organizationId String   @map("organization_id") @db.Uuid
-  employeeId     String   @map("employee_id") @db.Uuid
-  workDate       DateTime @map("work_date") @db.Date
-  status         String   @db.VarChar(24) // PRESENT, ABSENT, HALF_DAY
-  recordedById   String   @map("recorded_by_id") @db.Uuid
-  createdAt      DateTime @default(now()) @map("created_at")
+  id            String   @id @default(uuid()) @db.Uuid
+  organizationId String  @map("organization_id") @db.Uuid
+  employeeId    String   @map("employee_id") @db.Uuid
+  workDate      DateTime @map("work_date") @db.Date
+  status        String   @db.VarChar(24) // PRESENT, ABSENT, HALF_DAY, LEAVE, WEEKLY_OFF, OVERTIME
+  shift         String   @default("DAY") @db.VarChar(24)
+  workingHours  Decimal  @default(8) @map("working_hours") @db.Decimal(6, 2)
+  overtimeHours Decimal  @default(0) @map("overtime_hours") @db.Decimal(6, 2)
+  remarks       String?  @db.VarChar(255)
+  recordedById  String   @map("recorded_by_id") @db.Uuid
+  createdAt     DateTime @default(now()) @map("created_at")
 
   organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
   employee     Employee     @relation(fields: [employeeId], references: [id], onDelete: Cascade)
@@ -915,21 +1225,40 @@ model FinancialYear {
 }
 
 model BusinessParty {
-  id             String   @id @default(uuid()) @db.Uuid
-  organizationId String   @map("organization_id") @db.Uuid
-  code           String   @db.VarChar(48)
-  name           String   @db.VarChar(180)
-  isCustomer     Boolean  @default(true) @map("is_customer")
-  isSupplier     Boolean  @default(false) @map("is_supplier")
-  phone          String?  @db.VarChar(32)
-  email          String?  @db.VarChar(160)
-  gstin          String?  @db.VarChar(20)
-  creditLimit    Decimal  @default(0) @map("credit_limit") @db.Decimal(18, 2)
-  openingBalance Decimal  @default(0) @map("opening_balance") @db.Decimal(18, 2)
-  version        Int      @default(1)
-  createdAt      DateTime @default(now()) @map("created_at")
+  id                String   @id @default(uuid()) @db.Uuid
+  organizationId    String   @map("organization_id") @db.Uuid
+  code              String   @db.VarChar(48)
+  name              String   @db.VarChar(180)
+  businessName      String?  @map("business_name") @db.VarChar(180)
+  partyCategory     String   @default("GENERAL") @map("party_category") @db.VarChar(48)
+  isCustomer        Boolean  @default(true) @map("is_customer")
+  isSupplier        Boolean  @default(false) @map("is_supplier")
+  phone             String?  @db.VarChar(32)
+  email             String?  @db.VarChar(160)
+  billingAddress    String?  @map("billing_address") @db.Text
+  deliveryAddresses Json?    @map("delivery_addresses")
+  gstin             String?  @db.VarChar(20)
+  pan               String?  @db.VarChar(16)
+  creditLimit       Decimal  @default(0) @map("credit_limit") @db.Decimal(18, 2)
+  paymentTermsDays  Int      @default(0) @map("payment_terms_days")
+  openingBalance    Decimal  @default(0) @map("opening_balance") @db.Decimal(18, 2)
+  salespersonName   String?  @map("salesperson_name") @db.VarChar(120)
+  isActive          Boolean  @default(true) @map("is_active")
+  version           Int      @default(1)
+  createdAt         DateTime @default(now()) @map("created_at")
+  updatedAt         DateTime @default(now()) @updatedAt @map("updated_at")
 
-  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  organization     Organization      @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  sourcingRecords  SourcingRecord[]
+  purchaseInvoices PurchaseInvoice[]
+  supplierPayments SupplierPayment[]
+  purchaseReturns  PurchaseReturn[]
+  customerOrders   CustomerOrder[]
+  rateApprovals    RateApprovalRequest[]
+  salesDispatches  SalesDispatch[]
+  invoices         Invoice[]
+  salesReturns     SalesReturn[]
+  customerPayments CustomerPayment[]
 
   @@unique([organizationId, code])
   @@index([organizationId, isCustomer, isSupplier])
@@ -937,20 +1266,286 @@ model BusinessParty {
 }
 
 model Expense {
-  id             String   @id @default(uuid()) @db.Uuid
-  organizationId String   @map("organization_id") @db.Uuid
-  category       String   @db.VarChar(64)
-  description    String   @db.VarChar(255)
-  amount         Decimal  @db.Decimal(18, 2)
-  expenseDate    DateTime @map("expense_date") @db.Date
-  departmentCode String?  @map("department_code") @db.VarChar(32)
-  recordedById   String   @map("recorded_by_id") @db.Uuid
-  createdAt      DateTime @default(now()) @map("created_at")
+  id             String    @id @default(uuid()) @db.Uuid
+  organizationId String    @map("organization_id") @db.Uuid
+  crusherPlantId String?   @map("crusher_plant_id") @db.Uuid
+  expenseNumber  String?   @map("expense_number") @db.VarChar(48)
+  categoryCode   String?   @map("category_code") @db.VarChar(48)
+  category       String    @db.VarChar(64)
+  description    String    @db.VarChar(255)
+  amount         Decimal   @db.Decimal(18, 2)
+  taxAmount      Decimal   @default(0) @map("tax_amount") @db.Decimal(18, 2)
+  paidAmount     Decimal   @default(0) @map("paid_amount") @db.Decimal(18, 2)
+  paymentMethod  String?   @map("payment_method") @db.VarChar(32)
+  paymentStatus  String    @default("PAID") @map("payment_status") @db.VarChar(24)
+  approvalStatus String    @default("APPROVED") @map("approval_status") @db.VarChar(24)
+  approvedById   String?   @map("approved_by_id") @db.Uuid
+  approvedAt     DateTime? @map("approved_at")
+  expenseDate    DateTime  @map("expense_date") @db.Date
+  departmentCode String?   @map("department_code") @db.VarChar(32)
+  costBucket     String    @default("OVERHEAD") @map("cost_bucket") @db.VarChar(32)
+  isRecurring    Boolean   @default(false) @map("is_recurring")
+  recurrenceFreq String?   @map("recurrence_freq") @db.VarChar(24)
+  nextDueDate    DateTime? @map("next_due_date") @db.Date
+  metadata       Json?
+  sourceModule   String?   @map("source_module") @db.VarChar(48)
+  sourceRecordId String?   @map("source_record_id") @db.VarChar(80)
+  recordedById   String    @map("recorded_by_id") @db.Uuid
+  createdAt      DateTime  @default(now()) @map("created_at")
 
-  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  organization Organization  @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  crusherPlant CrusherPlant? @relation(fields: [crusherPlantId], references: [id], onDelete: SetNull)
 
+  @@unique([organizationId, sourceModule, sourceRecordId])
   @@index([organizationId, expenseDate])
   @@map("expenses")
+}
+
+// ==============================================================================
+// Phase 10 (Crusher Phase 2): Sourcing, Trips, Supplier Invoices, Payments & Returns
+// ==============================================================================
+
+model VehicleTrip {
+  id                       String    @id @default(uuid()) @db.Uuid
+  organizationId           String    @map("organization_id") @db.Uuid
+  crusherPlantId           String?   @map("crusher_plant_id") @db.Uuid
+  tripNumber               String    @map("trip_number") @db.VarChar(48)
+  vehicleId                String?   @map("vehicle_id") @db.Uuid
+  driverId                 String?   @map("driver_id") @db.Uuid
+  vehicleNumber            String    @map("vehicle_number") @db.VarChar(32)
+  vehicleOwnership         String    @default("COMPANY") @map("vehicle_ownership") @db.VarChar(24)
+  driverName               String?   @map("driver_name") @db.VarChar(120)
+  driverPhone              String?   @map("driver_phone") @db.VarChar(32)
+  tripPurpose              String    @map("trip_purpose") @db.VarChar(32) // SELF_PICKUP, OWN_SOURCE, CUSTOMER_DELIVERY, INTERNAL_TRANSFER, OTHER
+  sourceLocation           String?   @map("source_location") @db.VarChar(180)
+  destinationLocation      String?   @map("destination_location") @db.VarChar(180)
+  materialId               String?   @map("material_id") @db.Uuid
+  quantityCarried          Decimal?  @map("quantity_carried") @db.Decimal(18, 4)
+  unitCode                 String?   @map("unit_code") @db.VarChar(24)
+  departureAt              DateTime? @map("departure_at")
+  arrivalAt                DateTime? @map("arrival_at")
+  startOdometer            Decimal?  @map("start_odometer") @db.Decimal(14, 2)
+  endOdometer              Decimal?  @map("end_odometer") @db.Decimal(14, 2)
+  distanceTravelled        Decimal?  @map("distance_travelled") @db.Decimal(14, 2)
+  fuelIssuedLitres         Decimal?  @map("fuel_issued_litres") @db.Decimal(14, 2)
+  actualFuelConsumedLitres Decimal?  @map("actual_fuel_consumed_litres") @db.Decimal(14, 2)
+  loadingCharges           Decimal   @default(0) @map("loading_charges") @db.Decimal(18, 2)
+  unloadingCharges         Decimal   @default(0) @map("unloading_charges") @db.Decimal(18, 2)
+  tollCharges              Decimal   @default(0) @map("toll_charges") @db.Decimal(18, 2)
+  driverExpenses           Decimal   @default(0) @map("driver_expenses") @db.Decimal(18, 2)
+  vehicleRentalCost        Decimal   @default(0) @map("vehicle_rental_cost") @db.Decimal(18, 2)
+  otherExpenses            Decimal   @default(0) @map("other_expenses") @db.Decimal(18, 2)
+  status                   String    @default("COMPLETED") @db.VarChar(24)
+  cancelReason             String?   @map("cancel_reason") @db.VarChar(255)
+  remarks                  String?   @db.Text
+  createdById              String    @map("created_by_id") @db.Uuid
+  version                  Int       @default(1)
+  createdAt                DateTime  @default(now()) @map("created_at")
+  updatedAt                DateTime  @updatedAt @map("updated_at")
+
+  organization   Organization     @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  crusherPlant   CrusherPlant?    @relation(fields: [crusherPlantId], references: [id], onDelete: SetNull)
+  vehicle        Vehicle?         @relation(fields: [vehicleId], references: [id], onDelete: SetNull)
+  driver         Driver?          @relation(fields: [driverId], references: [id], onDelete: SetNull)
+  material       Material?        @relation(fields: [materialId], references: [id], onDelete: SetNull)
+  sourcingRecord SourcingRecord[]
+  fuelIssues     FuelIssue[]
+  salesDispatches SalesDispatch[]
+
+  @@unique([organizationId, tripNumber])
+  @@index([organizationId, tripPurpose, status])
+  @@map("vehicle_trips")
+}
+
+model SourcingRecord {
+  id                   String    @id @default(uuid()) @db.Uuid
+  organizationId       String    @map("organization_id") @db.Uuid
+  crusherPlantId       String?   @map("crusher_plant_id") @db.Uuid
+  referenceNo          String    @map("reference_no") @db.VarChar(48)
+  sourcingMode         String    @map("sourcing_mode") @db.VarChar(32) // SUPPLIER_DELIVERY, SELF_PICKUP, OWN_SOURCE
+  procurementType      String    @map("procurement_type") @db.VarChar(32) // SAND_GRAVEL, RAW_STONE, SOLING, ADDITIONAL_MATERIAL
+  supplierId           String?   @map("supplier_id") @db.Uuid
+  sourceId             String?   @map("source_id") @db.Uuid
+  warehouseId          String?   @map("warehouse_id") @db.Uuid
+  tripId               String?   @map("trip_id") @db.Uuid
+  status               String    @default("DRAFT") @db.VarChar(24) // DRAFT, ORDERED, RECEIVED, CANCELLED
+  isNonStockExpense    Boolean   @default(false) @map("is_non_stock_expense")
+  purchaseDate         DateTime  @map("purchase_date") @db.Date
+  deliveryDate         DateTime? @map("delivery_date") @db.Date
+  sourceLocation       String?   @map("source_location") @db.VarChar(180)
+  vehicleNumber        String?   @map("vehicle_number") @db.VarChar(32)
+  driverName           String?   @map("driver_name") @db.VarChar(120)
+  driverPhone          String?   @map("driver_phone") @db.VarChar(32)
+  grossWeight          Decimal?  @map("gross_weight") @db.Decimal(18, 4)
+  tareWeight           Decimal?  @map("tare_weight") @db.Decimal(18, 4)
+  netWeight            Decimal?  @map("net_weight") @db.Decimal(18, 4)
+  transportIncluded    Boolean   @default(false) @map("transport_included")
+  transportCharges     Decimal   @default(0) @map("transport_charges") @db.Decimal(18, 2)
+  loadingCharges       Decimal   @default(0) @map("loading_charges") @db.Decimal(18, 2)
+  royaltyCharges       Decimal   @default(0) @map("royalty_charges") @db.Decimal(18, 2)
+  extractionExpenses   Decimal   @default(0) @map("extraction_expenses") @db.Decimal(18, 2)
+  labourExpenses       Decimal   @default(0) @map("labour_expenses") @db.Decimal(18, 2)
+  otherCharges         Decimal   @default(0) @map("other_charges") @db.Decimal(18, 2)
+  taxAmount            Decimal   @default(0) @map("tax_amount") @db.Decimal(18, 2)
+  materialValue        Decimal   @default(0) @map("material_value") @db.Decimal(18, 2)
+  totalAcquisitionCost Decimal   @default(0) @map("total_acquisition_cost") @db.Decimal(18, 2)
+  excavatorMachineryId String?   @map("excavator_machinery_id") @db.Uuid
+  excavatorHours       Decimal?  @map("excavator_hours") @db.Decimal(10, 2)
+  loadingMachineryName String?   @map("loading_machinery_name") @db.VarChar(120)
+  royaltyChallanNo     String?   @map("royalty_challan_no") @db.VarChar(64)
+  transitDocNo         String?   @map("transit_doc_no") @db.VarChar(64)
+  receivingEmployee    String?   @map("receiving_employee") @db.VarChar(120)
+  remarks              String?   @db.Text
+  idempotencyKey       String?   @map("idempotency_key") @db.VarChar(80)
+  createdById          String    @map("created_by_id") @db.Uuid
+  receivedById         String?   @map("received_by_id") @db.Uuid
+  receivedAt           DateTime? @map("received_at")
+  version              Int       @default(1)
+  createdAt            DateTime  @default(now()) @map("created_at")
+  updatedAt            DateTime  @updatedAt @map("updated_at")
+
+  organization       Organization         @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  crusherPlant       CrusherPlant?        @relation(fields: [crusherPlantId], references: [id], onDelete: SetNull)
+  supplier           BusinessParty?       @relation(fields: [supplierId], references: [id], onDelete: Restrict)
+  source             MaterialSource?      @relation(fields: [sourceId], references: [id], onDelete: Restrict)
+  warehouse          Warehouse?           @relation(fields: [warehouseId], references: [id], onDelete: SetNull)
+  trip               VehicleTrip?         @relation(fields: [tripId], references: [id], onDelete: SetNull)
+  excavatorMachinery Machinery?           @relation(fields: [excavatorMachineryId], references: [id], onDelete: SetNull)
+  items              SourcingRecordItem[]
+  purchaseInvoice    PurchaseInvoice?
+  purchaseReturns    PurchaseReturn[]
+
+  @@unique([organizationId, referenceNo])
+  @@unique([organizationId, idempotencyKey])
+  @@index([organizationId, sourcingMode, status, purchaseDate])
+  @@map("sourcing_records")
+}
+
+model SourcingRecordItem {
+  id               String  @id @default(uuid()) @db.Uuid
+  organizationId   String  @map("organization_id") @db.Uuid
+  sourcingRecordId String  @map("sourcing_record_id") @db.Uuid
+  materialId       String? @map("material_id") @db.Uuid
+  itemDescription  String? @map("item_description") @db.VarChar(180)
+  unitCode         String  @map("unit_code") @db.VarChar(24)
+  orderedQty       Decimal @default(0) @map("ordered_qty") @db.Decimal(18, 4)
+  receivedQty      Decimal @default(0) @map("received_qty") @db.Decimal(18, 4)
+  rejectedQty      Decimal @default(0) @map("rejected_qty") @db.Decimal(18, 4)
+  unitRate         Decimal @default(0) @map("unit_rate") @db.Decimal(18, 2)
+  lineTotal        Decimal @default(0) @map("line_total") @db.Decimal(18, 2)
+  qualityRemarks   String? @map("quality_remarks") @db.VarChar(255)
+  isStockTracked   Boolean @default(true) @map("is_stock_tracked")
+
+  sourcingRecord SourcingRecord @relation(fields: [sourcingRecordId], references: [id], onDelete: Cascade)
+  material       Material?      @relation(fields: [materialId], references: [id], onDelete: Restrict)
+
+  @@index([organizationId, sourcingRecordId])
+  @@map("sourcing_record_items")
+}
+
+model PurchaseInvoice {
+  id               String   @id @default(uuid()) @db.Uuid
+  organizationId   String   @map("organization_id") @db.Uuid
+  supplierId       String   @map("supplier_id") @db.Uuid
+  sourcingRecordId String?  @unique @map("sourcing_record_id") @db.Uuid
+  invoiceNumber    String   @map("invoice_number") @db.VarChar(64)
+  invoiceDate      DateTime @map("invoice_date") @db.Date
+  subtotal         Decimal  @db.Decimal(18, 2)
+  taxAmount        Decimal  @default(0) @map("tax_amount") @db.Decimal(18, 2)
+  otherCharges     Decimal  @default(0) @map("other_charges") @db.Decimal(18, 2)
+  totalAmount      Decimal  @map("total_amount") @db.Decimal(18, 2)
+  paidAmount       Decimal  @default(0) @map("paid_amount") @db.Decimal(18, 2)
+  creditedAmount   Decimal  @default(0) @map("credited_amount") @db.Decimal(18, 2)
+  status           String   @default("UNPAID") @db.VarChar(24) // UNPAID, PARTIAL, PAID, CANCELLED
+  notes            String?  @db.VarChar(255)
+  idempotencyKey   String?  @map("idempotency_key") @db.VarChar(80)
+  createdById      String   @map("created_by_id") @db.Uuid
+  version          Int      @default(1)
+  createdAt        DateTime @default(now()) @map("created_at")
+  updatedAt        DateTime @updatedAt @map("updated_at")
+
+  organization    Organization                @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  supplier        BusinessParty               @relation(fields: [supplierId], references: [id], onDelete: Restrict)
+  sourcingRecord  SourcingRecord?             @relation(fields: [sourcingRecordId], references: [id], onDelete: SetNull)
+  allocations     SupplierPaymentAllocation[]
+  purchaseReturns PurchaseReturn[]
+
+  @@unique([organizationId, supplierId, invoiceNumber])
+  @@unique([organizationId, idempotencyKey])
+  @@index([organizationId, supplierId, status])
+  @@map("purchase_invoices")
+}
+
+model SupplierPayment {
+  id              String   @id @default(uuid()) @db.Uuid
+  organizationId  String   @map("organization_id") @db.Uuid
+  supplierId      String   @map("supplier_id") @db.Uuid
+  paymentNumber   String   @map("payment_number") @db.VarChar(48)
+  paymentDate     DateTime @map("payment_date") @db.Date
+  amount          Decimal  @db.Decimal(18, 2)
+  allocatedAmount Decimal  @default(0) @map("allocated_amount") @db.Decimal(18, 2)
+  method          String   @db.VarChar(32) // CASH, UPI, BANK_TRANSFER, CHEQUE
+  referenceNo     String?  @map("reference_no") @db.VarChar(80)
+  remarks         String?  @db.VarChar(255)
+  isAdvance       Boolean  @default(false) @map("is_advance")
+  idempotencyKey  String?  @map("idempotency_key") @db.VarChar(80)
+  recordedById    String   @map("recorded_by_id") @db.Uuid
+  createdAt       DateTime @default(now()) @map("created_at")
+
+  organization Organization                @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  supplier     BusinessParty               @relation(fields: [supplierId], references: [id], onDelete: Restrict)
+  allocations  SupplierPaymentAllocation[]
+
+  @@unique([organizationId, paymentNumber])
+  @@unique([organizationId, idempotencyKey])
+  @@index([organizationId, supplierId, paymentDate])
+  @@map("supplier_payments")
+}
+
+model SupplierPaymentAllocation {
+  id             String   @id @default(uuid()) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  paymentId      String   @map("payment_id") @db.Uuid
+  invoiceId      String   @map("invoice_id") @db.Uuid
+  amount         Decimal  @db.Decimal(18, 2)
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  payment SupplierPayment @relation(fields: [paymentId], references: [id], onDelete: Cascade)
+  invoice PurchaseInvoice @relation(fields: [invoiceId], references: [id], onDelete: Restrict)
+
+  @@index([organizationId, paymentId])
+  @@index([organizationId, invoiceId])
+  @@map("supplier_payment_allocations")
+}
+
+model PurchaseReturn {
+  id                String   @id @default(uuid()) @db.Uuid
+  organizationId    String   @map("organization_id") @db.Uuid
+  supplierId        String   @map("supplier_id") @db.Uuid
+  purchaseInvoiceId String?  @map("purchase_invoice_id") @db.Uuid
+  sourcingRecordId  String?  @map("sourcing_record_id") @db.Uuid
+  returnNumber      String   @map("return_number") @db.VarChar(48)
+  returnDate        DateTime @map("return_date") @db.Date
+  materialId        String?  @map("material_id") @db.Uuid
+  warehouseId       String?  @map("warehouse_id") @db.Uuid
+  quantity          Decimal  @default(0) @db.Decimal(18, 4)
+  unitRate          Decimal  @default(0) @map("unit_rate") @db.Decimal(18, 2)
+  creditNoteAmount  Decimal  @map("credit_note_amount") @db.Decimal(18, 2)
+  reason            String   @db.VarChar(255)
+  status            String   @default("POSTED") @db.VarChar(24)
+  createdById       String   @map("created_by_id") @db.Uuid
+  createdAt         DateTime @default(now()) @map("created_at")
+
+  organization    Organization     @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  supplier        BusinessParty    @relation(fields: [supplierId], references: [id], onDelete: Restrict)
+  purchaseInvoice PurchaseInvoice? @relation(fields: [purchaseInvoiceId], references: [id], onDelete: SetNull)
+  sourcingRecord  SourcingRecord?  @relation(fields: [sourcingRecordId], references: [id], onDelete: SetNull)
+  material        Material?        @relation(fields: [materialId], references: [id], onDelete: SetNull)
+  warehouse       Warehouse?       @relation(fields: [warehouseId], references: [id], onDelete: SetNull)
+
+  @@unique([organizationId, returnNumber])
+  @@index([organizationId, supplierId])
+  @@map("purchase_returns")
 }
 
 
@@ -969,4 +1564,1079 @@ model Notification {
 
   @@index([organizationId, userId, readAt, createdAt])
   @@map("notifications")
+}
+
+// ==============================================================================
+// Phase 11 (Crusher Phase 3): Drivers, Vehicle Docs, Rentals, Machinery Logs, Maintenance & Fuel
+// ==============================================================================
+
+model Driver {
+  id             String    @id @default(uuid()) @db.Uuid
+  organizationId String    @map("organization_id") @db.Uuid
+  code           String    @db.VarChar(32)
+  fullName       String    @map("full_name") @db.VarChar(160)
+  phone          String?   @db.VarChar(32)
+  licenseNumber  String?   @map("license_number") @db.VarChar(64)
+  licenseExpiry  DateTime? @map("license_expiry") @db.Date
+  salaryType     String    @default("MONTHLY") @map("salary_type") @db.VarChar(24)
+  isActive       Boolean   @default(true) @map("is_active")
+  createdAt      DateTime  @default(now()) @map("created_at")
+  updatedAt      DateTime  @updatedAt @map("updated_at")
+
+  organization     Organization  @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  assignedVehicles Vehicle[]     @relation("AssignedVehicleDriver")
+  trips            VehicleTrip[]
+
+  @@unique([organizationId, code])
+  @@index([organizationId])
+  @@map("drivers")
+}
+
+model VehicleDocument {
+  id                 String    @id @default(uuid()) @db.Uuid
+  organizationId     String    @map("organization_id") @db.Uuid
+  vehicleId          String    @map("vehicle_id") @db.Uuid
+  docType            String    @map("doc_type") @db.VarChar(32) // RC, INSURANCE, FITNESS, PUC, ROAD_TAX, PERMIT, OTHER
+  documentNumber     String    @map("document_number") @db.VarChar(80)
+  issuingAuthority   String?   @map("issuing_authority") @db.VarChar(160)
+  issueDate          DateTime? @map("issue_date") @db.Date
+  expiryDate         DateTime? @map("expiry_date") @db.Date
+  renewalDate        DateTime? @map("renewal_date") @db.Date
+  renewalCost        Decimal   @default(0) @map("renewal_cost") @db.Decimal(18, 2)
+  verificationStatus String    @default("VERIFIED") @map("verification_status") @db.VarChar(24)
+  isUnderRenewal     Boolean   @default(false) @map("is_under_renewal")
+  remarks            String?   @db.VarChar(255)
+  version            Int       @default(1)
+  createdAt          DateTime  @default(now()) @map("created_at")
+  updatedAt          DateTime  @updatedAt @map("updated_at")
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  vehicle      Vehicle      @relation(fields: [vehicleId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, vehicleId, expiryDate])
+  @@map("vehicle_documents")
+}
+
+model VehicleRentalAgreement {
+  id             String    @id @default(uuid()) @db.Uuid
+  organizationId String    @map("organization_id") @db.Uuid
+  vehicleId      String    @map("vehicle_id") @db.Uuid
+  ownerName      String    @map("owner_name") @db.VarChar(160)
+  rentalType     String    @map("rental_type") @db.VarChar(24) // PER_TRIP, DAILY, MONTHLY
+  rateAmount     Decimal   @map("rate_amount") @db.Decimal(18, 2)
+  startDate      DateTime  @map("start_date") @db.Date
+  endDate        DateTime? @map("end_date") @db.Date
+  isActive       Boolean   @default(true) @map("is_active")
+  createdAt      DateTime  @default(now()) @map("created_at")
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  vehicle      Vehicle      @relation(fields: [vehicleId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, vehicleId])
+  @@map("vehicle_rental_agreements")
+}
+
+model MachineryRunningLog {
+  id                     String   @id @default(uuid()) @db.Uuid
+  organizationId         String   @map("organization_id") @db.Uuid
+  machineryId            String   @map("machinery_id") @db.Uuid
+  logDate                DateTime @map("log_date") @db.Date
+  shift                  String   @default("DAY") @db.VarChar(24)
+  operatorName           String?  @map("operator_name") @db.VarChar(120)
+  startHourMeter         Decimal? @map("start_hour_meter") @db.Decimal(14, 2)
+  endHourMeter           Decimal? @map("end_hour_meter") @db.Decimal(14, 2)
+  totalRunningHours      Decimal  @map("total_running_hours") @db.Decimal(10, 2)
+  idleHours              Decimal  @default(0) @map("idle_hours") @db.Decimal(10, 2)
+  dieselIssuedLitres     Decimal  @default(0) @map("diesel_issued_litres") @db.Decimal(14, 2)
+  actualDieselConsumed   Decimal? @map("actual_diesel_consumed") @db.Decimal(14, 2)
+  electricityGeneratedKwh Decimal? @map("electricity_generated_kwh") @db.Decimal(14, 2)
+  reasonForOperation     String?  @map("reason_for_operation") @db.VarChar(180)
+  sourceLocation         String?  @map("source_location") @db.VarChar(160)
+  materialHandled        String?  @map("material_handled") @db.VarChar(160)
+  vehiclesLoadedCount    Int?     @map("vehicles_loaded_count")
+  downtimeMinutes        Int      @default(0) @map("downtime_minutes")
+  breakdownReason        String?  @map("breakdown_reason") @db.VarChar(255)
+  remarks                String?  @db.Text
+  createdById            String   @map("created_by_id") @db.Uuid
+  createdAt              DateTime @default(now()) @map("created_at")
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  machinery    Machinery    @relation(fields: [machineryId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, machineryId, logDate])
+  @@map("machinery_running_logs")
+}
+
+model MaintenanceRecord {
+  id                   String    @id @default(uuid()) @db.Uuid
+  organizationId       String    @map("organization_id") @db.Uuid
+  assetType            String    @map("asset_type") @db.VarChar(24) // VEHICLE, MACHINERY
+  vehicleId            String?   @map("vehicle_id") @db.Uuid
+  machineryId          String?   @map("machinery_id") @db.Uuid
+  maintenanceType      String    @map("maintenance_type") @db.VarChar(32) // SCHEDULED, PREVENTIVE, BREAKDOWN, EMERGENCY, OIL_CHANGE, TYRE, INSURANCE_REPAIR
+  reportedIssue        String    @map("reported_issue") @db.VarChar(255)
+  serviceDate          DateTime  @map("service_date") @db.Date
+  odometerOrHourMeter  Decimal?  @map("odometer_or_hour_meter") @db.Decimal(14, 2)
+  workshopOrTechnician String?   @map("workshop_or_technician") @db.VarChar(160)
+  sparePartsCost       Decimal   @default(0) @map("spare_parts_cost") @db.Decimal(18, 2)
+  labourCharges        Decimal   @default(0) @map("labour_charges") @db.Decimal(18, 2)
+  otherCharges         Decimal   @default(0) @map("other_charges") @db.Decimal(18, 2)
+  totalCost            Decimal   @map("total_cost") @db.Decimal(18, 2)
+  downtimeHours        Decimal   @default(0) @map("downtime_hours") @db.Decimal(10, 2)
+  nextServiceDate      DateTime? @map("next_service_date") @db.Date
+  nextServiceMeter     Decimal?  @map("next_service_meter") @db.Decimal(14, 2)
+  completionStatus     String    @default("COMPLETED") @map("completion_status") @db.VarChar(24)
+  remarks              String?   @db.Text
+  createdById          String    @map("created_by_id") @db.Uuid
+  createdAt            DateTime  @default(now()) @map("created_at")
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  vehicle      Vehicle?     @relation(fields: [vehicleId], references: [id], onDelete: SetNull)
+  machinery    Machinery?   @relation(fields: [machineryId], references: [id], onDelete: SetNull)
+
+  @@index([organizationId, assetType, serviceDate])
+  @@map("maintenance_records")
+}
+
+model FuelTank {
+  id                String   @id @default(uuid()) @db.Uuid
+  organizationId    String   @map("organization_id") @db.Uuid
+  crusherPlantId    String?  @map("crusher_plant_id") @db.Uuid
+  code              String   @db.VarChar(32)
+  name              String   @db.VarChar(120)
+  location          String?  @db.VarChar(160)
+  fuelType          String   @default("HSD_DIESEL") @map("fuel_type") @db.VarChar(32)
+  capacityLitres    Decimal  @map("capacity_litres") @db.Decimal(14, 2)
+  openingBalance    Decimal  @default(0) @map("opening_balance") @db.Decimal(14, 2)
+  currentBalance    Decimal  @default(0) @map("current_balance") @db.Decimal(14, 2)
+  minStockThreshold Decimal  @default(200) @map("min_stock_threshold") @db.Decimal(14, 2)
+  isActive          Boolean  @default(true) @map("is_active")
+  version           Int      @default(1)
+  createdAt         DateTime @default(now()) @map("created_at")
+  updatedAt         DateTime @updatedAt @map("updated_at")
+
+  organization    Organization         @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  crusherPlant    CrusherPlant?        @relation(fields: [crusherPlantId], references: [id], onDelete: SetNull)
+  purchases       FuelPurchase[]
+  issues          FuelIssue[]
+  returns         FuelReturn[]
+  reconciliations FuelReconciliation[]
+
+  @@unique([organizationId, code])
+  @@index([organizationId])
+  @@map("fuel_tanks")
+}
+
+model FuelPurchase {
+  id               String   @id @default(uuid()) @db.Uuid
+  organizationId   String   @map("organization_id") @db.Uuid
+  purchaseNumber   String   @map("purchase_number") @db.VarChar(48)
+  purchaseMode     String   @map("purchase_mode") @db.VarChar(32) // BULK_TANK, DIRECT_PUMP, DIRECT_VEHICLE, DIRECT_MACHINERY
+  tankId           String?  @map("tank_id") @db.Uuid
+  vehicleId        String?  @map("vehicle_id") @db.Uuid
+  machineryId      String?  @map("machinery_id") @db.Uuid
+  supplierName     String   @map("supplier_name") @db.VarChar(160)
+  fuelType         String   @default("HSD_DIESEL") @map("fuel_type") @db.VarChar(32)
+  purchaseDate     DateTime @map("purchase_date") @db.Date
+  quantityLitres   Decimal  @map("quantity_litres") @db.Decimal(14, 2)
+  ratePerLitre     Decimal  @map("rate_per_litre") @db.Decimal(14, 2)
+  totalCost        Decimal  @map("total_cost") @db.Decimal(18, 2)
+  invoiceNumber    String?  @map("invoice_number") @db.VarChar(64)
+  paymentStatus    String   @default("PAID") @map("payment_status") @db.VarChar(24)
+  remarks          String?  @db.VarChar(255)
+  idempotencyKey   String?  @map("idempotency_key") @db.VarChar(80)
+  createdById      String   @map("created_by_id") @db.Uuid
+  createdAt        DateTime @default(now()) @map("created_at")
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  tank         FuelTank?    @relation(fields: [tankId], references: [id], onDelete: SetNull)
+  vehicle      Vehicle?     @relation(fields: [vehicleId], references: [id], onDelete: SetNull)
+  machinery    Machinery?   @relation(fields: [machineryId], references: [id], onDelete: SetNull)
+
+  @@unique([organizationId, purchaseNumber])
+  @@unique([organizationId, idempotencyKey])
+  @@index([organizationId, purchaseDate])
+  @@map("fuel_purchases")
+}
+
+model FuelIssue {
+  id                  String   @id @default(uuid()) @db.Uuid
+  organizationId      String   @map("organization_id") @db.Uuid
+  issueNumber         String   @map("issue_number") @db.VarChar(48)
+  tankId              String   @map("tank_id") @db.Uuid
+  targetType          String   @map("target_type") @db.VarChar(24) // VEHICLE, MACHINERY
+  vehicleId           String?  @map("vehicle_id") @db.Uuid
+  machineryId         String?  @map("machinery_id") @db.Uuid
+  tripId              String?  @map("trip_id") @db.Uuid
+  operatorOrDriver    String?  @map("operator_or_driver") @db.VarChar(120)
+  issuedAt            DateTime @default(now()) @map("issued_at")
+  quantityLitres      Decimal  @map("quantity_litres") @db.Decimal(14, 2)
+  actualConsumed      Decimal? @map("actual_consumed") @db.Decimal(14, 2)
+  odometerReading     Decimal? @map("odometer_reading") @db.Decimal(14, 2)
+  hourMeterReading    Decimal? @map("hour_meter_reading") @db.Decimal(14, 2)
+  estimatedCost       Decimal  @default(0) @map("estimated_cost") @db.Decimal(18, 2)
+  abnormalFlag        Boolean  @default(false) @map("abnormal_flag")
+  remarks             String?  @db.VarChar(255)
+  idempotencyKey      String?  @map("idempotency_key") @db.VarChar(80)
+  issuedById          String   @map("issued_by_id") @db.Uuid
+  createdAt           DateTime @default(now()) @map("created_at")
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  tank         FuelTank     @relation(fields: [tankId], references: [id], onDelete: Restrict)
+  vehicle      Vehicle?     @relation(fields: [vehicleId], references: [id], onDelete: SetNull)
+  machinery    Machinery?   @relation(fields: [machineryId], references: [id], onDelete: SetNull)
+  trip         VehicleTrip? @relation(fields: [tripId], references: [id], onDelete: SetNull)
+
+  @@unique([organizationId, issueNumber])
+  @@unique([organizationId, idempotencyKey])
+  @@index([organizationId, issuedAt])
+  @@map("fuel_issues")
+}
+
+model FuelReturn {
+  id             String   @id @default(uuid()) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  tankId         String   @map("tank_id") @db.Uuid
+  quantityLitres Decimal  @map("quantity_litres") @db.Decimal(14, 2)
+  reason         String   @db.VarChar(255)
+  returnedAt     DateTime @default(now()) @map("returned_at")
+  recordedById   String   @map("recorded_by_id") @db.Uuid
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  tank         FuelTank     @relation(fields: [tankId], references: [id], onDelete: Restrict)
+
+  @@index([organizationId, tankId])
+  @@map("fuel_returns")
+}
+
+model FuelReconciliation {
+  id                String   @id @default(uuid()) @db.Uuid
+  organizationId    String   @map("organization_id") @db.Uuid
+  tankId            String   @map("tank_id") @db.Uuid
+  reconcileDate     DateTime @map("reconcile_date") @db.Date
+  bookStockLitres   Decimal  @map("book_stock_litres") @db.Decimal(14, 2)
+  physicalLitres    Decimal  @map("physical_litres") @db.Decimal(14, 2)
+  discrepancyLitres Decimal  @map("discrepancy_litres") @db.Decimal(14, 2)
+  reason            String   @db.VarChar(255)
+  recordedById      String   @map("recorded_by_id") @db.Uuid
+  createdAt         DateTime @default(now()) @map("created_at")
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  tank         FuelTank     @relation(fields: [tankId], references: [id], onDelete: Restrict)
+
+  @@index([organizationId, tankId, reconcileDate])
+  @@map("fuel_reconciliations")
+}
+
+// ==============================================================================
+// Phase 12 (Crusher Phase 4): Reservations, Adjustments & Multi-Input/Output Production
+// ==============================================================================
+
+model StockReservation {
+  id             String    @id @default(uuid()) @db.Uuid
+  organizationId String    @map("organization_id") @db.Uuid
+  warehouseId    String    @map("warehouse_id") @db.Uuid
+  materialId     String    @map("material_id") @db.Uuid
+  referenceType  String    @map("reference_type") @db.VarChar(48) // CUSTOMER_ORDER, INTER_DEPT_TRANSFER, MANUAL
+  referenceId    String    @map("reference_id") @db.VarChar(80)
+  reservedQty    Decimal   @map("reserved_qty") @db.Decimal(18, 4)
+  releasedQty    Decimal   @default(0) @map("released_qty") @db.Decimal(18, 4)
+  status         String    @default("ACTIVE") @db.VarChar(24) // ACTIVE, PARTIAL, FULFILLED, RELEASED, CANCELLED
+  expiresAt      DateTime? @map("expires_at")
+  remarks        String?   @db.VarChar(255)
+  createdById    String    @map("created_by_id") @db.Uuid
+  version        Int       @default(1)
+  createdAt      DateTime  @default(now()) @map("created_at")
+  updatedAt      DateTime  @updatedAt @map("updated_at")
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  warehouse    Warehouse    @relation(fields: [warehouseId], references: [id], onDelete: Restrict)
+  material     Material     @relation(fields: [materialId], references: [id], onDelete: Restrict)
+
+  @@index([organizationId, warehouseId, materialId, status])
+  @@map("stock_reservations")
+}
+
+model StockAdjustment {
+  id                 String    @id @default(uuid()) @db.Uuid
+  organizationId     String    @map("organization_id") @db.Uuid
+  adjustmentNumber   String    @map("adjustment_number") @db.VarChar(48)
+  warehouseId        String    @map("warehouse_id") @db.Uuid
+  materialId         String    @map("material_id") @db.Uuid
+  adjustmentType     String    @map("adjustment_type") @db.VarChar(32) // RECONCILIATION, WASTAGE, DAMAGE, OPENING_CORRECTION
+  systemQtySnapshot  Decimal   @map("system_qty_snapshot") @db.Decimal(18, 4)
+  physicalQty        Decimal   @map("physical_qty") @db.Decimal(18, 4)
+  deltaQty           Decimal   @map("delta_qty") @db.Decimal(18, 4)
+  reason             String    @db.Text
+  status             String    @default("PENDING_APPROVAL") @db.VarChar(24) // PENDING_APPROVAL, APPROVED, REJECTED
+  requestedById      String    @map("requested_by_id") @db.Uuid
+  approvedById       String?   @map("approved_by_id") @db.Uuid
+  approvedAt         DateTime? @map("approved_at")
+  rejectionReason    String?   @map("rejection_reason") @db.VarChar(255)
+  movementId         String?   @map("movement_id") @db.Uuid
+  version            Int       @default(1)
+  createdAt          DateTime  @default(now()) @map("created_at")
+  updatedAt          DateTime  @updatedAt @map("updated_at")
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  warehouse    Warehouse    @relation(fields: [warehouseId], references: [id], onDelete: Restrict)
+  material     Material     @relation(fields: [materialId], references: [id], onDelete: Restrict)
+
+  @@unique([organizationId, adjustmentNumber])
+  @@index([organizationId, status, createdAt])
+  @@map("stock_adjustments")
+}
+
+model CrusherProductionBatch {
+  id                   String    @id @default(uuid()) @db.Uuid
+  organizationId       String    @map("organization_id") @db.Uuid
+  crusherPlantId       String?   @map("crusher_plant_id") @db.Uuid
+  machineryId          String?   @map("machinery_id") @db.Uuid
+  batchNumber          String    @map("batch_number") @db.VarChar(48)
+  cadence              String    @default("DAILY") @db.VarChar(24) // DAILY, SHIFT, BATCH
+  productionDate       DateTime  @map("production_date") @db.Date
+  shift                String    @default("DAY") @db.VarChar(24) // DAY, NIGHT, GENERAL
+  supervisorName       String?   @map("supervisor_name") @db.VarChar(120)
+  startTime            String?   @map("start_time") @db.VarChar(16)
+  endTime              String?   @map("end_time") @db.VarChar(16)
+  crusherRunningHours  Decimal   @default(0) @map("crusher_running_hours") @db.Decimal(10, 2)
+  electricityKwh       Decimal   @default(0) @map("electricity_kwh") @db.Decimal(14, 2)
+  dgRunningHours       Decimal   @default(0) @map("dg_running_hours") @db.Decimal(10, 2)
+  dieselConsumedLitres Decimal   @default(0) @map("diesel_consumed_litres") @db.Decimal(14, 2)
+  labourCount          Int       @default(0) @map("labour_count")
+  labourCost           Decimal   @default(0) @map("labour_cost") @db.Decimal(18, 2)
+  utilityFuelCost      Decimal   @default(0) @map("utility_fuel_cost") @db.Decimal(18, 2)
+  machineryMaintCost   Decimal   @default(0) @map("machinery_maint_cost") @db.Decimal(18, 2)
+  rawMaterialCost      Decimal   @default(0) @map("raw_material_cost") @db.Decimal(18, 2)
+  totalBatchCost       Decimal   @default(0) @map("total_batch_cost") @db.Decimal(18, 2)
+  costAllocationMethod String    @default("PROPORTIONAL_OUTPUT_QTY") @map("cost_allocation_method") @db.VarChar(32)
+  downtimeMinutes      Int       @default(0) @map("downtime_minutes")
+  breakdownReason      String?   @map("breakdown_reason") @db.VarChar(255)
+  qualityRemarks       String?   @map("quality_remarks") @db.Text
+  hasMixedUnits        Boolean   @default(false) @map("has_mixed_units")
+  totalInputWeightMt   Decimal?  @map("total_input_weight_mt") @db.Decimal(18, 4)
+  totalOutputWeightMt  Decimal?  @map("total_output_weight_mt") @db.Decimal(18, 4)
+  lossWeightMt         Decimal?  @map("loss_weight_mt") @db.Decimal(18, 4)
+  yieldPercent         Decimal?  @map("yield_percent") @db.Decimal(7, 2)
+  status               String    @default("DRAFT") @db.VarChar(24) // DRAFT, SUBMITTED, REVIEWED, APPROVED, INVENTORY_POSTED, REVERSED
+  reviewedById         String?   @map("reviewed_by_id") @db.Uuid
+  approvedById         String?   @map("approved_by_id") @db.Uuid
+  postedById           String?   @map("posted_by_id") @db.Uuid
+  postedAt             DateTime? @map("posted_at")
+  reversedById         String?   @map("reversed_by_id") @db.Uuid
+  reversedAt           DateTime? @map("reversed_at")
+  reversalReason       String?   @map("reversal_reason") @db.VarChar(255)
+  idempotencyKey       String?   @map("idempotency_key") @db.VarChar(80)
+  createdById          String    @map("created_by_id") @db.Uuid
+  version              Int       @default(1)
+  createdAt            DateTime  @default(now()) @map("created_at")
+  updatedAt            DateTime  @updatedAt @map("updated_at")
+
+  organization Organization              @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  crusherPlant CrusherPlant?             @relation(fields: [crusherPlantId], references: [id], onDelete: SetNull)
+  machinery    Machinery?                @relation(fields: [machineryId], references: [id], onDelete: SetNull)
+  inputs       CrusherProductionInput[]
+  outputs      CrusherProductionOutput[]
+
+  @@unique([organizationId, batchNumber])
+  @@unique([organizationId, idempotencyKey])
+  @@index([organizationId, productionDate, status])
+  @@map("crusher_production_batches")
+}
+
+model CrusherProductionInput {
+  id               String   @id @default(uuid()) @db.Uuid
+  organizationId   String   @map("organization_id") @db.Uuid
+  batchId          String   @map("batch_id") @db.Uuid
+  warehouseId      String   @map("warehouse_id") @db.Uuid
+  materialId       String   @map("material_id") @db.Uuid
+  unitCode         String   @map("unit_code") @db.VarChar(24)
+  quantityConsumed Decimal  @map("quantity_consumed") @db.Decimal(18, 4)
+  unitCost         Decimal  @default(0) @map("unit_cost") @db.Decimal(18, 2)
+  totalCost        Decimal  @default(0) @map("total_cost") @db.Decimal(18, 2)
+  weightMt         Decimal? @map("weight_mt") @db.Decimal(18, 4)
+
+  batch     CrusherProductionBatch @relation(fields: [batchId], references: [id], onDelete: Cascade)
+  warehouse Warehouse              @relation(fields: [warehouseId], references: [id], onDelete: Restrict)
+  material  Material               @relation(fields: [materialId], references: [id], onDelete: Restrict)
+
+  @@index([organizationId, batchId])
+  @@map("crusher_production_inputs")
+}
+
+model CrusherProductionOutput {
+  id                 String   @id @default(uuid()) @db.Uuid
+  organizationId     String   @map("organization_id") @db.Uuid
+  batchId            String   @map("batch_id") @db.Uuid
+  warehouseId        String   @map("warehouse_id") @db.Uuid
+  materialId         String   @map("material_id") @db.Uuid
+  unitCode           String   @map("unit_code") @db.VarChar(24)
+  quantityProduced   Decimal  @map("quantity_produced") @db.Decimal(18, 4)
+  isByProduct        Boolean  @default(false) @map("is_by_product")
+  allocationSharePct Decimal  @default(0) @map("allocation_share_pct") @db.Decimal(7, 2)
+  allocatedUnitCost  Decimal  @default(0) @map("allocated_unit_cost") @db.Decimal(18, 2)
+  allocatedTotalCost Decimal  @default(0) @map("allocated_total_cost") @db.Decimal(18, 2)
+  weightMt           Decimal? @map("weight_mt") @db.Decimal(18, 4)
+
+  batch     CrusherProductionBatch @relation(fields: [batchId], references: [id], onDelete: Cascade)
+  warehouse Warehouse              @relation(fields: [warehouseId], references: [id], onDelete: Restrict)
+  material  Material               @relation(fields: [materialId], references: [id], onDelete: Restrict)
+
+  @@index([organizationId, batchId])
+  @@map("crusher_production_outputs")
+}
+
+// ==============================================================================
+// Phase 13 (Crusher Phase 5): Pricing, Customer Orders, Rate Approvals, Dispatch & Billing
+// ==============================================================================
+
+model PriceList {
+  id               String    @id @default(uuid()) @db.Uuid
+  organizationId   String    @map("organization_id") @db.Uuid
+  crusherPlantId   String?   @map("crusher_plant_id") @db.Uuid
+  name             String    @db.VarChar(160)
+  customerCategory String    @default("ALL") @map("customer_category") @db.VarChar(48)
+  effectiveDate    DateTime  @map("effective_date") @db.Date
+  expiryDate       DateTime? @map("expiry_date") @db.Date
+  isActive         Boolean   @default(true) @map("is_active")
+  createdById      String    @map("created_by_id") @db.Uuid
+  version          Int       @default(1)
+  createdAt        DateTime  @default(now()) @map("created_at")
+  updatedAt        DateTime  @updatedAt @map("updated_at")
+
+  organization Organization    @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  crusherPlant CrusherPlant?   @relation(fields: [crusherPlantId], references: [id], onDelete: SetNull)
+  items        PriceListItem[]
+
+  @@index([organizationId, isActive, effectiveDate])
+  @@map("price_lists")
+}
+
+model PriceListItem {
+  id           String  @id @default(uuid()) @db.Uuid
+  priceListId  String  @map("price_list_id") @db.Uuid
+  materialId   String  @map("material_id") @db.Uuid
+  unitCode     String  @map("unit_code") @db.VarChar(24)
+  standardRate Decimal @map("standard_rate") @db.Decimal(18, 2)
+  minimumRate  Decimal @default(0) @map("minimum_rate") @db.Decimal(18, 2)
+  taxPercent   Decimal @default(0) @map("tax_percent") @db.Decimal(7, 2)
+  isActive     Boolean @default(true) @map("is_active")
+
+  priceList PriceList @relation(fields: [priceListId], references: [id], onDelete: Cascade)
+  material  Material  @relation(fields: [materialId], references: [id], onDelete: Restrict)
+
+  @@unique([priceListId, materialId, unitCode])
+  @@map("price_list_items")
+}
+
+model RateApprovalRule {
+  id                 String   @id @default(uuid()) @db.Uuid
+  organizationId     String   @map("organization_id") @db.Uuid
+  crusherPlantId     String?  @map("crusher_plant_id") @db.Uuid
+  ruleName           String   @map("rule_name") @db.VarChar(120)
+  approvalMode       String   @default("ABOVE_DISCOUNT_PCT") @map("approval_mode") @db.VarChar(32)
+  maxAutoDiscountPct Decimal  @default(0) @map("max_auto_discount_pct") @db.Decimal(6, 2)
+  approverRoleCode   String   @default("CRUSHER_MANAGER") @map("approver_role_code") @db.VarChar(48)
+  isActive           Boolean  @default(true) @map("is_active")
+  createdAt          DateTime @default(now()) @map("created_at")
+
+  organization Organization  @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  crusherPlant CrusherPlant? @relation(fields: [crusherPlantId], references: [id], onDelete: SetNull)
+
+  @@index([organizationId, isActive])
+  @@map("rate_approval_rules")
+}
+
+model CustomerOrder {
+  id                   String    @id @default(uuid()) @db.Uuid
+  organizationId       String    @map("organization_id") @db.Uuid
+  crusherPlantId       String?   @map("crusher_plant_id") @db.Uuid
+  orderNumber          String    @map("order_number") @db.VarChar(48)
+  customerId           String    @map("customer_id") @db.Uuid
+  orderDate            DateTime  @map("order_date") @db.Date
+  expectedDeliveryDate DateTime? @map("expected_delivery_date") @db.Date
+  deliveryLocation     String?   @map("delivery_location") @db.VarChar(255)
+  transportRequired    Boolean   @default(true) @map("transport_required")
+  paymentTerms         String    @default("CREDIT") @map("payment_terms") @db.VarChar(24)
+  creditCheckStatus    String    @default("PASSED") @map("credit_check_status") @db.VarChar(32)
+  status               String    @default("APPROVED") @db.VarChar(32)
+  salesOperatorName    String?   @map("sales_operator_name") @db.VarChar(120)
+  remarks              String?   @db.Text
+  idempotencyKey       String?   @map("idempotency_key") @db.VarChar(80)
+  createdById          String    @map("created_by_id") @db.Uuid
+  version              Int       @default(1)
+  createdAt            DateTime  @default(now()) @map("created_at")
+  updatedAt            DateTime  @updatedAt @map("updated_at")
+
+  organization  Organization          @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  crusherPlant  CrusherPlant?         @relation(fields: [crusherPlantId], references: [id], onDelete: SetNull)
+  customer      BusinessParty         @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  items         CustomerOrderItem[]
+  rateApprovals RateApprovalRequest[]
+  dispatches    SalesDispatch[]
+
+  @@unique([organizationId, orderNumber])
+  @@unique([organizationId, idempotencyKey])
+  @@index([organizationId, customerId, status])
+  @@map("customer_orders")
+}
+
+model CustomerOrderItem {
+  id            String    @id @default(uuid()) @db.Uuid
+  orderId       String    @map("order_id") @db.Uuid
+  materialId    String    @map("material_id") @db.Uuid
+  unitCode      String    @map("unit_code") @db.VarChar(24)
+  orderedQty    Decimal   @map("ordered_qty") @db.Decimal(18, 4)
+  fulfilledQty  Decimal   @default(0) @map("fulfilled_qty") @db.Decimal(18, 4)
+  standardRate  Decimal   @map("standard_rate") @db.Decimal(18, 2)
+  requestedRate Decimal   @map("requested_rate") @db.Decimal(18, 2)
+  approvedRate  Decimal?  @map("approved_rate") @db.Decimal(18, 2)
+  rateLockedAt  DateTime? @map("rate_locked_at")
+  rateStatus    String    @default("AUTO_APPROVED") @map("rate_status") @db.VarChar(32)
+  taxPercent    Decimal   @default(0) @map("tax_percent") @db.Decimal(7, 2)
+  remarks       String?   @db.VarChar(255)
+
+  order         CustomerOrder         @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  material      Material              @relation(fields: [materialId], references: [id], onDelete: Restrict)
+  rateApprovals RateApprovalRequest[]
+  dispatchItems SalesDispatchItem[]
+
+  @@index([orderId])
+  @@map("customer_order_items")
+}
+
+model RateApprovalRequest {
+  id              String    @id @default(uuid()) @db.Uuid
+  organizationId  String    @map("organization_id") @db.Uuid
+  orderId         String    @map("order_id") @db.Uuid
+  orderItemId     String    @map("order_item_id") @db.Uuid
+  customerId      String    @map("customer_id") @db.Uuid
+  materialId      String    @map("material_id") @db.Uuid
+  requestedQty    Decimal   @map("requested_qty") @db.Decimal(18, 4)
+  standardRate    Decimal   @map("standard_rate") @db.Decimal(18, 2)
+  requestedRate   Decimal   @map("requested_rate") @db.Decimal(18, 2)
+  approvedRate    Decimal?  @map("approved_rate") @db.Decimal(18, 2)
+  discountPercent Decimal   @default(0) @map("discount_percent") @db.Decimal(7, 2)
+  reason          String?   @db.VarChar(255)
+  status          String    @default("PENDING") @db.VarChar(32)
+  requestedById   String    @map("requested_by_id") @db.Uuid
+  approverId      String?   @map("approver_id") @db.Uuid
+  decidedAt       DateTime? @map("decided_at")
+  approverComment String?   @map("approver_comment") @db.VarChar(255)
+  version         Int       @default(1)
+  createdAt       DateTime  @default(now()) @map("created_at")
+  updatedAt       DateTime  @updatedAt @map("updated_at")
+
+  organization Organization          @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  order        CustomerOrder         @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  orderItem    CustomerOrderItem     @relation(fields: [orderItemId], references: [id], onDelete: Cascade)
+  customer     BusinessParty         @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  material     Material              @relation(fields: [materialId], references: [id], onDelete: Restrict)
+  history      RateApprovalHistory[]
+
+  @@index([organizationId, status, createdAt])
+  @@map("rate_approval_requests")
+}
+
+model RateApprovalHistory {
+  id             String   @id @default(uuid()) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  requestId      String   @map("request_id") @db.Uuid
+  action         String   @db.VarChar(32)
+  previousRate   Decimal  @map("previous_rate") @db.Decimal(18, 2)
+  newRate        Decimal  @map("new_rate") @db.Decimal(18, 2)
+  actorId        String   @map("actor_id") @db.Uuid
+  comment        String?  @db.VarChar(255)
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  request RateApprovalRequest @relation(fields: [requestId], references: [id], onDelete: Cascade)
+
+  @@index([requestId])
+  @@map("rate_approval_history")
+}
+
+model SalesDispatch {
+  id                   String    @id @default(uuid()) @db.Uuid
+  organizationId       String    @map("organization_id") @db.Uuid
+  crusherPlantId       String?   @map("crusher_plant_id") @db.Uuid
+  dispatchNumber       String    @map("dispatch_number") @db.VarChar(48)
+  challanNumber        String    @map("challan_number") @db.VarChar(48)
+  serialNo             String?   @map("serial_no") @db.VarChar(32)
+  supplyChallanNo      String?   @map("supply_challan_no") @db.VarChar(64)
+  orderId              String?   @map("order_id") @db.Uuid
+  customerId           String    @map("customer_id") @db.Uuid
+  dispatchDate         DateTime  @map("dispatch_date") @db.Date
+  dispatchTime         String?   @map("dispatch_time") @db.VarChar(16)
+  fromLocation         String?   @map("from_location") @db.VarChar(180)
+  vehicleId            String?   @map("vehicle_id") @db.Uuid
+  vehicleNumber        String    @map("vehicle_number") @db.VarChar(32)
+  vehicleOwnership     String    @default("COMPANY") @map("vehicle_ownership") @db.VarChar(24)
+  driverName           String?   @map("driver_name") @db.VarChar(120)
+  driverPhone          String?   @map("driver_phone") @db.VarChar(32)
+  tripId               String?   @map("trip_id") @db.Uuid
+  measurementMethod    String    @default("MANUAL_WEIGHT") @map("measurement_method") @db.VarChar(32)
+  grossWeight          Decimal?  @map("gross_weight") @db.Decimal(18, 4)
+  tareWeight           Decimal?  @map("tare_weight") @db.Decimal(18, 4)
+  netWeight            Decimal?  @map("net_weight") @db.Decimal(18, 4)
+  destination          String?   @db.VarChar(255)
+  transportCharges     Decimal   @default(0) @map("transport_charges") @db.Decimal(18, 2)
+  royaltyCharges       Decimal   @default(0) @map("royalty_charges") @db.Decimal(18, 2)
+  transitDocNo         String?   @map("transit_doc_no") @db.VarChar(64)
+  dispatchOperatorName String?   @map("dispatch_operator_name") @db.VarChar(120)
+  status               String    @default("DISPATCHED") @db.VarChar(24)
+  stockPosted          Boolean   @default(false) @map("stock_posted")
+  invoicedFlag         Boolean   @default(false) @map("invoiced_flag")
+  cancelReason         String?   @map("cancel_reason") @db.VarChar(255)
+  cancelledAt          DateTime? @map("cancelled_at")
+  remarks              String?   @db.Text
+  idempotencyKey       String?   @map("idempotency_key") @db.VarChar(80)
+  createdById          String    @map("created_by_id") @db.Uuid
+  version              Int       @default(1)
+  createdAt            DateTime  @default(now()) @map("created_at")
+  updatedAt            DateTime  @updatedAt @map("updated_at")
+
+  organization       Organization                @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  crusherPlant       CrusherPlant?               @relation(fields: [crusherPlantId], references: [id], onDelete: SetNull)
+  order              CustomerOrder?              @relation(fields: [orderId], references: [id], onDelete: SetNull)
+  customer           BusinessParty               @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  vehicle            Vehicle?                    @relation(fields: [vehicleId], references: [id], onDelete: SetNull)
+  trip               VehicleTrip?                @relation(fields: [tripId], references: [id], onDelete: SetNull)
+  items              SalesDispatchItem[]
+  invoiceAllocations InvoiceDispatchAllocation[]
+  salesReturns       SalesReturn[]
+
+  @@unique([organizationId, dispatchNumber])
+  @@unique([organizationId, challanNumber])
+  @@unique([organizationId, idempotencyKey])
+  @@index([organizationId, dispatchDate, status])
+  @@map("sales_dispatches")
+}
+
+model SalesDispatchItem {
+  id              String   @id @default(uuid()) @db.Uuid
+  dispatchId      String   @map("dispatch_id") @db.Uuid
+  orderItemId     String?  @map("order_item_id") @db.Uuid
+  warehouseId     String   @map("warehouse_id") @db.Uuid
+  materialId      String   @map("material_id") @db.Uuid
+  unitCode        String   @map("unit_code") @db.VarChar(24)
+  orderedQty      Decimal? @map("ordered_qty") @db.Decimal(18, 4)
+  loadedQty       Decimal  @map("loaded_qty") @db.Decimal(18, 4)
+  dispatchedQty   Decimal  @map("dispatched_qty") @db.Decimal(18, 4)
+  approvedRate    Decimal  @map("approved_rate") @db.Decimal(18, 2)
+  lineAmount      Decimal  @map("line_amount") @db.Decimal(18, 2)
+  discountAmount  Decimal  @default(0) @map("discount_amount") @db.Decimal(18, 2)
+  taxPercent      Decimal  @default(0) @map("tax_percent") @db.Decimal(7, 2)
+  taxAmount       Decimal  @default(0) @map("tax_amount") @db.Decimal(18, 2)
+  totalLineAmount Decimal  @map("total_line_amount") @db.Decimal(18, 2)
+  isInvoiced      Boolean  @default(false) @map("is_invoiced")
+
+  dispatch     SalesDispatch      @relation(fields: [dispatchId], references: [id], onDelete: Cascade)
+  orderItem    CustomerOrderItem? @relation(fields: [orderItemId], references: [id], onDelete: SetNull)
+  warehouse    Warehouse          @relation(fields: [warehouseId], references: [id], onDelete: Restrict)
+  material     Material           @relation(fields: [materialId], references: [id], onDelete: Restrict)
+  invoiceItems InvoiceItem[]
+
+  @@index([dispatchId])
+  @@map("sales_dispatch_items")
+}
+
+model InvoiceItem {
+  id             String  @id @default(uuid()) @db.Uuid
+  organizationId String  @map("organization_id") @db.Uuid
+  invoiceId      String  @map("invoice_id") @db.Uuid
+  dispatchItemId String? @map("dispatch_item_id") @db.Uuid
+  materialId     String? @map("material_id") @db.Uuid
+  description    String  @db.VarChar(200)
+  hsnCode        String? @map("hsn_code") @db.VarChar(24)
+  quantity       Decimal @db.Decimal(18, 4)
+  unitCode       String  @map("unit_code") @db.VarChar(24)
+  unitRate       Decimal @map("unit_rate") @db.Decimal(18, 2)
+  taxableAmount  Decimal @map("taxable_amount") @db.Decimal(18, 2)
+  discountAmount Decimal @default(0) @map("discount_amount") @db.Decimal(18, 2)
+  taxPercent     Decimal @default(0) @map("tax_percent") @db.Decimal(7, 2)
+  taxAmount      Decimal @default(0) @map("tax_amount") @db.Decimal(18, 2)
+  lineTotal      Decimal @map("line_total") @db.Decimal(18, 2)
+
+  organization Organization       @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  invoice      Invoice            @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  dispatchItem SalesDispatchItem? @relation(fields: [dispatchItemId], references: [id], onDelete: SetNull)
+  material     Material?          @relation(fields: [materialId], references: [id], onDelete: SetNull)
+
+  @@index([invoiceId])
+  @@map("invoice_items")
+}
+
+model InvoiceDispatchAllocation {
+  id         String   @id @default(uuid()) @db.Uuid
+  invoiceId  String   @map("invoice_id") @db.Uuid
+  dispatchId String   @unique @map("dispatch_id") @db.Uuid
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  invoice  Invoice       @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  dispatch SalesDispatch @relation(fields: [dispatchId], references: [id], onDelete: Restrict)
+
+  @@unique([invoiceId, dispatchId])
+  @@map("invoice_dispatch_allocations")
+}
+
+model SalesReturn {
+  id                String   @id @default(uuid()) @db.Uuid
+  organizationId    String   @map("organization_id") @db.Uuid
+  returnNumber      String   @map("return_number") @db.VarChar(48)
+  creditNoteNumber  String   @map("credit_note_number") @db.VarChar(48)
+  customerId        String   @map("customer_id") @db.Uuid
+  dispatchId        String?  @map("dispatch_id") @db.Uuid
+  invoiceId         String?  @map("invoice_id") @db.Uuid
+  warehouseId       String   @map("warehouse_id") @db.Uuid
+  materialId        String   @map("material_id") @db.Uuid
+  unitCode          String   @map("unit_code") @db.VarChar(24)
+  returnedQty       Decimal  @map("returned_qty") @db.Decimal(18, 4)
+  unitRate          Decimal  @map("unit_rate") @db.Decimal(18, 2)
+  returnValue       Decimal  @map("return_value") @db.Decimal(18, 2)
+  taxAmount         Decimal  @default(0) @map("tax_amount") @db.Decimal(18, 2)
+  totalCreditAmount Decimal  @map("total_credit_amount") @db.Decimal(18, 2)
+  restockInventory  Boolean  @default(true) @map("restock_inventory")
+  reason            String   @db.Text
+  status            String   @default("POSTED") @db.VarChar(24)
+  createdById       String   @map("created_by_id") @db.Uuid
+  createdAt         DateTime @default(now()) @map("created_at")
+
+  organization Organization   @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  customer     BusinessParty  @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  dispatch     SalesDispatch? @relation(fields: [dispatchId], references: [id], onDelete: SetNull)
+  invoice      Invoice?       @relation(fields: [invoiceId], references: [id], onDelete: SetNull)
+  warehouse    Warehouse      @relation(fields: [warehouseId], references: [id], onDelete: Restrict)
+  material     Material       @relation(fields: [materialId], references: [id], onDelete: Restrict)
+
+  @@unique([organizationId, returnNumber])
+  @@unique([organizationId, creditNoteNumber])
+  @@index([organizationId, customerId])
+  @@map("sales_returns")
+}
+
+// ==============================================================================
+// Phase 14 (Crusher Phase 6): Customer Payments, Allocations & Overhead Categories
+// ==============================================================================
+
+model CustomerPayment {
+  id                 String    @id @default(uuid()) @db.Uuid
+  organizationId     String    @map("organization_id") @db.Uuid
+  paymentNumber      String    @map("payment_number") @db.VarChar(48)
+  customerId         String    @map("customer_id") @db.Uuid
+  paymentDate        DateTime  @map("payment_date") @db.Date
+  amountReceived     Decimal   @map("amount_received") @db.Decimal(18, 2)
+  unallocatedAdvance Decimal   @default(0) @map("unallocated_advance") @db.Decimal(18, 2)
+  paymentMethod      String    @map("payment_method") @db.VarChar(32) // CASH, UPI, BANK_TRANSFER, CHEQUE
+  accountName        String?   @map("account_name") @db.VarChar(120)
+  transactionRef     String?   @map("transaction_ref") @db.VarChar(80)
+  receivingEmployee  String?   @map("receiving_employee") @db.VarChar(120)
+  status             String    @default("POSTED") @db.VarChar(24) // POSTED, REVERSED
+  reversedAt         DateTime? @map("reversed_at")
+  reversedById       String?   @map("reversed_by_id") @db.Uuid
+  reversalReason     String?   @map("reversal_reason") @db.VarChar(255)
+  remarks            String?   @db.Text
+  idempotencyKey     String?   @map("idempotency_key") @db.VarChar(80)
+  createdById        String    @map("created_by_id") @db.Uuid
+  version            Int       @default(1)
+  createdAt          DateTime  @default(now()) @map("created_at")
+  updatedAt          DateTime  @updatedAt @map("updated_at")
+
+  organization Organization                @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  customer     BusinessParty               @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  allocations  CustomerPaymentAllocation[]
+
+  @@unique([organizationId, paymentNumber])
+  @@unique([organizationId, idempotencyKey])
+  @@index([organizationId, customerId, paymentDate])
+  @@map("customer_payments")
+}
+
+model CustomerPaymentAllocation {
+  id              String   @id @default(uuid()) @db.Uuid
+  organizationId  String   @map("organization_id") @db.Uuid
+  paymentId       String   @map("payment_id") @db.Uuid
+  invoiceId       String   @map("invoice_id") @db.Uuid
+  allocatedAmount Decimal  @map("allocated_amount") @db.Decimal(18, 2)
+  createdAt       DateTime @default(now()) @map("created_at")
+
+  payment CustomerPayment @relation(fields: [paymentId], references: [id], onDelete: Cascade)
+  invoice Invoice         @relation(fields: [invoiceId], references: [id], onDelete: Restrict)
+
+  @@unique([paymentId, invoiceId])
+  @@index([organizationId, invoiceId])
+  @@map("customer_payment_allocations")
+}
+
+model CrusherExpenseCategory {
+  id                String   @id @default(uuid()) @db.Uuid
+  organizationId    String   @map("organization_id") @db.Uuid
+  code              String   @db.VarChar(48)
+  name              String   @db.VarChar(120)
+  defaultCostBucket String   @default("OVERHEAD") @map("default_cost_bucket") @db.VarChar(32)
+  isSystem          Boolean  @default(false) @map("is_system")
+  isActive          Boolean  @default(true) @map("is_active")
+  createdAt         DateTime @default(now()) @map("created_at")
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+
+  @@unique([organizationId, code])
+  @@index([organizationId])
+  @@map("crusher_expense_categories")
+}
+
+// ==============================================================================
+// Phase 15 (Crusher Phase 7): Payroll, Advances, Firm Profile & Compliance
+// ==============================================================================
+
+model EmployeeAdvance {
+  id              String   @id @default(uuid()) @db.Uuid
+  organizationId  String   @map("organization_id") @db.Uuid
+  employeeId      String   @map("employee_id") @db.Uuid
+  advanceDate     DateTime @map("advance_date") @db.Date
+  amount          Decimal  @db.Decimal(18, 2)
+  recoveredAmount Decimal  @default(0) @map("recovered_amount") @db.Decimal(18, 2)
+  paymentMethod   String   @default("CASH") @map("payment_method") @db.VarChar(24)
+  reason          String?  @db.VarChar(255)
+  status          String   @default("OPEN") @db.VarChar(24) // OPEN, PARTIAL, RECOVERED
+  createdById     String   @map("created_by_id") @db.Uuid
+  createdAt       DateTime @default(now()) @map("created_at")
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  employee     Employee     @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, employeeId, status])
+  @@map("employee_advances")
+}
+
+model SalaryRecord {
+  id              String    @id @default(uuid()) @db.Uuid
+  organizationId  String    @map("organization_id") @db.Uuid
+  employeeId      String    @map("employee_id") @db.Uuid
+  salaryMonth     String    @map("salary_month") @db.VarChar(16) // YYYY-MM
+  daysPresent     Decimal   @default(0) @map("days_present") @db.Decimal(6, 2)
+  overtimeHours   Decimal   @default(0) @map("overtime_hours") @db.Decimal(8, 2)
+  basicSalary     Decimal   @map("basic_salary") @db.Decimal(18, 2)
+  overtimeAmount  Decimal   @default(0) @map("overtime_amount") @db.Decimal(18, 2)
+  allowances      Decimal   @default(0) @db.Decimal(18, 2)
+  deductions      Decimal   @default(0) @db.Decimal(18, 2)
+  advanceAdjusted Decimal   @default(0) @map("advance_adjusted") @db.Decimal(18, 2)
+  netSalary       Decimal   @map("net_salary") @db.Decimal(18, 2)
+  paidAmount      Decimal   @default(0) @map("paid_amount") @db.Decimal(18, 2)
+  paymentStatus   String    @default("UNPAID") @map("payment_status") @db.VarChar(24) // UNPAID, PARTIAL, PAID
+  paymentDate     DateTime? @map("payment_date") @db.Date
+  paymentMethod   String?   @map("payment_method") @db.VarChar(24)
+  remarks         String?   @db.VarChar(255)
+  createdById     String    @map("created_by_id") @db.Uuid
+  version         Int       @default(1)
+  createdAt       DateTime  @default(now()) @map("created_at")
+  updatedAt       DateTime  @updatedAt @map("updated_at")
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  employee     Employee     @relation(fields: [employeeId], references: [id], onDelete: Restrict)
+
+  @@unique([organizationId, employeeId, salaryMonth])
+  @@index([organizationId, salaryMonth])
+  @@map("salary_records")
+}
+
+model FirmProfile {
+  id                 String   @id @default(uuid()) @db.Uuid
+  organizationId     String   @unique @map("organization_id") @db.Uuid
+  firmName           String   @map("firm_name") @db.VarChar(180)
+  legalEntityName    String?  @map("legal_entity_name") @db.VarChar(180)
+  registrationNumber String?  @map("registration_number") @db.VarChar(80)
+  address            String   @db.Text
+  contactPhones      String   @map("contact_phones") @db.VarChar(120)
+  email              String?  @db.VarChar(160)
+  ownerName          String?  @map("owner_name") @db.VarChar(160)
+  gstin              String?  @db.VarChar(20)
+  pan                String?  @db.VarChar(16)
+  bankName           String?  @map("bank_name") @db.VarChar(120)
+  bankAccountNo      String?  @map("bank_account_no") @db.VarChar(48)
+  bankIfsc           String?  @map("bank_ifsc") @db.VarChar(24)
+  signatoryName      String?  @map("signatory_name") @db.VarChar(120)
+  slipHeaderNote     String?  @map("slip_header_note") @db.VarChar(255)
+  updatedAt          DateTime @updatedAt @map("updated_at")
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+
+  @@map("firm_profiles")
+}
+
+model ComplianceDocumentType {
+  id             String   @id @default(uuid()) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  code           String   @db.VarChar(48)
+  name           String   @db.VarChar(160)
+  requiresExpiry Boolean  @default(true) @map("requires_expiry")
+  isSystem       Boolean  @default(false) @map("is_system")
+  isActive       Boolean  @default(true) @map("is_active")
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+
+  @@unique([organizationId, code])
+  @@map("compliance_document_types")
+}
+
+model ComplianceDocument {
+  id                   String    @id @default(uuid()) @db.Uuid
+  organizationId       String    @map("organization_id") @db.Uuid
+  crusherPlantId       String?   @map("crusher_plant_id") @db.Uuid
+  categoryCode         String    @map("category_code") @db.VarChar(48)
+  title                String    @db.VarChar(180)
+  registrationNumber   String?   @map("registration_number") @db.VarChar(80)
+  issuingAuthority     String?   @map("issuing_authority") @db.VarChar(160)
+  associatedAssetType  String    @default("FIRM") @map("associated_asset_type") @db.VarChar(32) // FIRM, PLANT, SOURCE, VEHICLE, MACHINERY
+  associatedAssetRef   String?   @map("associated_asset_ref") @db.VarChar(120)
+  issueDate            DateTime? @map("issue_date") @db.Date
+  expiryDate           DateTime? @map("expiry_date") @db.Date
+  renewalDate          DateTime? @map("renewal_date") @db.Date
+  renewalCost          Decimal   @default(0) @map("renewal_cost") @db.Decimal(18, 2)
+  responsibleEmployee  String?   @map("responsible_employee") @db.VarChar(120)
+  isUnderRenewal       Boolean   @default(false) @map("is_under_renewal")
+  verificationStatus   String    @default("VERIFIED") @map("verification_status") @db.VarChar(24)
+  remarks              String?   @db.Text
+  version              Int       @default(1)
+  createdAt            DateTime  @default(now()) @map("created_at")
+  updatedAt            DateTime  @updatedAt @map("updated_at")
+
+  organization Organization                @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  crusherPlant CrusherPlant?               @relation(fields: [crusherPlantId], references: [id], onDelete: SetNull)
+  renewals     ComplianceDocumentRenewal[]
+
+  @@index([organizationId, categoryCode, expiryDate])
+  @@map("compliance_documents")
+}
+
+model ComplianceDocumentRenewal {
+  id             String    @id @default(uuid()) @db.Uuid
+  organizationId String    @map("organization_id") @db.Uuid
+  documentId     String    @map("document_id") @db.Uuid
+  previousNumber String?   @map("previous_number") @db.VarChar(80)
+  previousExpiry DateTime? @map("previous_expiry") @db.Date
+  newNumber      String    @map("new_number") @db.VarChar(80)
+  newIssueDate   DateTime? @map("new_issue_date") @db.Date
+  newExpiryDate  DateTime? @map("new_expiry_date") @db.Date
+  renewalDate    DateTime  @map("renewal_date") @db.Date
+  govtFee        Decimal   @default(0) @map("govt_fee") @db.Decimal(18, 2)
+  serviceCharges Decimal   @default(0) @map("service_charges") @db.Decimal(18, 2)
+  totalCost      Decimal   @default(0) @map("total_cost") @db.Decimal(18, 2)
+  receiptRef     String?   @map("receipt_ref") @db.VarChar(80)
+  recordedById   String    @map("recorded_by_id") @db.Uuid
+  createdAt      DateTime  @default(now()) @map("created_at")
+
+  organization Organization       @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  document     ComplianceDocument @relation(fields: [documentId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, documentId, renewalDate])
+  @@map("compliance_document_renewals")
+}
+
+model RoyaltyTransitRecord {
+  id                    String    @id @default(uuid()) @db.Uuid
+  organizationId        String    @map("organization_id") @db.Uuid
+  challanNumber         String    @map("challan_number") @db.VarChar(64)
+  transitDocNo          String?   @map("transit_doc_no") @db.VarChar(64)
+  sourceName            String?   @map("source_name") @db.VarChar(160)
+  materialName          String    @map("material_name") @db.VarChar(120)
+  quantity              Decimal   @db.Decimal(18, 4)
+  unitCode              String    @map("unit_code") @db.VarChar(24)
+  royaltyAmount         Decimal   @default(0) @map("royalty_amount") @db.Decimal(18, 2)
+  issueDate             DateTime  @map("issue_date") @db.Date
+  validUntil            DateTime? @map("valid_until") @db.Date
+  linkedDispatchOrTrip  String?   @map("linked_dispatch_or_trip") @db.VarChar(80)
+  remarks               String?   @db.VarChar(255)
+  createdById           String    @map("created_by_id") @db.Uuid
+  createdAt             DateTime  @default(now()) @map("created_at")
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+
+  @@unique([organizationId, challanNumber])
+  @@index([organizationId, issueDate])
+  @@map("royalty_transit_records")
+}
+
+// ==============================================================================
+// Phase 16 (Crusher Phase 8): Provider-Independent GPS Hardware Adapter & Telemetry
+// ==============================================================================
+
+model GpsProvider {
+  id             String    @id @default(uuid()) @db.Uuid
+  organizationId String    @map("organization_id") @db.Uuid
+  name           String    @db.VarChar(120)
+  protocolType   String    @default("WEBHOOK_JSON") @map("protocol_type") @db.VarChar(32) // WEBHOOK_JSON, REST_POLL, TRACCAR, GENERIC_NMEA
+  endpointUrl    String?   @map("endpoint_url") @db.VarChar(255)
+  isActive       Boolean   @default(true) @map("is_active")
+  isDemoMode     Boolean   @default(false) @map("is_demo_mode")
+  lastSyncAt     DateTime? @map("last_sync_at")
+  createdAt      DateTime  @default(now()) @map("created_at")
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  devices      GpsDevice[]
+
+  @@index([organizationId])
+  @@map("gps_providers")
+}
+
+model GpsDevice {
+  id                 String    @id @default(uuid()) @db.Uuid
+  organizationId     String    @map("organization_id") @db.Uuid
+  providerId         String?   @map("provider_id") @db.Uuid
+  vehicleId          String?   @map("vehicle_id") @db.Uuid
+  deviceImei         String    @map("device_imei") @db.VarChar(64)
+  simNumber          String?   @map("sim_number") @db.VarChar(32)
+  connectivityStatus String    @default("UNCONFIGURED") @map("connectivity_status") @db.VarChar(24) // ONLINE, OFFLINE, UNCONFIGURED
+  lastLatitude       Decimal?  @map("last_latitude") @db.Decimal(10, 6)
+  lastLongitude      Decimal?  @map("last_longitude") @db.Decimal(10, 6)
+  lastSpeedKmh       Decimal?  @map("last_speed_kmh") @db.Decimal(6, 2)
+  ignitionOn         Boolean?  @map("ignition_on")
+  lastLocationName   String?   @map("last_location_name") @db.VarChar(180)
+  lastPingAt         DateTime? @map("last_ping_at")
+  isDemoData         Boolean   @default(false) @map("is_demo_data")
+  createdAt          DateTime  @default(now()) @map("created_at")
+
+  organization Organization        @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  provider     GpsProvider?        @relation(fields: [providerId], references: [id], onDelete: SetNull)
+  vehicle      Vehicle?            @relation(fields: [vehicleId], references: [id], onDelete: SetNull)
+  locations    GpsLocationRecord[]
+
+  @@unique([organizationId, deviceImei])
+  @@index([organizationId, connectivityStatus])
+  @@map("gps_devices")
+}
+
+model GpsGeofence {
+  id             String   @id @default(uuid()) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  name           String   @db.VarChar(120)
+  zoneType       String   @default("CRUSHER_PLANT") @map("zone_type") @db.VarChar(32) // CRUSHER_PLANT, OWN_SOURCE, CUSTOMER_SITE
+  latitude       Decimal  @db.Decimal(10, 6)
+  longitude      Decimal  @db.Decimal(10, 6)
+  radiusMeters   Int      @default(300) @map("radius_meters")
+  isActive       Boolean  @default(true) @map("is_active")
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+
+  @@index([organizationId])
+  @@map("gps_geofences")
+}
+
+model GpsLocationRecord {
+  id             String   @id @default(uuid()) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  deviceId       String   @map("device_id") @db.Uuid
+  latitude       Decimal  @db.Decimal(10, 6)
+  longitude      Decimal  @db.Decimal(10, 6)
+  speedKmh       Decimal  @default(0) @map("speed_kmh") @db.Decimal(6, 2)
+  ignitionOn     Boolean? @map("ignition_on")
+  recordedAt     DateTime @default(now()) @map("recorded_at")
+  isDemoData     Boolean  @default(false) @map("is_demo_data")
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  device       GpsDevice    @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, deviceId, recordedAt])
+  @@map("gps_location_records")
 }

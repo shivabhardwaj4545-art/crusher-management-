@@ -3,10 +3,16 @@ import { describe, expect, it } from "vitest";
 import { ApprovalsController } from "../approvals/approvals.controller";
 import { AuthController } from "../auth/auth.controller";
 import { CrusherController } from "../crusher/crusher.controller";
+import { CrusherConfigController } from "../crusher-config/crusher-config.controller";
+import { CrusherFinanceController } from "../crusher-finance/crusher-finance.controller";
+import { CrusherFleetController } from "../crusher-fleet/crusher-fleet.controller";
+import { CrusherHrComplianceController } from "../crusher-hr-compliance/crusher-hr-compliance.controller";
+import { CrusherHubController } from "../crusher-hub/crusher-hub.controller";
 import { DocumentsController } from "../documents/documents.controller";
 import { FieldController } from "../field/field.controller";
 import { FinanceController } from "../finance/finance.controller";
 import { FleetController } from "../fleet/fleet.controller";
+import { FuelController } from "../fuel/fuel.controller";
 import { HealthController } from "../health/health.controller";
 import { HrController } from "../hr/hr.controller";
 import { InventoryController } from "../inventory/inventory.controller";
@@ -14,8 +20,11 @@ import { NotificationsController } from "../notifications/notifications.controll
 import { OperationsController } from "../operations/operations.controller";
 import { DashboardController } from "../reports/dashboard.controller";
 import { ProcurementController } from "../procurement/procurement.controller";
+import { ProductionController } from "../production/production.controller";
+import { SalesController } from "../sales/sales.controller";
 import { ProjectsController } from "../projects/projects.controller";
 import { SearchReportsController } from "../reports/search-reports.controller";
+import { SourcingController } from "../sourcing/sourcing.controller";
 import { TransfersController } from "../transfers/transfers.controller";
 import { UsersController } from "../users/users.controller";
 
@@ -27,6 +36,15 @@ const ALL_API_CONTROLLERS = [
   ProjectsController,
   TransfersController,
   CrusherController,
+  CrusherConfigController,
+  CrusherFinanceController,
+  CrusherFleetController,
+  CrusherHrComplianceController,
+  CrusherHubController,
+  FuelController,
+  ProductionController,
+  SalesController,
+  SourcingController,
   ProcurementController,
   FinanceController,
   ApprovalsController,

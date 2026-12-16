@@ -1,9 +1,11 @@
 "use client";
 
 import React, { useMemo, useState } from "react";
+import Link from "next/link";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowLeft,
+  ArrowRight,
   Calendar,
   CheckCircle2,
   ClipboardList,
@@ -334,6 +336,15 @@ export function DepartmentWorkspace({ deptCode }: { deptCode: DeptCode }) {
         </div>
 
         <div className="flex flex-wrap gap-2">
+          {deptCode === "CRUSHER" && (
+            <Link
+              href="/crusher"
+              className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-800"
+            >
+              Crusher ERP Workspace
+              <ArrowRight className="h-3.5 w-3.5" />
+            </Link>
+          )}
           <button
             type="button"
             onClick={() => {

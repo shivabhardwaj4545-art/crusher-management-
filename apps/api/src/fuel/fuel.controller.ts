@@ -1,0 +1,271 @@
+import {
+  Body,
+  Controller,
+  Get,
+  Header,
+  Post,
+  Req,
+  UseGuards,
+} from "@nestjs/common";
+import {
+  IsDateString,
+  IsIn,
+  IsNumberString,
+  IsOptional,
+  IsString,
+  IsUUID,
+} from "class-validator";
+import { Request } from "express";
+import { AuthenticatedUser, AuthGuard } from "../auth/auth.guard";
+import { CsrfGuard } from "../auth/csrf.guard";
+import { RequirePermission } from "../rbac/permissions.decorator";
+import { PermissionsGuard } from "../rbac/permissions.guard";
+import { FuelService } from "./fuel.service";
+
+class CreateFuelTankDto {
+  @IsOptional()
+  @IsUUID()
+  crusherPlantId?: string;
+
+  @IsString()
+  code!: string;
+
+  @IsString()
+  name!: string;
+
+  @IsOptional()
+  @IsString()
+  location?: string;
+
+  @IsOptional()
+  @IsString()
+  fuelType?: string;
+
+  @IsNumberString()
+  capacityLitres!: string;
+
+  @IsOptional()
+  @IsNumberString()
+  openingBalance?: string;
+
+  @IsOptional()
+  @IsNumberString()
+  minStockThreshold?: string;
+}
+
+class RecordFuelPurchaseDto {
+  @IsIn(["BULK_TANK", "DIRECT_PUMP", "DIRECT_VEHICLE", "DIRECT_MACHINERY"])
+  purchaseMode!:
+    | "BULK_TANK"
+    | "DIRECT_PUMP"
+    | "DIRECT_VEHICLE"
+    | "DIRECT_MACHINERY";
+
+  @IsOptional()
+  @IsUUID()
+  tankId?: string;
+
+  @IsOptional()
+  @IsUUID()
+  vehicleId?: string;
+
+  @IsOptional()
+  @IsUUID()
+  machineryId?: string;
+
+  @IsString()
+  supplierName!: string;
+
+  @IsOptional()
+  @IsString()
+  fuelType?: string;
+
+  @IsDateString()
+  purchaseDate!: string;
+
+  @IsNumberString()
+  quantityLitres!: string;
+
+  @IsNumberString()
+  ratePerLitre!: string;
+
+  @IsOptional()
+  @IsString()
+  invoiceNumber?: string;
+
+  @IsOptional()
+  @IsString()
+  paymentStatus?: string;
+
+  @IsOptional()
+  @IsString()
+  remarks?: string;
+
+  @IsOptional()
+  @IsString()
+  idempotencyKey?: string;
+}
+
+class IssueFuelDto {
+  @IsUUID()
+  tankId!: string;
+
+  @IsIn(["VEHICLE", "MACHINERY"])
+  targetType!: "VEHICLE" | "MACHINERY";
+
+  @IsOptional()
+  @IsUUID()
+  vehicleId?: string;
+
+  @IsOptional()
+  @IsUUID()
+  machineryId?: string;
+
+  @IsOptional()
+  @IsUUID()
+  tripId?: string;
+
+  @IsOptional()
+  @IsString()
+  operatorOrDriver?: string;
+
+  @IsNumberString()
+  quantityLitres!: string;
+
+  @IsOptional()
+  @IsNumberString()
+  actualConsumed?: string;
+
+  @IsOptional()
+  @IsNumberString()
+  odometerReading?: string;
+
+  @IsOptional()
+  @IsNumberString()
+  hourMeterReading?: string;
+
+  @IsOptional()
+  @IsNumberString()
+  ratePerLitreEstimate?: string;
+
+  @IsOptional()
+  @IsNumberString()
+  abnormalThresholdLitres?: string;
+
+  @IsOptional()
+  @IsString()
+  remarks?: string;
+
+  @IsOptional()
+  @IsString()
+  idempotencyKey?: string;
+}
+
+class ReturnFuelDto {
+  @IsUUID()
+  tankId!: string;
+
+  @IsNumberString()
+  quantityLitres!: string;
+
+  @IsString()
+  reason!: string;
+}
+
+class ReconcileFuelDto {
+  @IsUUID()
+  tankId!: string;
+
+  @IsDateString()
+  reconcileDate!: string;
+
+  @IsNumberString()
+  physicalLitres!: string;
+
+  @IsString()
+  reason!: string;
+}
+
+@Controller("api/v1/fuel")
+@UseGuards(AuthGuard, PermissionsGuard)
+export class FuelController {
+  constructor(private readonly fuelService: FuelService) {}
+
+  @Get("dashboard")
+  @RequirePermission("fuel", "read")
+  @Header("Cache-Control", "private, no-store")
+  dashboard(@Req() req: Request & { user: AuthenticatedUser }) {
+    return this.fuelService.getFuelDashboard(req.user.organizationId);
+  }
+
+  @Post("tanks")
+  @UseGuards(CsrfGuard)
+  @RequirePermission("fuel", "create")
+  @Header("Cache-Control", "private, no-store")
+  createTank(
+    @Req() req: Request & { user: AuthenticatedUser },
+    @Body() dto: CreateFuelTankDto
+  ) {
+    return this.fuelService.createTank(req.user.organizationId, dto);
+  }
+
+  @Post("purchases")
+  @UseGuards(CsrfGuard)
+  @RequirePermission("fuel", "create")
+  @Header("Cache-Control", "private, no-store")
+  recordPurchase(
+    @Req() req: Request & { user: AuthenticatedUser },
+    @Body() dto: RecordFuelPurchaseDto
+  ) {
+    return this.fuelService.recordFuelPurchase(
+      req.user.organizationId,
+      req.user.userId,
+      dto
+    );
+  }
+
+  @Post("issues")
+  @UseGuards(CsrfGuard)
+  @RequirePermission("fuel", "create")
+  @Header("Cache-Control", "private, no-store")
+  issueFuel(
+    @Req() req: Request & { user: AuthenticatedUser },
+    @Body() dto: IssueFuelDto
+  ) {
+    return this.fuelService.issueFuel(
+      req.user.organizationId,
+      req.user.userId,
+      dto
+    );
+  }
+
+  @Post("returns")
+  @UseGuards(CsrfGuard)
+  @RequirePermission("fuel", "create")
+  @Header("Cache-Control", "private, no-store")
+  returnFuel(
+    @Req() req: Request & { user: AuthenticatedUser },
+    @Body() dto: ReturnFuelDto
+  ) {
+    return this.fuelService.returnFuel(
+      req.user.organizationId,
+      req.user.userId,
+      dto
+    );
+  }
+
+  @Post("reconcile")
+  @UseGuards(CsrfGuard)
+  @RequirePermission("fuel", "create")
+  @Header("Cache-Control", "private, no-store")
+  reconcile(
+    @Req() req: Request & { user: AuthenticatedUser },
+    @Body() dto: ReconcileFuelDto
+  ) {
+    return this.fuelService.reconcileTank(
+      req.user.organizationId,
+      req.user.userId,
+      dto
+    );
+  }
+}

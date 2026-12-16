@@ -1,0 +1,459 @@
+import { ConflictException } from "@nestjs/common";
+import { Prisma } from "@prisma/client";
+import { describe, expect, it, vi } from "vitest";
+import { InventoryService } from "../inventory/inventory.service";
+import { OutboxService } from "../outbox/outbox.service";
+import { REALTIME_EVENTS } from "../realtime/events";
+import { SalesService } from "./sales.service";
+
+describe("Crusher Phase 5: Customer Orders, Rate Approvals, Dispatch & Billing", () => {
+  it("createOrder triggers RateApprovalRequest when discounted beyond rule threshold", async () => {
+    const orderCreate = vi.fn().mockResolvedValue({
+      id: "ord-1",
+      orderNumber: "ORD-1001",
+      status: "PENDING_RATE_APPROVAL",
+      items: [{ id: "oi-1" }],
+    });
+    const reqCreate = vi.fn().mockResolvedValue({ id: "ra-1" });
+    const enqueueInTx = vi.fn().mockResolvedValue("ev-ra-1");
+    const publishAfterCommit = vi.fn().mockResolvedValue(undefined);
+    const inventory = { postMovementInTx: vi.fn() } as unknown as InventoryService;
+    const outbox = { enqueueInTx, publishAfterCommit } as unknown as OutboxService;
+
+    const prisma = {
+      runInTenantTransaction: vi.fn(async (_orgId, fn) =>
+        fn({
+          businessParty: {
+            findFirst: vi.fn().mockResolvedValue({
+              id: "cust-1",
+              name: "Metro Infra",
+              creditLimit: new Prisma.Decimal("500000"),
+            }),
+          },
+          rateApprovalRule: {
+            findFirst: vi.fn().mockResolvedValue({
+              approvalMode: "ABOVE_DISCOUNT_PCT",
+              maxAutoDiscountPct: new Prisma.Decimal("3.00"),
+            }),
+          },
+          priceListItem: {
+            findMany: vi.fn().mockResolvedValue([
+              {
+                materialId: "mat-20",
+                unitCode: "MT",
+                standardRate: new Prisma.Decimal("820"),
+                minimumRate: new Prisma.Decimal("760"),
+                taxPercent: new Prisma.Decimal("5"),
+              },
+            ]),
+          },
+          material: {
+            findMany: vi.fn().mockResolvedValue([
+              { id: "mat-20", name: "20mm", defaultSellingRate: new Prisma.Decimal("820") },
+            ]),
+          },
+          invoice: { findMany: vi.fn().mockResolvedValue([]) },
+          customerOrder: { findFirst: vi.fn(), create: orderCreate },
+          rateApprovalRequest: { create: reqCreate },
+        })
+      ),
+    } as never;
+
+    const svc = new SalesService(prisma, inventory, outbox);
+    const res = await svc.createOrder("org-1", "u-1", {
+      customerId: "cust-1",
+      orderDate: "2026-12-16",
+      items: [
+        {
+          materialId: "mat-20",
+          unitCode: "MT",
+          orderedQty: "100",
+          requestedRate: "770",
+          reason: "Bulk discount",
+        },
+      ],
+    });
+
+    expect(res.status).toBe("PENDING_RATE_APPROVAL");
+    expect(reqCreate).toHaveBeenCalledTimes(1);
+    expect(enqueueInTx).toHaveBeenCalledWith(
+      expect.anything(),
+      "org-1",
+      REALTIME_EVENTS.APPROVAL_REQUESTED,
+      "org:org-1",
+      expect.objectContaining({ type: "RATE_APPROVAL" })
+    );
+    expect(publishAfterCommit).toHaveBeenCalledWith("org-1", ["ev-ra-1"]);
+  });
+
+  it("decideRateApproval locks counter-approved rate on CustomerOrderItem and activates order", async () => {
+    const orderItemUpdate = vi.fn().mockResolvedValue({});
+    const orderUpdate = vi.fn().mockResolvedValue({});
+    const reqUpdate = vi.fn().mockResolvedValue({
+      id: "ra-1",
+      status: "MODIFIED_APPROVED",
+      approvedRate: new Prisma.Decimal("790.00"),
+    });
+    const inventory = { postMovementInTx: vi.fn() } as unknown as InventoryService;
+    const outbox = {
+      enqueueInTx: vi.fn().mockResolvedValue("ev-dec"),
+      publishAfterCommit: vi.fn().mockResolvedValue(undefined),
+    } as unknown as OutboxService;
+
+    const prisma = {
+      runInTenantTransaction: vi.fn(async (_orgId, fn) =>
+        fn({
+          $queryRaw: vi.fn().mockResolvedValue([
+            {
+              id: "ra-1",
+              status: "PENDING",
+              order_id: "ord-1",
+              order_item_id: "oi-1",
+              requested_rate: new Prisma.Decimal("770"),
+            },
+          ]),
+          rateApprovalRequest: { update: reqUpdate },
+          customerOrderItem: {
+            update: orderItemUpdate,
+            findMany: vi.fn().mockResolvedValue([{ rateStatus: "APPROVED" }]),
+          },
+          customerOrder: { update: orderUpdate },
+          auditLog: { create: vi.fn().mockResolvedValue({}) },
+        })
+      ),
+    } as never;
+
+    const svc = new SalesService(prisma, inventory, outbox);
+    await svc.decideRateApproval("org-1", "mgr-1", "ra-1", {
+      decision: "MODIFIED_APPROVED",
+      approvedRate: "790",
+      comment: "Approved at 790",
+    });
+
+    expect(orderItemUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          approvedRate: new Prisma.Decimal("790.00"),
+          rateStatus: "APPROVED",
+        }),
+      })
+    );
+    expect(orderUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ status: "APPROVED" }),
+      })
+    );
+  });
+
+  it("createAndPostDispatch enforces locked approved rate, rejects over-dispatch, and deducts stock once without weighbridge", async () => {
+    const postMovementInTx = vi
+      .fn()
+      .mockResolvedValue({ movementId: "mv-1", balanceAfter: "250", outboxIds: ["ev-mv"] });
+    const inventory = { postMovementInTx } as unknown as InventoryService;
+    const outbox = {
+      enqueueInTx: vi.fn().mockResolvedValue("ev-dsp"),
+      publishAfterCommit: vi.fn().mockResolvedValue(undefined),
+    } as unknown as OutboxService;
+
+    const dispatchCreate = vi.fn().mockResolvedValue({
+      id: "dsp-1",
+      dispatchNumber: "DSP-1",
+      challanNumber: "DC-1",
+      vehicleNumber: "KA01TR100",
+    });
+    const orderItemUpdate = vi.fn().mockResolvedValue({});
+
+    const prismaOk = {
+      runInTenantTransaction: vi.fn(async (_orgId, fn) =>
+        fn({
+          businessParty: { findFirst: vi.fn().mockResolvedValue({ id: "cust-1" }) },
+          material: {
+            findMany: vi.fn().mockResolvedValue([
+              { id: "mat-20", name: "20mm", defaultSellingRate: new Prisma.Decimal("820") },
+            ]),
+          },
+          $queryRaw: vi.fn().mockResolvedValue([
+            {
+              id: "oi-1",
+              ordered_qty: new Prisma.Decimal("100"),
+              fulfilled_qty: new Prisma.Decimal("60"),
+              approved_rate: new Prisma.Decimal("790.00"),
+              rate_status: "APPROVED",
+              tax_percent: new Prisma.Decimal("5"),
+            },
+          ]),
+          salesDispatch: {
+            findFirst: vi.fn(),
+            count: vi.fn().mockResolvedValue(0),
+            create: dispatchCreate,
+          },
+          customerOrderItem: {
+            update: orderItemUpdate,
+            findMany: vi
+              .fn()
+              .mockResolvedValue([
+                { orderedQty: new Prisma.Decimal("100"), fulfilledQty: new Prisma.Decimal("100") },
+              ]),
+          },
+          customerOrder: { update: vi.fn().mockResolvedValue({}) },
+          auditLog: { create: vi.fn().mockResolvedValue({}) },
+        })
+      ),
+    } as never;
+
+    const svc = new SalesService(prismaOk, inventory, outbox);
+    // Attempt to pass spoofed lower client unitRate -> server overrides with locked 790.00
+    await svc.createAndPostDispatch("org-1", "op-1", {
+      orderId: "ord-1",
+      customerId: "cust-1",
+      dispatchDate: "2026-12-16",
+      vehicleNumber: "KA01TR100",
+      measurementMethod: "CUBIC_FEET",
+      items: [
+        {
+          orderItemId: "oi-1",
+          warehouseId: "wh-fg",
+          materialId: "mat-20",
+          unitCode: "CFT",
+          loadedQty: "40",
+          dispatchedQty: "40",
+          unitRate: "500",
+        },
+      ],
+    });
+
+    expect(dispatchCreate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          items: {
+            create: [
+              expect.objectContaining({
+                approvedRate: new Prisma.Decimal("790.00"),
+                lineAmount: new Prisma.Decimal("31600.00"),
+              }),
+            ],
+          },
+        }),
+      })
+    );
+    expect(postMovementInTx).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        movementType: "OUT",
+        quantityDelta: "-40",
+        referenceType: "SALES_DISPATCH",
+      })
+    );
+
+    // Reject over-dispatch (> remaining 40)
+    await expect(
+      svc.createAndPostDispatch("org-1", "op-1", {
+        orderId: "ord-1",
+        customerId: "cust-1",
+        dispatchDate: "2026-12-16",
+        vehicleNumber: "KA01TR100",
+        measurementMethod: "CUBIC_FEET",
+        items: [
+          {
+            orderItemId: "oi-1",
+            warehouseId: "wh-fg",
+            materialId: "mat-20",
+            unitCode: "CFT",
+            loadedQty: "45",
+            dispatchedQty: "45",
+          },
+        ],
+      })
+    ).rejects.toThrow(ConflictException);
+  });
+
+  it("generateInvoiceFromDispatches bills multiple dispatches sequentially with ZERO duplicate stock deduction and prevents double invoicing", async () => {
+    const postMovementInTx = vi.fn();
+    const inventory = { postMovementInTx } as unknown as InventoryService;
+    const outbox = {
+      enqueueInTx: vi.fn().mockResolvedValue("ev-inv"),
+      publishAfterCommit: vi.fn().mockResolvedValue(undefined),
+    } as unknown as OutboxService;
+
+    const invoiceCreate = vi.fn().mockResolvedValue({
+      id: "inv-1",
+      invoiceNumber: "AKX-26-00010",
+      totalAmount: new Prisma.Decimal("27300.00"),
+    });
+
+    const prisma = {
+      runInTenantTransaction: vi.fn(async (_orgId, fn) =>
+        fn({
+          $queryRaw: vi
+            .fn()
+            .mockResolvedValueOnce([
+              { id: "d-1", customer_id: "cust-1", status: "DISPATCHED", invoiced_flag: false },
+              { id: "d-2", customer_id: "cust-1", status: "DISPATCHED", invoiced_flag: false },
+            ])
+            .mockResolvedValueOnce([
+              { id: "seq-1", prefix: "AKX-26-", padding: 5, next_number: 10 },
+            ]),
+          taxConfig: {
+            findFirst: vi.fn().mockResolvedValue({
+              id: "tax-5",
+              ratePercent: new Prisma.Decimal("5.00"),
+            }),
+          },
+          invoiceSequenceConfig: { update: vi.fn().mockResolvedValue({}) },
+          salesDispatch: {
+            findMany: vi.fn().mockResolvedValue([
+              {
+                id: "d-1",
+                dispatchNumber: "DSP-1",
+                crusherPlantId: "pl-1",
+                vehicleNumber: "KA01-1",
+                destination: "Site A",
+                transportCharges: new Prisma.Decimal("1000"),
+                royaltyCharges: new Prisma.Decimal("0"),
+                customer: {
+                  id: "cust-1",
+                  businessName: "Metro Infra",
+                  billingAddress: "BLR",
+                  gstin: "29ABC",
+                  paymentTermsDays: 30,
+                },
+                items: [
+                  {
+                    id: "di-1",
+                    materialId: "mat-20",
+                    dispatchedQty: new Prisma.Decimal("15"),
+                    unitCode: "MT",
+                    approvedRate: new Prisma.Decimal("800"),
+                    lineAmount: new Prisma.Decimal("12000"),
+                    discountAmount: new Prisma.Decimal("0"),
+                    material: { name: "20mm", hsnCode: "2517" },
+                  },
+                ],
+              },
+              {
+                id: "d-2",
+                dispatchNumber: "DSP-2",
+                crusherPlantId: "pl-1",
+                vehicleNumber: "KA01-2",
+                destination: "Site A",
+                transportCharges: new Prisma.Decimal("1000"),
+                royaltyCharges: new Prisma.Decimal("0"),
+                customer: {
+                  id: "cust-1",
+                  businessName: "Metro Infra",
+                  billingAddress: "BLR",
+                  gstin: "29ABC",
+                  paymentTermsDays: 30,
+                },
+                items: [
+                  {
+                    id: "di-2",
+                    materialId: "mat-20",
+                    dispatchedQty: new Prisma.Decimal("15"),
+                    unitCode: "MT",
+                    approvedRate: new Prisma.Decimal("800"),
+                    lineAmount: new Prisma.Decimal("12000"),
+                    discountAmount: new Prisma.Decimal("0"),
+                    material: { name: "20mm", hsnCode: "2517" },
+                  },
+                ],
+              },
+            ]),
+            updateMany: vi.fn().mockResolvedValue({}),
+          },
+          salesDispatchItem: { updateMany: vi.fn().mockResolvedValue({}) },
+          invoice: { findFirst: vi.fn(), create: invoiceCreate },
+          auditLog: { create: vi.fn().mockResolvedValue({}) },
+        })
+      ),
+    } as never;
+
+    const svc = new SalesService(prisma, inventory, outbox);
+    const inv = await svc.generateInvoiceFromDispatches("org-1", "bill-1", {
+      dispatchIds: ["d-1", "d-2"],
+      taxConfigId: "tax-5",
+    });
+
+    expect(inv.invoiceNumber).toBe("AKX-26-00010");
+    // CRITICAL: Invoicing must NEVER call InventoryService.postMovementInTx
+    expect(postMovementInTx).not.toHaveBeenCalled();
+
+    // Prevent duplicate invoicing
+    const prismaDup = {
+      runInTenantTransaction: vi.fn(async (_orgId, fn) =>
+        fn({
+          $queryRaw: vi.fn().mockResolvedValue([
+            { id: "d-1", customer_id: "cust-1", status: "INVOICED", invoiced_flag: true },
+          ]),
+        })
+      ),
+    } as never;
+    const svcDup = new SalesService(prismaDup, inventory, outbox);
+    await expect(
+      svcDup.generateInvoiceFromDispatches("org-1", "bill-1", {
+        dispatchIds: ["d-1"],
+        taxConfigId: "tax-5",
+      })
+    ).rejects.toThrow(ConflictException);
+  });
+
+  it("cancelInvoice blocks cancelling partially paid invoices and createSalesReturn restocks goods", async () => {
+    const postMovementInTx = vi
+      .fn()
+      .mockResolvedValue({ movementId: "mv-ret", balanceAfter: "55", outboxIds: ["ev-ret"] });
+    const inventory = { postMovementInTx } as unknown as InventoryService;
+    const outbox = {
+      enqueueInTx: vi.fn(),
+      publishAfterCommit: vi.fn().mockResolvedValue(undefined),
+    } as unknown as OutboxService;
+
+    const prismaPaid = {
+      runInTenantTransaction: vi.fn(async (_orgId, fn) =>
+        fn({
+          invoice: {
+            findFirst: vi.fn().mockResolvedValue({
+              id: "inv-1",
+              status: "PARTIAL",
+              paidAmount: new Prisma.Decimal("5000.00"),
+              dispatchAllocations: [],
+            }),
+          },
+        })
+      ),
+    } as never;
+
+    const svcPaid = new SalesService(prismaPaid, inventory, outbox);
+    await expect(
+      svcPaid.cancelInvoice("org-1", "mgr-1", "inv-1", "Mistake")
+    ).rejects.toThrow(ConflictException);
+
+    const prismaRet = {
+      runInTenantTransaction: vi.fn(async (_orgId, fn) =>
+        fn({
+          salesReturn: { create: vi.fn().mockResolvedValue({ id: "sr-1", returnNumber: "SRN-1" }) },
+          auditLog: { create: vi.fn().mockResolvedValue({}) },
+        })
+      ),
+    } as never;
+
+    const svcRet = new SalesService(prismaRet, inventory, outbox);
+    await svcRet.createSalesReturn("org-1", "op-1", {
+      customerId: "cust-1",
+      warehouseId: "wh-fg",
+      materialId: "mat-20",
+      unitCode: "MT",
+      returnedQty: "5",
+      unitRate: "800",
+      reason: "Rejected oversize material returned by site",
+    });
+
+    expect(postMovementInTx).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        movementType: "IN",
+        quantityDelta: "5",
+        referenceType: "SALES_RETURN",
+      })
+    );
+  });
+});

@@ -342,7 +342,7 @@ export class AuthService {
           include: {
             roleAssignments: {
               include: {
-                role: true,
+                role: { include: { permissions: true } },
                 department: { select: { id: true, code: true, name: true } },
               },
             },
@@ -361,10 +361,18 @@ export class AuthService {
       !roles.includes("OWNER") &&
       !roles.includes("ADMIN");
 
+    const permSet = new Set<string>();
+    for (const assignment of dbUser.roleAssignments) {
+      for (const p of assignment.role.permissions) {
+        permSet.add(`${p.resource}:${p.action}`);
+      }
+    }
+
     return {
       ...authUser,
       fullName: dbUser.fullName,
       roles,
+      permissions: Array.from(permSet),
       department: deptAssignment?.department ?? null,
       isSiteEmployee,
     };
