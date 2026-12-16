@@ -17,29 +17,58 @@ export class AllExceptionsFilter implements ExceptionFilter {
     const response = ctx.getResponse<Response>();
     const request = ctx.getRequest<Request & { requestId?: string }>();
 
+    const prismaCode =
+      typeof (exception as { code?: unknown })?.code === "string"
+        ? (exception as { code: string }).code
+        : undefined;
+
     const isDbUnavailable =
       exception instanceof Error &&
       (exception.name === "PrismaClientInitializationError" ||
         exception.message.includes("Environment variable not found: DATABASE_URL") ||
         exception.message.includes("Can't reach database server"));
 
-    const status = isDbUnavailable
-      ? HttpStatus.SERVICE_UNAVAILABLE
-      : exception instanceof HttpException
-        ? exception.getStatus()
-        : HttpStatus.INTERNAL_SERVER_ERROR;
+    const isSchemaMismatch = prismaCode === "P2021" || prismaCode === "P2022";
+    const isUniqueConflict = prismaCode === "P2002";
+    const isForeignKeyError = prismaCode === "P2003";
+    const isPrismaValidation =
+      exception instanceof Error &&
+      exception.name === "PrismaClientValidationError";
 
-    const message = isDbUnavailable
-      ? "Database not connected. Configure DATABASE_URL in .env and run Prisma migrations + seed."
-      : exception instanceof HttpException
-        ? exception.getResponse()
-        : "Internal server error";
+    let status: number;
+    let message: string | object;
+
+    if (isDbUnavailable) {
+      status = HttpStatus.SERVICE_UNAVAILABLE;
+      message =
+        "Database not connected. Configure DATABASE_URL in .env and run Prisma migrations + seed.";
+    } else if (isSchemaMismatch) {
+      status = HttpStatus.SERVICE_UNAVAILABLE;
+      message =
+        "Database schema is out of date. Restart the API or run Prisma db push + migrations.";
+    } else if (isUniqueConflict) {
+      status = HttpStatus.CONFLICT;
+      message = "A record with that unique code or value already exists.";
+    } else if (isForeignKeyError) {
+      status = HttpStatus.BAD_REQUEST;
+      message = "Referenced record does not exist or cannot be linked.";
+    } else if (isPrismaValidation) {
+      status = HttpStatus.BAD_REQUEST;
+      message = "Invalid request data for database operation.";
+    } else if (exception instanceof HttpException) {
+      status = exception.getStatus();
+      message = exception.getResponse();
+    } else {
+      status = HttpStatus.INTERNAL_SERVER_ERROR;
+      message = "Internal server error";
+    }
 
     logger.error({
       requestId: request.requestId,
       method: request.method,
       path: request.url,
       status,
+      prismaCode,
       err:
         exception instanceof Error
           ? { name: exception.name, message: exception.message }
@@ -53,10 +82,7 @@ export class AllExceptionsFilter implements ExceptionFilter {
         statusCode: status,
         requestId: request.requestId ?? null,
         timestamp: new Date().toISOString(),
-        message:
-          status === HttpStatus.INTERNAL_SERVER_ERROR
-            ? "Internal server error"
-            : message,
+        message,
       });
   }
 }

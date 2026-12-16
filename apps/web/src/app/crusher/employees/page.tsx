@@ -96,7 +96,10 @@ function EmployeesContent({ canCreate }: { canCreate: boolean }) {
     mutationFn: () =>
       apiFetch("/api/v1/crusher/admin/employees", {
         method: "POST",
-        body: JSON.stringify(empForm),
+        body: JSON.stringify({
+          ...empForm,
+          salaryRate: empForm.salaryRate.trim() || "0",
+        }),
       }),
     onSuccess: () => {
       setModal(null);

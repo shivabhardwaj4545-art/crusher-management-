@@ -72,7 +72,11 @@ export function CrusherPartiesView({
   const [salespersonName, setSalespersonName] = useState("");
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  const { data: parties = [], isLoading } = useQuery<BusinessPartyRow[]>({
+  const {
+    data: parties = [],
+    isLoading,
+    error: queryError,
+  } = useQuery<BusinessPartyRow[]>({
     queryKey: ["parties", type],
     queryFn: () => apiFetch<BusinessPartyRow[]>(`/api/v1/parties?type=${type}`),
   });
@@ -105,9 +109,9 @@ export function CrusherPartiesView({
           billingAddress: billingAddress || undefined,
           gstin: gstin || undefined,
           pan: pan || undefined,
-          creditLimit,
+          creditLimit: creditLimit.trim() || "0",
           paymentTermsDays: Number(paymentTermsDays) || 0,
-          openingBalance,
+          openingBalance: openingBalance.trim() || "0",
           salespersonName: salespersonName || undefined,
         }),
       }),
@@ -190,6 +194,14 @@ export function CrusherPartiesView({
           )}
         </div>
       </div>
+
+      {queryError && (
+        <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs text-rose-700">
+          {queryError instanceof Error
+            ? queryError.message
+            : `Failed to load ${label.toLowerCase()}s.`}
+        </div>
+      )}
 
       {showAdd && canManage && (
         <form

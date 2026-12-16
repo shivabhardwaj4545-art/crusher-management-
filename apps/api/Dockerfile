@@ -14,4 +14,4 @@ RUN npm --workspace=@aikodx/api run prisma:generate && npm --workspace=@aikodx/a
 
 USER appuser
 EXPOSE 4000
-CMD ["node", "apps/api/dist/main.js"]
+CMD ["node", "apps/api/scripts/docker-start.mjs"]
