@@ -37,8 +37,12 @@ export async function apiFetch<T>(
     try {
       const body = await res.json();
       if (typeof body?.message === "string") errMsg = body.message;
+      else if (Array.isArray(body?.message))
+        errMsg = body.message.join(", ");
       else if (typeof body?.message?.message === "string")
         errMsg = body.message.message;
+      else if (Array.isArray(body?.message?.message))
+        errMsg = body.message.message.join(", ");
     } catch {
       // Ignore parse error
     }

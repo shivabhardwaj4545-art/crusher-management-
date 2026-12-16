@@ -37,56 +37,94 @@ async function syncDatabase() {
     ...process.env,
     DATABASE_URL: dbUrl,
     HOME: "/tmp",
+    TMPDIR: "/tmp",
     XDG_CACHE_HOME: "/tmp/.cache",
+    XDG_CONFIG_HOME: "/tmp/.config",
     npm_config_cache: "/tmp/.npm",
     PRISMA_HIDE_UPDATE_MESSAGE: "1",
   };
 
-  for (let attempt = 1; attempt <= 5; attempt++) {
+  let pushed = false;
+  for (let attempt = 1; attempt <= 3; attempt++) {
     try {
-      console.log(`[api] Syncing database schema (attempt ${attempt}/5)...`);
+      console.log(`[api] Syncing database schema (attempt ${attempt}/3)...`);
       execFileSync(
         prismaBin,
         ["db", "push", "--skip-generate", `--schema=${schemaPath}`],
-        { stdio: "inherit", env: childEnv, cwd: apiDir }
+        { stdio: ["ignore", "inherit", "inherit"], env: childEnv, cwd: apiDir }
       );
+      pushed = true;
       break;
     } catch (err) {
-      if (attempt === 5) throw err;
-      console.warn("[api] Database not ready yet, retrying in 3s...");
-      await sleep(3000);
+      const msg = err instanceof Error ? err.message : String(err);
+      if (attempt === 3) {
+        console.error("[api] prisma db push did not complete cleanly:", msg);
+      } else {
+        console.warn("[api] Database sync attempt failed, retrying in 2s...");
+        await sleep(2000);
+      }
     }
   }
 
-  if (fs.existsSync(migrationsDir)) {
+  if (pushed && fs.existsSync(migrationsDir)) {
     const dirs = fs
       .readdirSync(migrationsDir, { withFileTypes: true })
       .filter((d) => d.isDirectory())
       .map((d) => d.name)
       .sort();
 
-    const chunks = [];
-    for (const dir of dirs) {
-      const sqlFile = path.join(migrationsDir, dir, "migration.sql");
-      if (fs.existsSync(sqlFile)) {
-        chunks.push(`-- ${dir}\n${fs.readFileSync(sqlFile, "utf8")}\n`);
-      }
-    }
+    const files = dirs
+      .map((dir) => ({
+        dir,
+        sqlFile: path.join(migrationsDir, dir, "migration.sql"),
+      }))
+      .filter((item) => fs.existsSync(item.sqlFile));
 
-    if (chunks.length > 0) {
+    if (files.length > 0) {
       const bundlePath = "/tmp/aikodx_rls_migrations.sql";
+      const chunks = files.map(
+        ({ dir, sqlFile }) => `-- ${dir}\n${fs.readFileSync(sqlFile, "utf8")}\n`
+      );
       fs.writeFileSync(bundlePath, chunks.join("\n"), "utf8");
       console.log(
-        `[api] Applying ${chunks.length} idempotent RLS/migration scripts...`
+        `[api] Applying ${files.length} idempotent RLS/migration scripts...`
       );
-      execFileSync(
-        prismaBin,
-        ["db", "execute", `--schema=${schemaPath}`, `--file=${bundlePath}`],
-        { stdio: "inherit", env: childEnv, cwd: apiDir }
-      );
+      try {
+        execFileSync(
+          prismaBin,
+          ["db", "execute", `--schema=${schemaPath}`, `--file=${bundlePath}`],
+          { stdio: ["ignore", "inherit", "inherit"], env: childEnv, cwd: apiDir }
+        );
+      } catch {
+        console.warn(
+          "[api] Bundled SQL execution hit an issue; applying scripts individually..."
+        );
+        for (const { dir, sqlFile } of files) {
+          try {
+            execFileSync(
+              prismaBin,
+              ["db", "execute", `--schema=${schemaPath}`, `--file=${sqlFile}`],
+              { stdio: ["ignore", "inherit", "inherit"], env: childEnv, cwd: apiDir }
+            );
+          } catch (fileErr) {
+            console.warn(
+              `[api] Migration script ${dir} skipped/warn:`,
+              fileErr instanceof Error ? fileErr.message : String(fileErr)
+            );
+          }
+        }
+      }
     }
   }
 }
 
-await syncDatabase();
+try {
+  await syncDatabase();
+} catch (err) {
+  console.error(
+    "[api] Startup DB sync warning (starting API server anyway):",
+    err instanceof Error ? err.message : String(err)
+  );
+}
+
 require(path.join(apiDir, "dist", "main.js"));
