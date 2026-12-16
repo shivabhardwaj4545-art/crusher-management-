@@ -83,6 +83,54 @@ describe("Phase 1 Security Controls", () => {
     ).toBe(true);
   });
 
+  it("CsrfGuard permits same-origin proxied domains and blocks cross-origin attackers", () => {
+    const guard = new CsrfGuard();
+    const csrf = "csrf-token-12345678";
+
+    expect(
+      guard.canActivate(
+        mockHttpContext({
+          method: "POST",
+          cookies: { aikodx_access: "abc", aikodx_csrf: csrf },
+          headers: {
+            "x-csrf-token": csrf,
+            origin: "http://0ro1wzwrkri42zw4n0bff7jn.189.72.145.199.sslip.io",
+            host: "0ro1wzwrkri42zw4n0bff7jn.189.72.145.199.sslip.io",
+          },
+        })
+      )
+    ).toBe(true);
+
+    expect(
+      guard.canActivate(
+        mockHttpContext({
+          method: "PATCH",
+          cookies: { aikodx_access: "abc", aikodx_csrf: csrf },
+          headers: {
+            "x-csrf-token": csrf,
+            origin: "https://erp.company.in",
+            "x-forwarded-host": "erp.company.in",
+            host: "api:4000",
+          },
+        })
+      )
+    ).toBe(true);
+
+    expect(() =>
+      guard.canActivate(
+        mockHttpContext({
+          method: "POST",
+          cookies: { aikodx_access: "abc", aikodx_csrf: csrf },
+          headers: {
+            "x-csrf-token": csrf,
+            origin: "https://evil.com",
+            host: "0ro1wzwrkri42zw4n0bff7jn.189.72.145.199.sslip.io",
+          },
+        })
+      )
+    ).toThrow("Origin not permitted");
+  });
+
   it("PermissionsGuard blocks missing permissions and allows exact/wildcard", async () => {
     const reflector = {
       getAllAndOverride: () => ({ resource: "sessions", action: "manage" }),
