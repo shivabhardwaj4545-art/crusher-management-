@@ -29,8 +29,14 @@ export default function FleetPage() {
   const [authed, setAuthed] = useState(false);
 
   useEffect(() => {
-    apiFetch("/api/v1/auth/me")
-      .then(() => setAuthed(true))
+    apiFetch<{ user: { isSiteEmployee?: boolean } }>("/api/v1/auth/me")
+      .then((res) => {
+        if (res.user?.isSiteEmployee) {
+          router.replace("/site");
+          return;
+        }
+        setAuthed(true);
+      })
       .catch(() => router.replace("/login"));
   }, [router]);
 

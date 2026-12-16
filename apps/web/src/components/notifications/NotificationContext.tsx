@@ -70,10 +70,13 @@ export function NotificationProvider({
       "payment.received",
       "dispatch.status_changed",
       "inventory.movement.posted",
+      "dpr.submitted",
+      "dpr.reviewed",
     ];
     refreshEvents.forEach((ev) => {
       socket.on(ev, () => {
         queryClient.invalidateQueries({ queryKey: ["dashboard"] });
+        queryClient.invalidateQueries({ queryKey: ["dpr"] });
       });
     });
 

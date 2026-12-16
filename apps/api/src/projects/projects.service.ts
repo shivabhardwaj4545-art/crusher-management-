@@ -17,16 +17,28 @@ export class ProjectsService {
     private readonly outbox: OutboxService
   ) {}
 
-  listProjects(organizationId: string, departmentId?: string) {
+  listProjects(
+    organizationId: string,
+    departmentId?: string,
+    departmentCode?: string
+  ) {
     return this.prisma.runInTenantTransaction(organizationId, (tx) =>
       tx.project.findMany({
         where: {
           organizationId,
           ...(departmentId ? { departmentId } : {}),
+          ...(departmentCode
+            ? { department: { code: departmentCode.toUpperCase() } }
+            : {}),
         },
         include: {
-          department: { select: { code: true, name: true } },
+          department: { select: { id: true, code: true, name: true } },
           branch: { select: { code: true, name: true } },
+          assignments: {
+            include: {
+              user: { select: { id: true, fullName: true, email: true } },
+            },
+          },
           _count: { select: { boqItems: true, dprs: true } },
         },
         orderBy: { createdAt: "desc" },
@@ -35,26 +47,168 @@ export class ProjectsService {
     );
   }
 
-  createProject(
+  async createProject(
     organizationId: string,
-    departmentId: string,
-    branchId: string,
-    code: string,
-    name: string,
-    budgetAmount: string
+    input: {
+      departmentId?: string;
+      departmentCode?: string;
+      branchId?: string;
+      code?: string;
+      name: string;
+      budgetAmount?: string;
+      status?: string;
+      startDate?: string;
+      deadlineDate?: string;
+      location?: string;
+      description?: string;
+      defaultWarehouseId?: string;
+      assignedUserIds?: string[];
+    }
   ) {
-    return this.prisma.runInTenantTransaction(organizationId, (tx) =>
-      tx.project.create({
+    return this.prisma.runInTenantTransaction(organizationId, async (tx) => {
+      const dept = input.departmentId
+        ? await tx.department.findFirst({
+            where: { id: input.departmentId, organizationId },
+          })
+        : input.departmentCode
+          ? await tx.department.findFirst({
+              where: {
+                organizationId,
+                code: input.departmentCode.trim().toUpperCase(),
+              },
+            })
+          : null;
+      if (!dept) {
+        throw new BadRequestException("Valid department is required");
+      }
+
+      const branchId =
+        input.branchId ??
+        (
+          await tx.branch.findFirst({
+            where: { organizationId },
+            select: { id: true },
+          })
+        )?.id;
+      if (!branchId) {
+        throw new BadRequestException("No branch found for organization");
+      }
+
+      const prefix = dept.code.slice(0, 3).toUpperCase();
+      const autoCode = `${prefix}-${Math.floor(100 + Math.random() * 900)}`;
+      const projectCode = (input.code?.trim() || autoCode).toUpperCase();
+
+      const project = await tx.project.create({
         data: {
           organizationId,
-          departmentId,
+          departmentId: dept.id,
           branchId,
-          code: code.trim().toUpperCase(),
-          name,
-          budgetAmount: new Prisma.Decimal(budgetAmount),
+          code: projectCode,
+          name: input.name.trim(),
+          status: input.status || "ACTIVE",
+          startDate: input.startDate ? new Date(input.startDate) : null,
+          deadlineDate: input.deadlineDate ? new Date(input.deadlineDate) : null,
+          location: input.location?.trim() || null,
+          description: input.description?.trim() || null,
+          defaultWarehouseId: input.defaultWarehouseId || null,
+          budgetAmount: new Prisma.Decimal(input.budgetAmount || "0"),
         },
-      })
-    );
+      });
+
+      if (input.assignedUserIds && input.assignedUserIds.length > 0) {
+        const validUsers = await tx.user.findMany({
+          where: { organizationId, id: { in: input.assignedUserIds } },
+          select: { id: true },
+        });
+        if (validUsers.length > 0) {
+          await tx.projectAssignment.createMany({
+            data: validUsers.map((u) => ({
+              organizationId,
+              projectId: project.id,
+              userId: u.id,
+            })),
+            skipDuplicates: true,
+          });
+        }
+      }
+
+      return project;
+    });
+  }
+
+  async updateProject(
+    organizationId: string,
+    projectId: string,
+    input: {
+      name?: string;
+      status?: string;
+      startDate?: string | null;
+      deadlineDate?: string | null;
+      location?: string | null;
+      description?: string | null;
+      budgetAmount?: string;
+      assignedUserIds?: string[];
+    }
+  ) {
+    return this.prisma.runInTenantTransaction(organizationId, async (tx) => {
+      const existing = await tx.project.findFirst({
+        where: { id: projectId, organizationId },
+        select: { id: true },
+      });
+      if (!existing) throw new NotFoundException("Project not found");
+
+      const updated = await tx.project.update({
+        where: { id: projectId },
+        data: {
+          ...(input.name !== undefined ? { name: input.name.trim() } : {}),
+          ...(input.status !== undefined ? { status: input.status } : {}),
+          ...(input.startDate !== undefined
+            ? { startDate: input.startDate ? new Date(input.startDate) : null }
+            : {}),
+          ...(input.deadlineDate !== undefined
+            ? {
+                deadlineDate: input.deadlineDate
+                  ? new Date(input.deadlineDate)
+                  : null,
+              }
+            : {}),
+          ...(input.location !== undefined
+            ? { location: input.location?.trim() || null }
+            : {}),
+          ...(input.description !== undefined
+            ? { description: input.description?.trim() || null }
+            : {}),
+          ...(input.budgetAmount !== undefined
+            ? { budgetAmount: new Prisma.Decimal(input.budgetAmount || "0") }
+            : {}),
+          version: { increment: 1 },
+        },
+      });
+
+      if (input.assignedUserIds !== undefined) {
+        await tx.projectAssignment.deleteMany({
+          where: { organizationId, projectId },
+        });
+        if (input.assignedUserIds.length > 0) {
+          const validUsers = await tx.user.findMany({
+            where: { organizationId, id: { in: input.assignedUserIds } },
+            select: { id: true },
+          });
+          if (validUsers.length > 0) {
+            await tx.projectAssignment.createMany({
+              data: validUsers.map((u) => ({
+                organizationId,
+                projectId,
+                userId: u.id,
+              })),
+              skipDuplicates: true,
+            });
+          }
+        }
+      }
+
+      return updated;
+    });
   }
 
   addBoqItem(
@@ -81,20 +235,43 @@ export class ProjectsService {
     );
   }
 
-  listDprs(organizationId: string, projectId?: string) {
+  listDprs(
+    organizationId: string,
+    projectId?: string,
+    departmentCode?: string
+  ) {
     return this.prisma.runInTenantTransaction(organizationId, (tx) =>
       tx.dailyProgressReport.findMany({
         where: {
           organizationId,
           ...(projectId ? { projectId } : {}),
+          ...(departmentCode
+            ? { project: { department: { code: departmentCode.toUpperCase() } } }
+            : {}),
         },
         include: {
-          project: { select: { code: true, name: true } },
+          project: {
+            select: {
+              id: true,
+              code: true,
+              name: true,
+              department: { select: { code: true, name: true } },
+            },
+          },
+          submittedBy: { select: { id: true, fullName: true, email: true } },
           usages: {
-            include: { material: { select: { code: true, name: true } } },
+            include: {
+              material: {
+                select: {
+                  code: true,
+                  name: true,
+                  unit: { select: { code: true } },
+                },
+              },
+            },
           },
         },
-        orderBy: { reportDate: "desc" },
+        orderBy: [{ reportDate: "desc" }, { createdAt: "desc" }],
         take: 100,
       })
     );
@@ -105,12 +282,16 @@ export class ProjectsService {
     userId: string,
     input: {
       projectId: string;
-      warehouseId: string;
+      warehouseId?: string;
       reportDate: string;
       workSummary: string;
+      tomorrowPlan?: string;
+      otherDetails?: string;
       labourCount: number;
       usages: Array<{
-        materialId: string;
+        materialId?: string;
+        materialName?: string;
+        unitLabel?: string;
         boqItemId?: string;
         quantityUsed: string;
       }>;
@@ -123,16 +304,20 @@ export class ProjectsService {
           data: {
             organizationId,
             projectId: input.projectId,
-            warehouseId: input.warehouseId,
+            warehouseId: input.warehouseId || null,
             reportDate: new Date(input.reportDate),
             status: "SUBMITTED",
             workSummary: input.workSummary,
+            tomorrowPlan: input.tomorrowPlan?.trim() || null,
+            otherDetails: input.otherDetails?.trim() || null,
             labourCount: input.labourCount,
             submittedById: userId,
             usages: {
               create: input.usages.map((u) => ({
                 organizationId,
                 materialId: u.materialId,
+                materialName: u.materialName,
+                unitLabel: u.unitLabel,
                 boqItemId: u.boqItemId,
                 quantityUsed: new Prisma.Decimal(u.quantityUsed),
               })),
@@ -173,17 +358,19 @@ export class ProjectsService {
         const outboxIds: string[] = [];
 
         for (const usage of dpr.usages) {
-          const mv = await this.inventory.postMovementInTx(tx, {
-            organizationId,
-            warehouseId: dpr.warehouseId,
-            materialId: usage.materialId,
-            movementType: "OUT",
-            quantityDelta: new Prisma.Decimal(usage.quantityUsed).neg(),
-            referenceType: "DPR",
-            referenceId: dpr.id,
-            createdById: approverId,
-          });
-          outboxIds.push(...mv.outboxIds);
+          if (dpr.warehouseId && usage.materialId) {
+            const mv = await this.inventory.postMovementInTx(tx, {
+              organizationId,
+              warehouseId: dpr.warehouseId,
+              materialId: usage.materialId,
+              movementType: "OUT",
+              quantityDelta: new Prisma.Decimal(usage.quantityUsed).neg(),
+              referenceType: "DPR",
+              referenceId: dpr.id,
+              createdById: approverId,
+            });
+            outboxIds.push(...mv.outboxIds);
+          }
 
           if (usage.boqItemId) {
             await tx.boqItem.update({

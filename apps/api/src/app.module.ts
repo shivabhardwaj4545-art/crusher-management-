@@ -12,6 +12,8 @@ import { CrusherController } from "./crusher/crusher.controller";
 import { CrusherService } from "./crusher/crusher.service";
 import { DocumentsController } from "./documents/documents.controller";
 import { DocumentsService } from "./documents/documents.service";
+import { FieldController } from "./field/field.controller";
+import { FieldService } from "./field/field.service";
 import { FinanceController } from "./finance/finance.controller";
 import { FinanceService } from "./finance/finance.service";
 import { FleetController } from "./fleet/fleet.controller";
@@ -36,6 +38,8 @@ import { SearchReportsController } from "./reports/search-reports.controller";
 import { DashboardController } from "./reports/dashboard.controller";
 import { TransfersController } from "./transfers/transfers.controller";
 import { TransfersService } from "./transfers/transfers.service";
+import { UsersController } from "./users/users.controller";
+import { UsersService } from "./users/users.service";
 
 @Module({
   imports: [
@@ -63,6 +67,8 @@ import { TransfersService } from "./transfers/transfers.service";
     OperationsController,
     DashboardController,
     NotificationsController,
+    UsersController,
+    FieldController,
   ],
   providers: [
     PrismaService,
@@ -83,6 +89,8 @@ import { TransfersService } from "./transfers/transfers.service";
     ApprovalsService,
     FleetService,
     HrService,
+    UsersService,
+    FieldService,
     {
       provide: APP_GUARD,
       useClass: ThrottlerGuard,

@@ -44,7 +44,12 @@ export class AuthService {
     const user = await this.prisma.user.findFirst({
       where: { email: normalizedEmail, isActive: true },
       include: {
-        roleAssignments: { include: { role: true } },
+        roleAssignments: {
+          include: {
+            role: true,
+            department: { select: { id: true, code: true, name: true } },
+          },
+        },
       },
     });
 
@@ -180,6 +185,13 @@ export class AuthService {
       sessionId: session.id,
     });
 
+    const roles = user.roleAssignments.map((r) => r.role.code);
+    const deptAssignment = user.roleAssignments.find((r) => r.department);
+    const isSiteEmployee =
+      roles.includes("SITE_EMPLOYEE") &&
+      !roles.includes("OWNER") &&
+      !roles.includes("ADMIN");
+
     return {
       mfaRequired: false as const,
       accessToken,
@@ -190,7 +202,9 @@ export class AuthService {
         fullName: user.fullName,
         organizationId: user.organizationId,
         mfaEnabled: user.mfaEnabled,
-        roles: user.roleAssignments.map((r) => r.role.code),
+        roles,
+        department: deptAssignment?.department ?? null,
+        isSiteEmployee,
       },
     };
   }
@@ -317,6 +331,43 @@ export class AuthService {
       "1",
       ACCESS_TTL_SECONDS
     );
+  }
+
+  async getProfile(authUser: AuthenticatedUser) {
+    const dbUser = await this.prisma.runInTenantTransaction(
+      authUser.organizationId,
+      (tx) =>
+        tx.user.findFirst({
+          where: { id: authUser.userId, organizationId: authUser.organizationId, isActive: true },
+          include: {
+            roleAssignments: {
+              include: {
+                role: true,
+                department: { select: { id: true, code: true, name: true } },
+              },
+            },
+          },
+        })
+    );
+
+    if (!dbUser) {
+      throw new UnauthorizedException("User account inactive or missing");
+    }
+
+    const roles = dbUser.roleAssignments.map((r) => r.role.code);
+    const deptAssignment = dbUser.roleAssignments.find((r) => r.department);
+    const isSiteEmployee =
+      roles.includes("SITE_EMPLOYEE") &&
+      !roles.includes("OWNER") &&
+      !roles.includes("ADMIN");
+
+    return {
+      ...authUser,
+      fullName: dbUser.fullName,
+      roles,
+      department: deptAssignment?.department ?? null,
+      isSiteEmployee,
+    };
   }
 
   async listSessions(user: AuthenticatedUser) {

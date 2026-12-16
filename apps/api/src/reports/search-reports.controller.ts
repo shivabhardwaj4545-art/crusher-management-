@@ -10,10 +10,13 @@ import { Prisma } from "@prisma/client";
 import { Request } from "express";
 import { AuthenticatedUser, AuthGuard } from "../auth/auth.guard";
 import { PrismaService } from "../prisma/prisma.service";
+import { RequirePermission } from "../rbac/permissions.decorator";
+import { PermissionsGuard } from "../rbac/permissions.guard";
 import { RedisService } from "../redis/redis.service";
 
 @Controller("api/v1")
-@UseGuards(AuthGuard)
+@UseGuards(AuthGuard, PermissionsGuard)
+@RequirePermission("dashboard", "read")
 export class SearchReportsController {
   constructor(
     private readonly prisma: PrismaService,

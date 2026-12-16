@@ -4,6 +4,7 @@ import { ApprovalsController } from "../approvals/approvals.controller";
 import { AuthController } from "../auth/auth.controller";
 import { CrusherController } from "../crusher/crusher.controller";
 import { DocumentsController } from "../documents/documents.controller";
+import { FieldController } from "../field/field.controller";
 import { FinanceController } from "../finance/finance.controller";
 import { FleetController } from "../fleet/fleet.controller";
 import { HealthController } from "../health/health.controller";
@@ -16,6 +17,7 @@ import { ProcurementController } from "../procurement/procurement.controller";
 import { ProjectsController } from "../projects/projects.controller";
 import { SearchReportsController } from "../reports/search-reports.controller";
 import { TransfersController } from "../transfers/transfers.controller";
+import { UsersController } from "../users/users.controller";
 
 const ALL_API_CONTROLLERS = [
   HealthController,
@@ -34,6 +36,8 @@ const ALL_API_CONTROLLERS = [
   OperationsController,
   DashboardController,
   NotificationsController,
+  UsersController,
+  FieldController,
 ];
 
 describe("Edge Cache-Control Gate (Section 6)", () => {

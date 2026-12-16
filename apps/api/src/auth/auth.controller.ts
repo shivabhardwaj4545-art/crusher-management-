@@ -96,8 +96,9 @@ export class AuthController {
   @Get("me")
   @UseGuards(AuthGuard)
   @Header("Cache-Control", "private, no-store")
-  me(@Req() req: Request & { user: AuthenticatedUser }) {
-    return { user: req.user };
+  async me(@Req() req: Request & { user: AuthenticatedUser }) {
+    const user = await this.authService.getProfile(req.user);
+    return { user };
   }
 
   @Get("sessions")

@@ -33,8 +33,9 @@ model Organization {
   materials      Material[]
   balances       InventoryBalance[]
   movements      InventoryMovement[]
-  projects       Project[]
-  boqItems       BoqItem[]
+  projects           Project[]
+  projectAssignments ProjectAssignment[]
+  boqItems           BoqItem[]
   dprs               DailyProgressReport[]
   transfers          InterDeptTransfer[]
   weighbridgeTickets WeighbridgeTicket[]
@@ -133,10 +134,12 @@ model User {
   createdAt           DateTime  @default(now()) @map("created_at")
   updatedAt           DateTime  @updatedAt @map("updated_at")
 
-  organization    Organization         @relation(fields: [organizationId], references: [id], onDelete: Restrict)
-  roleAssignments UserRoleAssignment[]
-  sessions        UserSession[]
-  loginHistories  LoginHistory[]
+  organization       Organization         @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  roleAssignments    UserRoleAssignment[]
+  sessions           UserSession[]
+  loginHistories     LoginHistory[]
+  projectAssignments ProjectAssignment[]
+  submittedDprs      DailyProgressReport[] @relation("DprSubmittedBy")
 
   @@unique([organizationId, email])
   @@index([organizationId])
@@ -403,27 +406,50 @@ model InventoryMovement {
 }
 
 model Project {
-  id             String   @id @default(uuid()) @db.Uuid
-  organizationId String   @map("organization_id") @db.Uuid
-  departmentId   String   @map("department_id") @db.Uuid
-  branchId       String   @map("branch_id") @db.Uuid
-  code           String   @db.VarChar(48)
-  name           String   @db.VarChar(180)
-  status         String   @default("ACTIVE") @db.VarChar(32)
-  budgetAmount   Decimal  @default(0) @map("budget_amount") @db.Decimal(18, 2)
-  version        Int      @default(1)
-  createdAt      DateTime @default(now()) @map("created_at")
-  updatedAt      DateTime @updatedAt @map("updated_at")
+  id                 String    @id @default(uuid()) @db.Uuid
+  organizationId     String    @map("organization_id") @db.Uuid
+  departmentId       String    @map("department_id") @db.Uuid
+  branchId           String    @map("branch_id") @db.Uuid
+  code               String    @db.VarChar(48)
+  name               String    @db.VarChar(180)
+  status             String    @default("ACTIVE") @db.VarChar(32)
+  startDate          DateTime? @map("start_date") @db.Date
+  deadlineDate       DateTime? @map("deadline_date") @db.Date
+  location           String?   @db.VarChar(180)
+  description        String?   @db.Text
+  defaultWarehouseId String?   @map("default_warehouse_id") @db.Uuid
+  budgetAmount       Decimal   @default(0) @map("budget_amount") @db.Decimal(18, 2)
+  version            Int       @default(1)
+  createdAt          DateTime  @default(now()) @map("created_at")
+  updatedAt          DateTime  @updatedAt @map("updated_at")
 
   organization Organization          @relation(fields: [organizationId], references: [id], onDelete: Restrict)
   department   Department            @relation(fields: [departmentId], references: [id], onDelete: Restrict)
   branch       Branch                @relation(fields: [branchId], references: [id], onDelete: Restrict)
   boqItems     BoqItem[]
   dprs         DailyProgressReport[]
+  assignments  ProjectAssignment[]
 
   @@unique([organizationId, code])
   @@index([organizationId, departmentId])
   @@map("projects")
+}
+
+model ProjectAssignment {
+  id             String   @id @default(uuid()) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  projectId      String   @map("project_id") @db.Uuid
+  userId         String   @map("user_id") @db.Uuid
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  project      Project      @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([projectId, userId])
+  @@index([organizationId, userId])
+  @@index([organizationId, projectId])
+  @@map("project_assignments")
 }
 
 model BoqItem {
@@ -453,10 +479,12 @@ model DailyProgressReport {
   id             String   @id @default(uuid()) @db.Uuid
   organizationId String   @map("organization_id") @db.Uuid
   projectId      String   @map("project_id") @db.Uuid
-  warehouseId    String   @map("warehouse_id") @db.Uuid
+  warehouseId    String?  @map("warehouse_id") @db.Uuid
   reportDate     DateTime @map("report_date") @db.Date
   status         String   @default("DRAFT") @db.VarChar(32) // DRAFT, SUBMITTED, APPROVED, REJECTED
   workSummary    String   @map("work_summary") @db.Text
+  tomorrowPlan   String?  @map("tomorrow_plan") @db.Text
+  otherDetails   String?  @map("other_details") @db.Text
   labourCount    Int      @default(0) @map("labour_count")
   submittedById  String   @map("submitted_by_id") @db.Uuid
   approvedById   String?  @map("approved_by_id") @db.Uuid
@@ -466,6 +494,7 @@ model DailyProgressReport {
 
   organization Organization       @relation(fields: [organizationId], references: [id], onDelete: Restrict)
   project      Project            @relation(fields: [projectId], references: [id], onDelete: Restrict)
+  submittedBy  User               @relation("DprSubmittedBy", fields: [submittedById], references: [id], onDelete: Restrict)
   usages       DprMaterialUsage[]
 
   @@index([organizationId, projectId, reportDate])
@@ -473,15 +502,17 @@ model DailyProgressReport {
 }
 
 model DprMaterialUsage {
-  id             String   @id @default(uuid()) @db.Uuid
-  organizationId String   @map("organization_id") @db.Uuid
-  dprId          String   @map("dpr_id") @db.Uuid
-  materialId     String   @map("material_id") @db.Uuid
-  boqItemId      String?  @map("boq_item_id") @db.Uuid
-  quantityUsed   Decimal  @map("quantity_used") @db.Decimal(18, 4)
+  id             String  @id @default(uuid()) @db.Uuid
+  organizationId String  @map("organization_id") @db.Uuid
+  dprId          String  @map("dpr_id") @db.Uuid
+  materialId     String? @map("material_id") @db.Uuid
+  materialName   String? @map("material_name") @db.VarChar(160)
+  unitLabel      String? @map("unit_label") @db.VarChar(32)
+  boqItemId      String? @map("boq_item_id") @db.Uuid
+  quantityUsed   Decimal @map("quantity_used") @db.Decimal(18, 4)
 
   dpr      DailyProgressReport @relation(fields: [dprId], references: [id], onDelete: Cascade)
-  material Material            @relation(fields: [materialId], references: [id], onDelete: Restrict)
+  material Material?           @relation(fields: [materialId], references: [id], onDelete: Restrict)
 
   @@index([organizationId, dprId])
   @@map("dpr_material_usages")

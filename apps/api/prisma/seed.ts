@@ -128,6 +128,52 @@ async function main() {
         action: "read",
       },
     });
+    await tx.rolePermission.upsert({
+      where: {
+        roleId_resource_action: {
+          roleId: viewerRole.id,
+          resource: "dashboard",
+          action: "read",
+        },
+      },
+      update: {},
+      create: {
+        organizationId: org.id,
+        roleId: viewerRole.id,
+        resource: "dashboard",
+        action: "read",
+      },
+    });
+
+    const siteEmpRole = await tx.role.upsert({
+      where: { organizationId_code: { organizationId: org.id, code: "SITE_EMPLOYEE" } },
+      update: {},
+      create: {
+        organizationId: org.id,
+        code: "SITE_EMPLOYEE",
+        name: "Site Employee",
+        isSystem: true,
+        requiresMfa: false,
+      },
+    });
+    for (const action of ["read", "create"]) {
+      await tx.rolePermission.upsert({
+        where: {
+          roleId_resource_action: {
+            roleId: siteEmpRole.id,
+            resource: "site_updates",
+            action,
+          },
+        },
+        update: {},
+        create: {
+          organizationId: org.id,
+          roleId: siteEmpRole.id,
+          resource: "site_updates",
+          action,
+        },
+      });
+    }
 
     const ownerPass = process.env.SEED_OWNER_PASSWORD ?? "Owner@aiKODX2026!";
     const viewerPass = process.env.SEED_VIEWER_PASSWORD ?? "Viewer@aiKODX2026!";
@@ -247,6 +293,28 @@ async function main() {
         reorderLevel: new Prisma.Decimal("500"),
       },
     });
+    await tx.material.upsert({
+      where: { organizationId_code: { organizationId: org.id, code: "SAND-M" } },
+      update: {},
+      create: {
+        organizationId: org.id,
+        unitId: mtUnit.id,
+        code: "SAND-M",
+        name: "Manufactured Sand (M-Sand) [DEMO]",
+        reorderLevel: new Prisma.Decimal("100"),
+      },
+    });
+    await tx.material.upsert({
+      where: { organizationId_code: { organizationId: org.id, code: "STEEL-TMT" } },
+      update: {},
+      create: {
+        organizationId: org.id,
+        unitId: mtUnit.id,
+        code: "STEEL-TMT",
+        name: "TMT Steel Rebar Fe500 [DEMO]",
+        reorderLevel: new Prisma.Decimal("20"),
+      },
+    });
 
     await tx.inventoryBalance.upsert({
       where: {
@@ -297,22 +365,111 @@ async function main() {
       },
     });
 
-    // 5. Projects: 5 Civil + 3 Electrical (Section 31)
+    // 5. Projects across Civil, Electrical, and Crusher departments
+    const dayMs = 86_400_000;
+    const nowMs = Date.now();
     const demoProjects = [
-      { deptId: civilDept.id, code: "CIV-001", name: "NH-48 Four-Lane Widening [DEMO]", budget: "45000000.00", status: "ACTIVE" },
-      { deptId: civilDept.id, code: "CIV-002", name: "Tech Park Commercial Tower [DEMO]", budget: "68000000.00", status: "ACTIVE" },
-      { deptId: civilDept.id, code: "CIV-003", name: "Municipal Storm Drain Network [DEMO]", budget: "22000000.00", status: "ACTIVE" },
-      { deptId: civilDept.id, code: "CIV-004", name: "Warehouse Concrete Apron [DEMO]", budget: "14500000.00", status: "COMPLETED" },
-      { deptId: civilDept.id, code: "CIV-005", name: "Bridge Pier & Culvert Pkg-2 [DEMO]", budget: "31000000.00", status: "ACTIVE" },
-      { deptId: elecDept.id, code: "ELE-001", name: "33/11kV Substation Commissioning [DEMO]", budget: "19500000.00", status: "ACTIVE" },
-      { deptId: elecDept.id, code: "ELE-002", name: "Smart LED Streetlight Phase-1 [DEMO]", budget: "8400000.00", status: "COMPLETED" },
-      { deptId: elecDept.id, code: "ELE-003", name: "Industrial HT Cable Laying [DEMO]", budget: "12600000.00", status: "ACTIVE" },
+      {
+        deptId: civilDept.id,
+        code: "CIV-001",
+        name: "NH-48 Four-Lane Widening [DEMO]",
+        budget: "45000000.00",
+        status: "ACTIVE",
+        location: "Tumkur Highway Km 42",
+        startDate: new Date(nowMs - 45 * dayMs),
+        deadlineDate: new Date(nowMs + 75 * dayMs),
+      },
+      {
+        deptId: civilDept.id,
+        code: "CIV-002",
+        name: "Tech Park Commercial Tower [DEMO]",
+        budget: "68000000.00",
+        status: "ACTIVE",
+        location: "Whitefield Sector 3",
+        startDate: new Date(nowMs - 20 * dayMs),
+        deadlineDate: new Date(nowMs + 120 * dayMs),
+      },
+      {
+        deptId: civilDept.id,
+        code: "CIV-003",
+        name: "Municipal Storm Drain Network [DEMO]",
+        budget: "22000000.00",
+        status: "ACTIVE",
+        location: "Yelahanka Zone B",
+        startDate: new Date(nowMs - 30 * dayMs),
+        deadlineDate: new Date(nowMs + 40 * dayMs),
+      },
+      {
+        deptId: civilDept.id,
+        code: "CIV-004",
+        name: "Warehouse Concrete Apron [DEMO]",
+        budget: "14500000.00",
+        status: "COMPLETED",
+        location: "Peenya Industrial Area",
+        startDate: new Date(nowMs - 90 * dayMs),
+        deadlineDate: new Date(nowMs - 10 * dayMs),
+      },
+      {
+        deptId: elecDept.id,
+        code: "ELE-001",
+        name: "33/11kV Substation Commissioning [DEMO]",
+        budget: "19500000.00",
+        status: "ACTIVE",
+        location: "Devanahalli Grid",
+        startDate: new Date(nowMs - 25 * dayMs),
+        deadlineDate: new Date(nowMs + 50 * dayMs),
+      },
+      {
+        deptId: elecDept.id,
+        code: "ELE-002",
+        name: "Smart LED Streetlight Phase-1 [DEMO]",
+        budget: "8400000.00",
+        status: "COMPLETED",
+        location: "Outer Ring Road",
+        startDate: new Date(nowMs - 80 * dayMs),
+        deadlineDate: new Date(nowMs - 5 * dayMs),
+      },
+      {
+        deptId: elecDept.id,
+        code: "ELE-003",
+        name: "Industrial HT Cable Laying [DEMO]",
+        budget: "12600000.00",
+        status: "ACTIVE",
+        location: "Dobbaspet Phase 2",
+        startDate: new Date(nowMs - 15 * dayMs),
+        deadlineDate: new Date(nowMs + 60 * dayMs),
+      },
+      {
+        deptId: crusherDept.id,
+        code: "CRU-001",
+        name: "Primary Quarry Crushing & Screening [DEMO]",
+        budget: "28000000.00",
+        status: "ACTIVE",
+        location: "Ramanagara Quarry Unit-1",
+        startDate: new Date(nowMs - 60 * dayMs),
+        deadlineDate: new Date(nowMs + 90 * dayMs),
+      },
+      {
+        deptId: crusherDept.id,
+        code: "CRU-002",
+        name: "M-Sand Plant Stockpile Supply [DEMO]",
+        budget: "16000000.00",
+        status: "ACTIVE",
+        location: "Kanakapura Crusher Yard",
+        startDate: new Date(nowMs - 10 * dayMs),
+        deadlineDate: new Date(nowMs + 80 * dayMs),
+      },
     ];
 
+    const createdProjects: Record<string, { id: string; code: string; deptId: string }> = {};
     for (const p of demoProjects) {
-      await tx.project.upsert({
+      const proj = await tx.project.upsert({
         where: { organizationId_code: { organizationId: org.id, code: p.code } },
-        update: {},
+        update: {
+          startDate: p.startDate,
+          deadlineDate: p.deadlineDate,
+          location: p.location,
+        },
         create: {
           organizationId: org.id,
           departmentId: p.deptId,
@@ -321,8 +478,82 @@ async function main() {
           name: p.name,
           budgetAmount: new Prisma.Decimal(p.budget),
           status: p.status,
+          startDate: p.startDate,
+          deadlineDate: p.deadlineDate,
+          location: p.location,
+          defaultWarehouseId: p.deptId === crusherDept.id ? whCrusher.id : whCivil.id,
         },
       });
+      createdProjects[p.code] = { id: proj.id, code: proj.code, deptId: p.deptId };
+    }
+
+    // 5b. Demo Site Employee Logins (one per department) + Project Assignments
+    const empPassHash = await argon2.hash(
+      process.env.SEED_EMPLOYEE_PASSWORD ?? "Employee@123",
+      { type: argon2.argon2id }
+    );
+    const demoSiteUsers = [
+      {
+        loginId: "civil.emp1",
+        fullName: "Ramesh Kumar (Civil)",
+        deptId: civilDept.id,
+        projectCodes: ["CIV-001", "CIV-002"],
+      },
+      {
+        loginId: "elec.emp1",
+        fullName: "Arun Nair (Electrical)",
+        deptId: elecDept.id,
+        projectCodes: ["ELE-001", "ELE-003"],
+      },
+      {
+        loginId: "crusher.emp1",
+        fullName: "Mahesh Gowda (Crusher)",
+        deptId: crusherDept.id,
+        projectCodes: ["CRU-001", "CRU-002"],
+      },
+    ];
+
+    for (const emp of demoSiteUsers) {
+      const empUser = await tx.user.upsert({
+        where: {
+          organizationId_email: { organizationId: org.id, email: emp.loginId },
+        },
+        update: {},
+        create: {
+          organizationId: org.id,
+          email: emp.loginId,
+          fullName: emp.fullName,
+          passwordHash: empPassHash,
+        },
+      });
+      if (
+        !(await tx.userRoleAssignment.findFirst({
+          where: { userId: empUser.id, roleId: siteEmpRole.id },
+        }))
+      ) {
+        await tx.userRoleAssignment.create({
+          data: {
+            organizationId: org.id,
+            userId: empUser.id,
+            roleId: siteEmpRole.id,
+            departmentId: emp.deptId,
+          },
+        });
+      }
+      for (const code of emp.projectCodes) {
+        const proj = createdProjects[code];
+        if (proj) {
+          await tx.projectAssignment.upsert({
+            where: { projectId_userId: { projectId: proj.id, userId: empUser.id } },
+            update: {},
+            create: {
+              organizationId: org.id,
+              projectId: proj.id,
+              userId: empUser.id,
+            },
+          });
+        }
+      }
     }
 
     // 6. Business Parties (Customers & Suppliers)

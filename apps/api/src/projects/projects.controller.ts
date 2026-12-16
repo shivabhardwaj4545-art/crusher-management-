@@ -4,6 +4,7 @@ import {
   Get,
   Header,
   Param,
+  Patch,
   Post,
   Query,
   Req,
@@ -13,6 +14,7 @@ import { Type } from "class-transformer";
 import {
   IsArray,
   IsDateString,
+  IsIn,
   IsInt,
   IsNumberString,
   IsOptional,
@@ -29,20 +31,92 @@ import { PermissionsGuard } from "../rbac/permissions.guard";
 import { ProjectsService } from "./projects.service";
 
 class CreateProjectDto {
+  @IsOptional()
   @IsUUID()
-  departmentId!: string;
+  departmentId?: string;
 
-  @IsUUID()
-  branchId!: string;
-
+  @IsOptional()
   @IsString()
-  code!: string;
+  departmentCode?: string;
+
+  @IsOptional()
+  @IsUUID()
+  branchId?: string;
+
+  @IsOptional()
+  @IsString()
+  code?: string;
 
   @IsString()
   name!: string;
 
+  @IsOptional()
   @IsNumberString()
-  budgetAmount!: string;
+  budgetAmount?: string;
+
+  @IsOptional()
+  @IsIn(["ACTIVE", "ON_HOLD", "COMPLETED"])
+  status?: string;
+
+  @IsOptional()
+  @IsDateString()
+  startDate?: string;
+
+  @IsOptional()
+  @IsDateString()
+  deadlineDate?: string;
+
+  @IsOptional()
+  @IsString()
+  location?: string;
+
+  @IsOptional()
+  @IsString()
+  description?: string;
+
+  @IsOptional()
+  @IsUUID()
+  defaultWarehouseId?: string;
+
+  @IsOptional()
+  @IsArray()
+  @IsUUID("4", { each: true })
+  assignedUserIds?: string[];
+}
+
+class UpdateProjectDto {
+  @IsOptional()
+  @IsString()
+  name?: string;
+
+  @IsOptional()
+  @IsIn(["ACTIVE", "ON_HOLD", "COMPLETED"])
+  status?: string;
+
+  @IsOptional()
+  @IsDateString()
+  startDate?: string | null;
+
+  @IsOptional()
+  @IsDateString()
+  deadlineDate?: string | null;
+
+  @IsOptional()
+  @IsString()
+  location?: string | null;
+
+  @IsOptional()
+  @IsString()
+  description?: string | null;
+
+  @IsOptional()
+  @IsNumberString()
+  budgetAmount?: string;
+
+  @IsOptional()
+  @IsArray()
+  @IsUUID("4", { each: true })
+  assignedUserIds?: string[];
 }
 
 class AddBoqDto {
@@ -63,8 +137,17 @@ class AddBoqDto {
 }
 
 class DprUsageDto {
+  @IsOptional()
   @IsUUID()
-  materialId!: string;
+  materialId?: string;
+
+  @IsOptional()
+  @IsString()
+  materialName?: string;
+
+  @IsOptional()
+  @IsString()
+  unitLabel?: string;
 
   @IsOptional()
   @IsUUID()
@@ -78,14 +161,23 @@ class SubmitDprDto {
   @IsUUID()
   projectId!: string;
 
+  @IsOptional()
   @IsUUID()
-  warehouseId!: string;
+  warehouseId?: string;
 
   @IsDateString()
   reportDate!: string;
 
   @IsString()
   workSummary!: string;
+
+  @IsOptional()
+  @IsString()
+  tomorrowPlan?: string;
+
+  @IsOptional()
+  @IsString()
+  otherDetails?: string;
 
   @IsInt()
   @Min(0)
@@ -107,11 +199,13 @@ export class ProjectsController {
   @Header("Cache-Control", "private, no-store")
   list(
     @Req() req: Request & { user: AuthenticatedUser },
-    @Query("departmentId") departmentId?: string
+    @Query("departmentId") departmentId?: string,
+    @Query("departmentCode") departmentCode?: string
   ) {
     return this.projectsService.listProjects(
       req.user.organizationId,
-      departmentId
+      departmentId,
+      departmentCode
     );
   }
 
@@ -123,13 +217,22 @@ export class ProjectsController {
     @Req() req: Request & { user: AuthenticatedUser },
     @Body() dto: CreateProjectDto
   ) {
-    return this.projectsService.createProject(
+    return this.projectsService.createProject(req.user.organizationId, dto);
+  }
+
+  @Patch(":id")
+  @UseGuards(CsrfGuard)
+  @RequirePermission("projects", "manage")
+  @Header("Cache-Control", "private, no-store")
+  update(
+    @Req() req: Request & { user: AuthenticatedUser },
+    @Param("id") projectId: string,
+    @Body() dto: UpdateProjectDto
+  ) {
+    return this.projectsService.updateProject(
       req.user.organizationId,
-      dto.departmentId,
-      dto.branchId,
-      dto.code,
-      dto.name,
-      dto.budgetAmount
+      projectId,
+      dto
     );
   }
 
@@ -158,9 +261,14 @@ export class ProjectsController {
   @Header("Cache-Control", "private, no-store")
   listDprs(
     @Req() req: Request & { user: AuthenticatedUser },
-    @Query("projectId") projectId?: string
+    @Query("projectId") projectId?: string,
+    @Query("departmentCode") departmentCode?: string
   ) {
-    return this.projectsService.listDprs(req.user.organizationId, projectId);
+    return this.projectsService.listDprs(
+      req.user.organizationId,
+      projectId,
+      departmentCode
+    );
   }
 
   @Post("dprs")
