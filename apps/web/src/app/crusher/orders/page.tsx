@@ -7,6 +7,7 @@ import {
   CrusherShell,
   hasCrusherPermission,
 } from "@/components/crusher/CrusherShell";
+import { CustomerAutocompleteInput } from "@/components/crusher/CustomerAutocompleteInput";
 import { apiFetch } from "@/lib/api";
 
 interface OrdersData {
@@ -87,6 +88,7 @@ function OrdersContent({
 
   const [orderForm, setOrderForm] = useState({
     customerId: "",
+    customerName: "",
     orderDate: new Date().toISOString().slice(0, 10),
     deliveryLocation: "",
     paymentTerms: "CREDIT",
@@ -134,14 +136,30 @@ function OrdersContent({
       apiFetch("/api/v1/crusher/sales/orders", {
         method: "POST",
         body: JSON.stringify({
-          ...orderForm,
+          customerId: orderForm.customerId || undefined,
+          customerName: orderForm.customerName.trim() || undefined,
+          orderDate: orderForm.orderDate,
+          deliveryLocation: orderForm.deliveryLocation || undefined,
+          paymentTerms: orderForm.paymentTerms,
+          salesOperatorName: orderForm.salesOperatorName || undefined,
+          remarks: orderForm.remarks || undefined,
           items: orderItems,
         }),
       }),
     onSuccess: () => {
       setModal(null);
       setErrorMsg(null);
+      setOrderForm({
+        customerId: "",
+        customerName: "",
+        orderDate: new Date().toISOString().slice(0, 10),
+        deliveryLocation: "",
+        paymentTerms: "CREDIT",
+        salesOperatorName: "",
+        remarks: "",
+      });
       qc.invalidateQueries({ queryKey: ["crusher-orders"] });
+      qc.invalidateQueries({ queryKey: ["parties-customers"] });
     },
     onError: (e: Error) => setErrorMsg(e.message),
   });
@@ -364,20 +382,17 @@ function OrdersContent({
             <div className="grid grid-cols-2 gap-3 md:grid-cols-3">
               <div>
                 <label className="block text-xs font-medium text-slate-600">Customer</label>
-                <select
-                  value={orderForm.customerId}
-                  onChange={(e) =>
-                    setOrderForm({ ...orderForm, customerId: e.target.value })
-                  }
-                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                >
-                  <option value="">Select customer...</option>
-                  {(partyQ.data ?? []).map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.code} — {c.name}
-                    </option>
-                  ))}
-                </select>
+                <div className="mt-1">
+                  <CustomerAutocompleteInput
+                    customers={partyQ.data ?? []}
+                    selectedCustomerId={orderForm.customerId}
+                    value={orderForm.customerName}
+                    onChange={({ customerId, customerName }) =>
+                      setOrderForm({ ...orderForm, customerId, customerName })
+                    }
+                    placeholder="Type initials or customer name..."
+                  />
+                </div>
               </div>
               <div>
                 <label className="block text-xs font-medium text-slate-600">Order Date</label>

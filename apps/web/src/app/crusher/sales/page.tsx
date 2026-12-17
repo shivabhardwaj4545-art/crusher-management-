@@ -100,6 +100,9 @@ function SalesRegisterContent({ canManage }: { canManage: boolean }) {
       (d) =>
         d.customer.name.toLowerCase().includes(q) ||
         d.vehicleNumber.toLowerCase().includes(q) ||
+        (d.serialNo ?? "").toLowerCase().includes(q) ||
+        (d.supplyChallanNo ?? "").toLowerCase().includes(q) ||
+        (d.transitDocNo ?? "").toLowerCase().includes(q) ||
         d.dispatchNumber.toLowerCase().includes(q) ||
         d.challanNumber.toLowerCase().includes(q) ||
         d.items.some((i) => i.material.name.toLowerCase().includes(q))
@@ -234,9 +237,19 @@ function SalesRegisterContent({ canManage }: { canManage: boolean }) {
                 return (
                   <tr key={d.id} className="hover:bg-slate-50">
                     <td className="px-4 py-3">
-                      <div className="font-semibold text-slate-900">{d.dispatchNumber}</div>
+                      <div className="font-semibold text-slate-900">
+                        {d.serialNo ? (
+                          <span className="font-mono text-red-700 mr-1.5">
+                            Sl.No {d.serialNo}
+                          </span>
+                        ) : null}
+                        <span className="text-xs font-normal text-slate-500">
+                          {d.dispatchNumber}
+                        </span>
+                      </div>
                       <div className="text-xs text-slate-500">
-                        {d.challanNumber} · {d.dispatchDate.slice(0, 10)}
+                        {d.supplyChallanNo || d.challanNumber} · {d.dispatchDate.slice(0, 10)}
+                        {d.dispatchTime ? ` ${d.dispatchTime}` : ""}
                       </div>
                     </td>
                     <td className="px-4 py-3">

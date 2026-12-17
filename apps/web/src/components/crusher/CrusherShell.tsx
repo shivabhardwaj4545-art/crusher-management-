@@ -5,7 +5,6 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
   ArrowLeft,
-  ArrowLeftRight,
   BarChart3,
   BookOpen,
   Boxes,
@@ -31,7 +30,6 @@ import {
   PanelLeftOpen,
   Radar,
   Receipt,
-  Scale,
   Settings,
   Shield,
   ShoppingCart,
@@ -143,22 +141,10 @@ const CRUSHER_NAV_GROUPS: CrusherNavGroup[] = [
         requiredPerm: { resource: "inventory", action: "read" },
       },
       {
-        label: "Material Transfers (Civil)",
-        href: "/crusher/transfers",
-        icon: ArrowLeftRight,
-        requiredPerm: { resource: "transfers", action: "read" },
-      },
-      {
         label: "Material Master & Units",
         href: "/crusher/materials",
         icon: Boxes,
         requiredPerm: { resource: "materials", action: "read" },
-      },
-      {
-        label: "Central Stock Ledger",
-        href: "/inventory",
-        icon: Scale,
-        requiredPerm: { resource: "inventory", action: "read" },
       },
     ],
   },

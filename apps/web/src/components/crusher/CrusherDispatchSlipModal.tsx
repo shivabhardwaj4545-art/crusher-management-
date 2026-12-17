@@ -1,6 +1,6 @@
 "use client";
 
-import React from "react";
+import React, { useEffect, useRef } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Printer, X } from "lucide-react";
 import { apiFetch } from "@/lib/api";
@@ -33,12 +33,14 @@ export function CrusherDispatchSlipModal({
   firmName,
   firmAddress,
   firmPhones,
+  autoPrint = false,
   onClose,
 }: {
   slip: DispatchSlipData;
   firmName?: string;
   firmAddress?: string;
   firmPhones?: string;
+  autoPrint?: boolean;
   onClose: () => void;
 }) {
   const firmQ = useQuery({
@@ -50,6 +52,16 @@ export function CrusherDispatchSlipModal({
         contactPhones: string;
       }>("/api/v1/crusher/admin/firm-header"),
   });
+
+  const printedRef = useRef(false);
+  useEffect(() => {
+    if (!autoPrint || printedRef.current || firmQ.isLoading) return;
+    printedRef.current = true;
+    const timer = setTimeout(() => {
+      window.print();
+    }, 150);
+    return () => clearTimeout(timer);
+  }, [autoPrint, firmQ.isLoading]);
 
   const resolvedName = firmName ?? firmQ.data?.firmName ?? "JADUMONI STONE CRUSHER";
   const resolvedAddr =

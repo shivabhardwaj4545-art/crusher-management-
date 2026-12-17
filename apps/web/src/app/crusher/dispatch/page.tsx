@@ -1,8 +1,17 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
+import Link from "next/link";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { CheckCircle2, Plus, Printer, Truck } from "lucide-react";
+import {
+  CheckCircle2,
+  ClipboardList,
+  ExternalLink,
+  Plus,
+  Printer,
+  Save,
+  Trash2,
+} from "lucide-react";
 import {
   CrusherDispatchSlipModal,
   type DispatchSlipData,
@@ -11,589 +20,839 @@ import {
   CrusherShell,
   hasCrusherPermission,
 } from "@/components/crusher/CrusherShell";
+import {
+  CustomerAutocompleteInput,
+  type CustomerOption,
+} from "@/components/crusher/CustomerAutocompleteInput";
 import { apiFetch } from "@/lib/api";
-
-interface OrderOption {
-  id: string;
-  orderNumber: string;
-  customer: { id: string; code: string; name: string };
-  deliveryLocation: string | null;
-  status: string;
-  items: Array<{
-    id: string;
-    materialId: string;
-    unitCode: string;
-    orderedQty: string;
-    fulfilledQty: string;
-    approvedRate: string | null;
-    rateStatus: string;
-    taxPercent: string;
-    material: { id: string; code: string; name: string };
-  }>;
-}
 
 interface WarehouseOption {
   id: string;
   code: string;
   name: string;
+  warehouseType: string;
 }
-interface PartyOption {
-  id: string;
-  code: string;
-  name: string;
-}
+
 interface MaterialOption {
   id: string;
   code: string;
   name: string;
+  classification: string;
+  canSell: boolean;
   defaultSellingRate: string;
   unit: { code: string };
 }
+
 interface VehicleOption {
   id: string;
   registrationNo: string;
   ownershipType: string;
 }
 
+interface FinishedStockResponse {
+  items: Array<{
+    warehouseId: string;
+    materialId: string;
+    onHandQty: string;
+    availableQty: string;
+  }>;
+}
+
+interface RegisterDispatchRow extends DispatchSlipData {
+  id: string;
+  status: string;
+  invoicedFlag: boolean;
+}
+
+interface RegisterSummaryResponse {
+  summary: {
+    dispatchesToday: number;
+    todaySalesValueRs: string;
+    totalOutstandingRs: string;
+    nextSerialNo?: string;
+  };
+  dispatches: RegisterDispatchRow[];
+}
+
+interface SlipLineItem {
+  materialId: string;
+  unitCode: string;
+  quantity: string;
+  amount: string;
+  amountManual: boolean;
+}
+
+function nowHHMM() {
+  const d = new Date();
+  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+}
+
 function DispatchContent({ canCreate }: { canCreate: boolean }) {
   const qc = useQueryClient();
+  const [viewMode, setViewMode] = useState<"entry" | "history">("entry");
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [lastCreated, setLastCreated] = useState<DispatchSlipData | null>(null);
-  const [showSlip, setShowSlip] = useState(false);
+  const [slipModalState, setSlipModalState] = useState<{
+    slip: DispatchSlipData;
+    autoPrint: boolean;
+  } | null>(null);
 
-  const [form, setForm] = useState({
-    orderId: "",
-    orderItemId: "",
-    customerId: "",
-    dispatchDate: new Date().toISOString().slice(0, 10),
-    dispatchTime: new Date().toTimeString().slice(0, 5),
-    serialNo: "",
-    supplyChallanNo: "",
-    fromLocation: "Dipa Crusher Plant",
-    vehicleId: "",
-    vehicleNumber: "",
-    vehicleOwnership: "COMPANY",
-    driverName: "",
-    measurementMethod: "CUBIC_FEET",
-    grossWeight: "",
-    tareWeight: "",
-    warehouseId: "",
-    materialId: "",
-    unitCode: "MT",
-    loadedQty: "",
-    dispatchedQty: "",
-    unitRate: "",
-    destination: "",
-    transportCharges: "0",
-    royaltyCharges: "0",
-    transitDocNo: "",
-    dispatchOperatorName: "",
-    remarks: "",
+  const [serialNo, setSerialNo] = useState("");
+  const [serialEdited, setSerialEdited] = useState(false);
+  const [dispatchTime, setDispatchTime] = useState(nowHHMM);
+  const [dispatchDate, setDispatchDate] = useState(() =>
+    new Date().toISOString().slice(0, 10)
+  );
+  const [fromLocation, setFromLocation] = useState("Dipa Crusher Plant");
+  const [customerId, setCustomerId] = useState("");
+  const [customerName, setCustomerName] = useState("");
+  const [vehicleNumber, setVehicleNumber] = useState("");
+  const [supplyChallanNo, setSupplyChallanNo] = useState("");
+  const [transitDocNo, setTransitDocNo] = useState("");
+  const [driverName, setDriverName] = useState("");
+  const [dispatchOperatorName, setDispatchOperatorName] = useState("");
+  const [lines, setLines] = useState<SlipLineItem[]>([
+    {
+      materialId: "",
+      unitCode: "CFT",
+      quantity: "",
+      amount: "",
+      amountManual: false,
+    },
+  ]);
+
+  const firmQ = useQuery({
+    queryKey: ["crusher-firm-header"],
+    queryFn: () =>
+      apiFetch<{
+        firmName: string;
+        address: string;
+        contactPhones: string;
+      }>("/api/v1/crusher/admin/firm-header"),
   });
 
-  const ordQ = useQuery({
-    queryKey: ["crusher-orders"],
-    queryFn: () => apiFetch<{ orders: OrderOption[] }>("/api/v1/crusher/sales/orders"),
-  });
   const whQ = useQuery({
     queryKey: ["warehouses"],
     queryFn: () => apiFetch<WarehouseOption[]>("/api/v1/inventory/warehouses"),
   });
+
   const partyQ = useQuery({
     queryKey: ["parties-customers"],
-    queryFn: () => apiFetch<PartyOption[]>("/api/v1/parties?type=CUSTOMER"),
+    queryFn: () => apiFetch<CustomerOption[]>("/api/v1/parties?type=CUSTOMER"),
   });
+
   const matQ = useQuery({
     queryKey: ["crusher-materials-list"],
     queryFn: () => apiFetch<MaterialOption[]>("/api/v1/crusher-master/materials"),
   });
+
   const fleetQ = useQuery({
     queryKey: ["crusher-fleet-vehicles"],
     queryFn: () =>
       apiFetch<{ vehicles: VehicleOption[] }>("/api/v1/crusher-fleet/overview"),
   });
 
-  const approvedOrders = useMemo(
-    () =>
-      (ordQ.data?.orders ?? []).filter((o) =>
-        ["APPROVED", "PARTIAL_DISPATCH"].includes(o.status)
+  const fgStockQ = useQuery({
+    queryKey: ["crusher-production-inventory", "FINISHED_GOOD"],
+    queryFn: () =>
+      apiFetch<FinishedStockResponse>(
+        "/api/v1/crusher/production/inventory?classification=FINISHED_GOOD"
       ),
-    [ordQ.data?.orders]
+  });
+
+  const regQ = useQuery({
+    queryKey: ["crusher-sales-register"],
+    queryFn: () =>
+      apiFetch<RegisterSummaryResponse>("/api/v1/crusher/sales/register"),
+  });
+
+  const nextAutoSerial = regQ.data?.summary?.nextSerialNo || "301";
+
+  useEffect(() => {
+    if (!serialEdited && nextAutoSerial) {
+      setSerialNo(nextAutoSerial);
+    }
+  }, [nextAutoSerial, serialEdited]);
+
+  const finishedWarehouse = useMemo(() => {
+    const list = whQ.data ?? [];
+    return (
+      list.find((w) => w.warehouseType === "FINISHED_YARD") ?? list[0]
+    );
+  }, [whQ.data]);
+
+  const sellableMaterials = useMemo(() => {
+    const all = matQ.data ?? [];
+    const fg = all.filter(
+      (m) => m.classification === "FINISHED_GOOD" || m.canSell
+    );
+    return fg.length > 0 ? fg : all;
+  }, [matQ.data]);
+
+  const stockByMaterial = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const row of fgStockQ.data?.items ?? []) {
+      map.set(
+        row.materialId,
+        (map.get(row.materialId) ?? 0) + Number(row.availableQty ?? row.onHandQty ?? 0)
+      );
+    }
+    return map;
+  }, [fgStockQ.data]);
+
+  const vehicleSuggestions = useMemo(() => {
+    const set = new Set<string>();
+    for (const v of fleetQ.data?.vehicles ?? []) {
+      if (v.registrationNo) set.add(v.registrationNo.toUpperCase());
+    }
+    for (const d of regQ.data?.dispatches ?? []) {
+      if (d.vehicleNumber) set.add(d.vehicleNumber.toUpperCase());
+    }
+    return Array.from(set);
+  }, [fleetQ.data?.vehicles, regQ.data?.dispatches]);
+
+  const totalSlipAmount = useMemo(
+    () =>
+      lines.reduce((sum, l) => {
+        const val = Number(l.amount);
+        return sum + (Number.isFinite(val) ? val : 0);
+      }, 0),
+    [lines]
   );
 
-  const selectedOrder = approvedOrders.find((o) => o.id === form.orderId);
+  const resetForNextSlip = () => {
+    setSerialEdited(false);
+    setDispatchTime(nowHHMM());
+    setCustomerId("");
+    setCustomerName("");
+    setVehicleNumber("");
+    setSupplyChallanNo("");
+    setTransitDocNo("");
+    setDriverName("");
+    setLines([
+      {
+        materialId: "",
+        unitCode: "CFT",
+        quantity: "",
+        amount: "",
+        amountManual: false,
+      },
+    ]);
+  };
 
   const dispatchMut = useMutation({
-    mutationFn: () =>
-      apiFetch<DispatchSlipData>(
+    mutationFn: async (shouldPrint: boolean) => {
+      if (!finishedWarehouse?.id) {
+        throw new Error(
+          "No finished goods warehouse found. Please configure a warehouse first."
+        );
+      }
+      if (!customerId && !customerName.trim()) {
+        throw new Error("Please enter Customer / A/C name.");
+      }
+      if (!vehicleNumber.trim()) {
+        throw new Error("Please enter Vehicle No.");
+      }
+
+      const validLines = lines.filter(
+        (l) => l.materialId && Number(l.quantity) > 0 && Number(l.amount) > 0
+      );
+      if (validLines.length === 0) {
+        throw new Error(
+          "Please select a Material and enter positive Quantity and Amount."
+        );
+      }
+
+      const matchedVehicle = (fleetQ.data?.vehicles ?? []).find(
+        (v) =>
+          v.registrationNo.toUpperCase() === vehicleNumber.trim().toUpperCase()
+      );
+
+      const slip = await apiFetch<DispatchSlipData>(
         "/api/v1/crusher/sales/dispatches",
         {
           method: "POST",
           body: JSON.stringify({
-            orderId: form.orderId || undefined,
-            customerId: form.customerId,
-            dispatchDate: form.dispatchDate,
-            dispatchTime: form.dispatchTime || undefined,
-            serialNo: form.serialNo || undefined,
-            supplyChallanNo: form.supplyChallanNo || undefined,
-            fromLocation: form.fromLocation || undefined,
-            vehicleId: form.vehicleId || undefined,
-            vehicleNumber: form.vehicleNumber,
-            vehicleOwnership: form.vehicleOwnership,
-            driverName: form.driverName || undefined,
-            measurementMethod: form.measurementMethod,
-            ...(isWeightMethod && form.grossWeight ? { grossWeight: form.grossWeight } : {}),
-            ...(isWeightMethod && form.tareWeight ? { tareWeight: form.tareWeight } : {}),
-            destination: form.destination || undefined,
-            transportCharges: form.transportCharges || "0",
-            royaltyCharges: form.royaltyCharges || "0",
-            transitDocNo: form.transitDocNo || undefined,
-            dispatchOperatorName: form.dispatchOperatorName || undefined,
-            remarks: form.remarks || undefined,
-            items: [
-              {
-                orderItemId: form.orderItemId || undefined,
-                warehouseId: form.warehouseId,
-                materialId: form.materialId,
-                unitCode: form.unitCode,
-                loadedQty: form.loadedQty || form.dispatchedQty,
-                dispatchedQty: form.dispatchedQty,
-                unitRate: form.unitRate || undefined,
-              },
-            ],
+            customerId: customerId || undefined,
+            customerName: customerName.trim() || undefined,
+            dispatchDate,
+            dispatchTime: dispatchTime || undefined,
+            serialNo: serialNo.trim() || undefined,
+            supplyChallanNo: supplyChallanNo.trim() || undefined,
+            fromLocation: fromLocation.trim() || undefined,
+            vehicleId: matchedVehicle?.id || undefined,
+            vehicleNumber: vehicleNumber.trim().toUpperCase(),
+            vehicleOwnership: matchedVehicle?.ownershipType || "COMPANY",
+            measurementMethod: "CUBIC_FEET",
+            transitDocNo: transitDocNo.trim() || undefined,
+            driverName: driverName.trim() || undefined,
+            dispatchOperatorName: dispatchOperatorName.trim() || undefined,
+            autoCreateInvoice: true,
+            items: validLines.map((l) => ({
+              warehouseId: finishedWarehouse.id,
+              materialId: l.materialId,
+              unitCode: l.unitCode || "CFT",
+              loadedQty: String(l.quantity),
+              dispatchedQty: String(l.quantity),
+              lineAmount: String(l.amount),
+            })),
           }),
         }
-      ),
-    onSuccess: (res) => {
+      );
+
+      return { slip, shouldPrint };
+    },
+    onSuccess: ({ slip, shouldPrint }) => {
       setErrorMsg(null);
-      setLastCreated(res);
+      setLastCreated(slip);
+      resetForNextSlip();
+
       qc.invalidateQueries({ queryKey: ["crusher-sales-register"] });
+      qc.invalidateQueries({ queryKey: ["crusher-customer-ledger"] });
+      qc.invalidateQueries({ queryKey: ["crusher-customer-receipts"] });
+      qc.invalidateQueries({ queryKey: ["crusher-invoices"] });
+      qc.invalidateQueries({ queryKey: ["parties-customers"] });
       qc.invalidateQueries({ queryKey: ["crusher-orders"] });
-      qc.invalidateQueries({ queryKey: ["crusher-inv"] });
+      qc.invalidateQueries({ queryKey: ["crusher-production-inventory"] });
+
+      if (shouldPrint) {
+        setSlipModalState({ slip, autoPrint: true });
+      }
     },
     onError: (e: Error) => setErrorMsg(e.message),
   });
 
-  const isWeightMethod = ["DIGITAL_WEIGHBRIDGE", "MANUAL_WEIGHT"].includes(
-    form.measurementMethod
-  );
+  const handleMaterialChange = (idx: number, matId: string) => {
+    const mat = sellableMaterials.find((m) => m.id === matId);
+    setLines((prev) =>
+      prev.map((l, i) => {
+        if (i !== idx) return l;
+        const unitCode = mat?.unit?.code || "CFT";
+        const stdRate = Number(mat?.defaultSellingRate || 0);
+        const qty = Number(l.quantity || 0);
+        const nextAmt =
+          !l.amountManual && stdRate > 0 && qty > 0
+            ? String(Math.round(qty * stdRate))
+            : l.amount;
+        return {
+          ...l,
+          materialId: matId,
+          unitCode,
+          amount: nextAmt,
+        };
+      })
+    );
+  };
+
+  const handleQtyChange = (idx: number, nextQty: string) => {
+    setLines((prev) =>
+      prev.map((l, i) => {
+        if (i !== idx) return l;
+        const mat = sellableMaterials.find((m) => m.id === l.materialId);
+        const stdRate = Number(mat?.defaultSellingRate || 0);
+        const qtyNum = Number(nextQty || 0);
+        const nextAmt =
+          !l.amountManual && stdRate > 0 && qtyNum > 0
+            ? String(Math.round(qtyNum * stdRate))
+            : l.amountManual
+            ? l.amount
+            : "";
+        return {
+          ...l,
+          quantity: nextQty,
+          amount: nextAmt,
+        };
+      })
+    );
+  };
+
+  const pastDispatches = regQ.data?.dispatches ?? [];
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold text-slate-900">
-          Loading & Truck Dispatch Console
-        </h1>
-        <p className="text-sm text-slate-500">
-          Authoritative gate-exit stock posting: deducts finished goods once, updates approved order fulfilment, and generates Delivery Challan. Works with or without a weighbridge.
-        </p>
+      {/* Header */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-bold text-slate-900">
+            Loading &amp; Dispatch (Sales Slip)
+          </h1>
+          <p className="text-sm text-slate-500">
+            Fill the slip details to deduct finished stock and automatically update Sales Register &amp; Customer Ledger.
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() =>
+              setViewMode((v) => (v === "entry" ? "history" : "entry"))
+            }
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+          >
+            <ClipboardList className="h-4 w-4 text-amber-600" />
+            {viewMode === "entry"
+              ? `Past Sales (${pastDispatches.length})`
+              : "New Sales Slip"}
+          </button>
+          <Link
+            href="/crusher/sales"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+          >
+            Sales Register
+            <ExternalLink className="h-3.5 w-3.5 text-slate-400" />
+          </Link>
+        </div>
       </div>
 
       {errorMsg && (
-        <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+        <div className="rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700">
           {errorMsg}
         </div>
       )}
 
-      {lastCreated && (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">
-          <div className="flex items-center gap-2">
+      {lastCreated && viewMode === "entry" && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-900">
+          <div className="flex items-center gap-2.5">
             <CheckCircle2 className="h-5 w-5 text-emerald-600 shrink-0" />
             <span>
-              Dispatch <strong>{lastCreated.dispatchNumber}</strong> (Sl. No:{" "}
-              <strong>{lastCreated.serialNo || lastCreated.dispatchNumber}</strong> · Supply Challan:{" "}
-              <strong>{lastCreated.supplyChallanNo || lastCreated.challanNumber}</strong>) posted cleanly.
+              Slip{" "}
+              <strong className="font-mono">
+                Sl.No {lastCreated.serialNo || lastCreated.dispatchNumber}
+              </strong>{" "}
+              for <strong>{lastCreated.customer.name}</strong> saved — stock deducted,
+              Sales Register &amp; Customer Ledger updated.
             </span>
           </div>
           <button
-            onClick={() => setShowSlip(true)}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-700 px-3 py-1.5 text-xs font-medium text-white hover:bg-emerald-800"
+            type="button"
+            onClick={() =>
+              setSlipModalState({ slip: lastCreated, autoPrint: true })
+            }
+            className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-slate-800"
           >
             <Printer className="h-3.5 w-3.5" />
-            Print Dispatch / Bill Slip
+            Print Slip Again
           </button>
         </div>
       )}
 
-      <div className="rounded-2xl border border-slate-200 bg-white p-6 space-y-5">
-        <div className="flex items-center gap-2 border-b border-slate-100 pb-3">
-          <Truck className="h-5 w-5 text-amber-600" />
-          <h2 className="text-base font-semibold text-slate-900">
-            1. Order & Customer Selection
-          </h2>
-        </div>
-
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-          <div>
-            <label className="block text-xs font-medium text-slate-600">
-              Approved Customer Order (Recommended)
-            </label>
-            <select
-              value={form.orderId}
-              onChange={(e) => {
-                const ord = approvedOrders.find((o) => o.id === e.target.value);
-                const firstApprovedItem = ord?.items.find(
-                  (i) =>
-                    ["AUTO_APPROVED", "APPROVED"].includes(i.rateStatus) &&
-                    Number(i.fulfilledQty) < Number(i.orderedQty)
-                );
-                setForm({
-                  ...form,
-                  orderId: e.target.value,
-                  orderItemId: firstApprovedItem?.id || "",
-                  customerId: ord?.customer.id || form.customerId,
-                  materialId: firstApprovedItem?.materialId || form.materialId,
-                  unitCode: firstApprovedItem?.unitCode || form.unitCode,
-                  unitRate: firstApprovedItem?.approvedRate || form.unitRate,
-                  destination: ord?.deliveryLocation || form.destination,
-                });
-              }}
-              className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-            >
-              <option value="">Spot / Direct Sale (No Order)</option>
-              {approvedOrders.map((o) => (
-                <option key={o.id} value={o.id}>
-                  {o.orderNumber} — {o.customer.name}
-                </option>
-              ))}
-            </select>
+      {viewMode === "entry" ? (
+        <div className="mx-auto max-w-2xl rounded-2xl border-2 border-indigo-900/25 bg-rose-50/50 p-6 shadow-sm space-y-5">
+          {/* Paper Slip Header Replica */}
+          <div className="border-b border-indigo-900/20 pb-3 text-center font-serif text-indigo-950">
+            <div className="text-xl font-extrabold uppercase tracking-wide">
+              {firmQ.data?.firmName ?? "JADUMONI STONE CRUSHER"}
+            </div>
+            <div className="text-xs font-bold uppercase tracking-wider">
+              {firmQ.data?.address ?? "DIPA, DIST.- LOWER SIANG (A.P.)"}
+            </div>
+            <div className="text-xs font-semibold mt-0.5">
+              {firmQ.data?.contactPhones ?? "Mob.- 7002435921, 8822885116"}
+            </div>
           </div>
 
-          {selectedOrder ? (
+          {/* Sl.No, Time, Date */}
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
             <div>
-              <label className="block text-xs font-medium text-slate-600">
-                Approved Order Line (Rate Locked)
+              <label className="block text-xs font-semibold uppercase tracking-wide text-indigo-950">
+                Sl. No.
               </label>
-              <select
-                value={form.orderItemId}
+              <input
+                type="text"
+                value={serialNo}
                 onChange={(e) => {
-                  const it = selectedOrder.items.find((i) => i.id === e.target.value);
-                  setForm({
-                    ...form,
-                    orderItemId: e.target.value,
-                    materialId: it?.materialId || "",
-                    unitCode: it?.unitCode || "MT",
-                    unitRate: it?.approvedRate || "",
-                  });
+                  setSerialEdited(true);
+                  setSerialNo(e.target.value);
                 }}
-                className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-              >
-                <option value="">Select order item...</option>
-                {selectedOrder.items.map((it) => (
-                  <option key={it.id} value={it.id}>
-                    {it.material.name} — Rem{" "}
-                    {(Number(it.orderedQty) - Number(it.fulfilledQty)).toFixed(2)}{" "}
-                    {it.unitCode} @ ₹{it.approvedRate ?? "Pending"}
-                  </option>
-                ))}
-              </select>
-            </div>
-          ) : (
-            <div>
-              <label className="block text-xs font-medium text-slate-600">Customer</label>
-              <select
-                value={form.customerId}
-                onChange={(e) => setForm({ ...form, customerId: e.target.value })}
-                className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-              >
-                <option value="">Select customer...</option>
-                {(partyQ.data ?? []).map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.code} — {c.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-          )}
-
-          <div>
-            <label className="block text-xs font-medium text-slate-600">Dispatch Date</label>
-            <input
-              type="date"
-              value={form.dispatchDate}
-              onChange={(e) => setForm({ ...form, dispatchDate: e.target.value })}
-              className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-            />
-          </div>
-        </div>
-
-        <div className="border-b border-slate-100 pb-2 pt-2">
-          <h2 className="text-base font-semibold text-slate-900">
-            2. Vehicle, Driver & Measurement Method
-          </h2>
-        </div>
-
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-4">
-          <div>
-            <label className="block text-xs font-medium text-slate-600">Fleet Vehicle</label>
-            <select
-              value={form.vehicleId}
-              onChange={(e) => {
-                const v = (fleetQ.data?.vehicles ?? []).find(
-                  (x) => x.id === e.target.value
-                );
-                setForm({
-                  ...form,
-                  vehicleId: e.target.value,
-                  vehicleNumber: v?.registrationNo || form.vehicleNumber,
-                  vehicleOwnership: v?.ownershipType || form.vehicleOwnership,
-                });
-              }}
-              className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-            >
-              <option value="">Customer / External Truck</option>
-              {(fleetQ.data?.vehicles ?? []).map((v) => (
-                <option key={v.id} value={v.id}>
-                  {v.registrationNo} ({v.ownershipType})
-                </option>
-              ))}
-            </select>
-          </div>
-          <div>
-            <label className="block text-xs font-medium text-slate-600">
-              Vehicle Reg. No.
-            </label>
-            <input
-              type="text"
-              value={form.vehicleNumber}
-              onChange={(e) => setForm({ ...form, vehicleNumber: e.target.value })}
-              placeholder="KA-01-HG-4411"
-              className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-            />
-          </div>
-          <div>
-            <label className="block text-xs font-medium text-slate-600">Ownership</label>
-            <select
-              value={form.vehicleOwnership}
-              onChange={(e) => setForm({ ...form, vehicleOwnership: e.target.value })}
-              className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-            >
-              <option value="COMPANY">Company Vehicle</option>
-              <option value="RENTED">Rented Vehicle</option>
-              <option value="CUSTOMER">Customer Self Truck</option>
-            </select>
-          </div>
-          <div>
-            <label className="block text-xs font-medium text-slate-600">
-              Measurement Method
-            </label>
-            <select
-              value={form.measurementMethod}
-              onChange={(e) => setForm({ ...form, measurementMethod: e.target.value })}
-              className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-            >
-              <option value="CUBIC_FEET">Cubic Feet (CFT)</option>
-              <option value="CUBIC_METRE">Cubic Metre (m³)</option>
-              <option value="VEHICLE_CAPACITY">Approved Truck Capacity</option>
-              <option value="DIGITAL_WEIGHBRIDGE">Digital Weighbridge</option>
-              <option value="MANUAL_WEIGHT">Manual Weighment</option>
-              <option value="OTHER">Other Verified Method</option>
-            </select>
-          </div>
-        </div>
-
-        {isWeightMethod && (
-          <div className="grid grid-cols-2 gap-4 rounded-xl bg-slate-50 p-3 md:grid-cols-3">
-            <div>
-              <label className="block text-xs font-medium text-slate-600">Gross Weight</label>
-              <input
-                type="number"
-                step="0.01"
-                value={form.grossWeight}
-                onChange={(e) => setForm({ ...form, grossWeight: e.target.value })}
-                className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm"
+                placeholder="e.g. 301"
+                className="mt-1 w-full rounded-lg border border-indigo-900/25 bg-white px-3 py-2 font-mono text-base font-bold text-red-700 focus:border-amber-500 focus:outline-none"
               />
             </div>
             <div>
-              <label className="block text-xs font-medium text-slate-600">Tare Weight</label>
+              <label className="block text-xs font-semibold uppercase tracking-wide text-indigo-950">
+                Time
+              </label>
               <input
-                type="number"
-                step="0.01"
-                value={form.tareWeight}
-                onChange={(e) => setForm({ ...form, tareWeight: e.target.value })}
-                className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm"
+                type="time"
+                value={dispatchTime}
+                onChange={(e) => setDispatchTime(e.target.value)}
+                className="mt-1 w-full rounded-lg border border-indigo-900/25 bg-white px-3 py-2 text-sm focus:border-amber-500 focus:outline-none"
               />
             </div>
             <div>
-              <label className="block text-xs font-medium text-slate-600">Computed Net</label>
-              <div className="mt-2 font-mono text-sm font-bold text-slate-800">
-                {form.grossWeight && form.tareWeight
-                  ? (Number(form.grossWeight) - Number(form.tareWeight)).toFixed(2)
-                  : "—"}
+              <label className="block text-xs font-semibold uppercase tracking-wide text-indigo-950">
+                Date
+              </label>
+              <input
+                type="date"
+                value={dispatchDate}
+                onChange={(e) => setDispatchDate(e.target.value)}
+                className="mt-1 w-full rounded-lg border border-indigo-900/25 bg-white px-3 py-2 text-sm focus:border-amber-500 focus:outline-none"
+              />
+            </div>
+          </div>
+
+          {/* From & A/C */}
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div>
+              <label className="block text-xs font-semibold uppercase tracking-wide text-indigo-950">
+                From
+              </label>
+              <input
+                type="text"
+                value={fromLocation}
+                onChange={(e) => setFromLocation(e.target.value)}
+                placeholder="e.g. Dipa Crusher Plant"
+                className="mt-1 w-full rounded-lg border border-indigo-900/25 bg-white px-3 py-2 text-sm focus:border-amber-500 focus:outline-none"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold uppercase tracking-wide text-indigo-950">
+                A/C (Customer Name) *
+              </label>
+              <div className="mt-1">
+                <CustomerAutocompleteInput
+                  customers={partyQ.data ?? []}
+                  selectedCustomerId={customerId}
+                  value={customerName}
+                  onChange={({ customerId: nextId, customerName: nextName }) => {
+                    setCustomerId(nextId);
+                    setCustomerName(nextName);
+                  }}
+                  placeholder="Type initials or party name..."
+                  className="w-full rounded-lg border border-indigo-900/25 bg-white px-3 py-2 text-sm focus:border-amber-500 focus:outline-none"
+                />
               </div>
             </div>
           </div>
-        )}
 
-        <div className="border-b border-slate-100 pb-2 pt-2">
-          <h2 className="text-base font-semibold text-slate-900">
-            3. Finished Yard Stock & Quantity
-          </h2>
+          {/* Vehicle No., Supply Challan No., T.P. No. */}
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+            <div>
+              <label className="block text-xs font-semibold uppercase tracking-wide text-indigo-950">
+                Vehicle No. *
+              </label>
+              <input
+                type="text"
+                list="crusher-vehicle-suggestions"
+                value={vehicleNumber}
+                onChange={(e) => setVehicleNumber(e.target.value.toUpperCase())}
+                placeholder="e.g. AR-01-A-1234"
+                className="mt-1 w-full rounded-lg border border-indigo-900/25 bg-white px-3 py-2 text-sm uppercase focus:border-amber-500 focus:outline-none"
+              />
+              <datalist id="crusher-vehicle-suggestions">
+                {vehicleSuggestions.map((reg) => (
+                  <option key={reg} value={reg} />
+                ))}
+              </datalist>
+            </div>
+            <div>
+              <label className="block text-xs font-semibold uppercase tracking-wide text-indigo-950">
+                Supply Challan No.
+              </label>
+              <input
+                type="text"
+                value={supplyChallanNo}
+                onChange={(e) => setSupplyChallanNo(e.target.value)}
+                placeholder="Optional / Auto"
+                className="mt-1 w-full rounded-lg border border-indigo-900/25 bg-white px-3 py-2 text-sm focus:border-amber-500 focus:outline-none"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold uppercase tracking-wide text-indigo-950">
+                T.P. No.
+              </label>
+              <input
+                type="text"
+                value={transitDocNo}
+                onChange={(e) => setTransitDocNo(e.target.value)}
+                placeholder="Transit Pass No."
+                className="mt-1 w-full rounded-lg border border-indigo-900/25 bg-white px-3 py-2 text-sm focus:border-amber-500 focus:outline-none"
+              />
+            </div>
+          </div>
+
+          {/* Materials, Quantity, Amount */}
+          <div className="space-y-3 rounded-xl border border-indigo-900/15 bg-white/85 p-4">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-semibold uppercase tracking-wide text-indigo-950">
+                Materials, Quantity &amp; Amount
+              </span>
+              <button
+                type="button"
+                onClick={() =>
+                  setLines((prev) => [
+                    ...prev,
+                    {
+                      materialId: "",
+                      unitCode: "CFT",
+                      quantity: "",
+                      amount: "",
+                      amountManual: false,
+                    },
+                  ])
+                }
+                className="inline-flex items-center gap-1 text-xs font-semibold text-amber-700 hover:underline"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                Add Material
+              </button>
+            </div>
+
+            {lines.map((line, idx) => {
+              const stockAvail = line.materialId
+                ? stockByMaterial.get(line.materialId)
+                : undefined;
+              const qtyNum = Number(line.quantity || 0);
+              const amtNum = Number(line.amount || 0);
+              const impliedRate =
+                qtyNum > 0 && amtNum > 0 ? Math.round((amtNum / qtyNum) * 100) / 100 : null;
+
+              return (
+                <div
+                  key={idx}
+                  className="grid grid-cols-1 gap-3 sm:grid-cols-12 sm:items-start"
+                >
+                  <div className="sm:col-span-5">
+                    <label className="block text-[11px] font-medium text-slate-600">
+                      Materials *
+                    </label>
+                    <select
+                      value={line.materialId}
+                      onChange={(e) => handleMaterialChange(idx, e.target.value)}
+                      className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+                    >
+                      <option value="">Select aggregate / material...</option>
+                      {sellableMaterials.map((m) => (
+                        <option key={m.id} value={m.id}>
+                          {m.name} ({m.unit.code})
+                        </option>
+                      ))}
+                    </select>
+                    {line.materialId && stockAvail !== undefined && (
+                      <p
+                        className={`mt-1 text-[11px] ${
+                          stockAvail <= 0 ? "text-red-600" : "text-slate-500"
+                        }`}
+                      >
+                        In stock: {stockAvail.toLocaleString("en-IN")} {line.unitCode}
+                      </p>
+                    )}
+                  </div>
+
+                  <div className="sm:col-span-3">
+                    <label className="block text-[11px] font-medium text-slate-600">
+                      Quantity ({line.unitCode}) *
+                    </label>
+                    <input
+                      type="number"
+                      step="any"
+                      min="0"
+                      value={line.quantity}
+                      onChange={(e) => handleQtyChange(idx, e.target.value)}
+                      placeholder="e.g. 250"
+                      className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+                    />
+                  </div>
+
+                  <div className="sm:col-span-3">
+                    <label className="block text-[11px] font-medium text-slate-600">
+                      Amount (₹) *
+                    </label>
+                    <input
+                      type="number"
+                      step="any"
+                      min="0"
+                      value={line.amount}
+                      onChange={(e) =>
+                        setLines((prev) =>
+                          prev.map((row, i) =>
+                            i === idx
+                              ? { ...row, amount: e.target.value, amountManual: true }
+                              : row
+                          )
+                        )
+                      }
+                      placeholder="e.g. 12500"
+                      className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-semibold"
+                    />
+                    {impliedRate !== null && (
+                      <p className="mt-1 text-[11px] text-slate-500">
+                        Rate: ₹{impliedRate}/{line.unitCode}
+                      </p>
+                    )}
+                  </div>
+
+                  <div className="sm:col-span-1 sm:pt-7 flex justify-end">
+                    {lines.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setLines((prev) => prev.filter((_, i) => i !== idx))
+                        }
+                        className="rounded p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-600"
+                        title="Remove line"
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+
+            {lines.length > 1 && (
+              <div className="flex justify-end border-t border-slate-200 pt-2 text-sm font-bold text-indigo-950">
+                Total Slip Amount: ₹
+                {totalSlipAmount.toLocaleString("en-IN", {
+                  minimumFractionDigits: 2,
+                })}
+              </div>
+            )}
+          </div>
+
+          {/* Sign of Driver & Sign of Issuing */}
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div>
+              <label className="block text-xs font-semibold uppercase tracking-wide text-indigo-950">
+                Sign of Driver
+              </label>
+              <input
+                type="text"
+                value={driverName}
+                onChange={(e) => setDriverName(e.target.value)}
+                placeholder="Driver name (optional)"
+                className="mt-1 w-full rounded-lg border border-indigo-900/25 bg-white px-3 py-2 text-sm focus:border-amber-500 focus:outline-none"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold uppercase tracking-wide text-indigo-950">
+                Sign of Issuing
+              </label>
+              <input
+                type="text"
+                value={dispatchOperatorName}
+                onChange={(e) => setDispatchOperatorName(e.target.value)}
+                placeholder="Issuing person name (optional)"
+                className="mt-1 w-full rounded-lg border border-indigo-900/25 bg-white px-3 py-2 text-sm focus:border-amber-500 focus:outline-none"
+              />
+            </div>
+          </div>
+
+          {/* Save & Print Actions */}
+          {canCreate && (
+            <div className="flex flex-wrap items-center justify-end gap-3 pt-2">
+              <button
+                type="button"
+                disabled={dispatchMut.isPending}
+                onClick={() => dispatchMut.mutate(false)}
+                className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+              >
+                <Save className="h-4 w-4" />
+                Save Only
+              </button>
+              <button
+                type="button"
+                disabled={dispatchMut.isPending}
+                onClick={() => dispatchMut.mutate(true)}
+                className="inline-flex items-center gap-2 rounded-lg bg-amber-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-amber-700 disabled:opacity-50 shadow-sm"
+              >
+                <Printer className="h-4 w-4" />
+                {dispatchMut.isPending ? "Saving..." : "Save & Print Slip"}
+              </button>
+            </div>
+          )}
         </div>
-
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-5">
-          <div>
-            <label className="block text-xs font-medium text-slate-600">Finished Yard</label>
-            <select
-              value={form.warehouseId}
-              onChange={(e) => setForm({ ...form, warehouseId: e.target.value })}
-              className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-            >
-              <option value="">Select yard...</option>
-              {(whQ.data ?? []).map((w) => (
-                <option key={w.id} value={w.id}>
-                  {w.code} — {w.name}
-                </option>
-              ))}
-            </select>
-          </div>
-          <div>
-            <label className="block text-xs font-medium text-slate-600">Material</label>
-            <select
-              disabled={Boolean(form.orderItemId)}
-              value={form.materialId}
-              onChange={(e) => {
-                const mat = (matQ.data ?? []).find((m) => m.id === e.target.value);
-                setForm({
-                  ...form,
-                  materialId: e.target.value,
-                  unitCode: mat?.unit.code || form.unitCode,
-                  unitRate: mat?.defaultSellingRate || form.unitRate,
-                });
-              }}
-              className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm disabled:bg-slate-100"
-            >
-              <option value="">Select material...</option>
-              {(matQ.data ?? []).map((m) => (
-                <option key={m.id} value={m.id}>
-                  {m.code} — {m.name}
-                </option>
-              ))}
-            </select>
-          </div>
-          <div>
-            <label className="block text-xs font-medium text-slate-600">
-              Dispatched Qty ({form.unitCode})
-            </label>
-            <input
-              type="number"
-              step="0.01"
-              value={form.dispatchedQty}
-              onChange={(e) =>
-                setForm({
-                  ...form,
-                  dispatchedQty: e.target.value,
-                  loadedQty: e.target.value,
+      ) : (
+        /* Past Sales Slips Quick View */
+        <div className="rounded-xl border border-slate-200 bg-white overflow-x-auto">
+          <table className="w-full text-left text-sm">
+            <thead className="bg-slate-50 text-xs font-semibold uppercase text-slate-500">
+              <tr>
+                <th className="px-4 py-3">Sl. No. / Date</th>
+                <th className="px-4 py-3">A/C (Customer)</th>
+                <th className="px-4 py-3">Vehicle / Challan / T.P.</th>
+                <th className="px-4 py-3">Materials &amp; Qty</th>
+                <th className="px-4 py-3 text-right">Amount</th>
+                <th className="px-4 py-3 text-right">Slip</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {pastDispatches.length === 0 ? (
+                <tr>
+                  <td
+                    colSpan={6}
+                    className="px-4 py-8 text-center text-slate-400"
+                  >
+                    No sales slips recorded yet.
+                  </td>
+                </tr>
+              ) : (
+                pastDispatches.map((d) => {
+                  const totalAmt =
+                    d.items.reduce(
+                      (s, i) => s + Number(i.totalLineAmount),
+                      0
+                    ) + Number(d.transportCharges ?? 0);
+                  return (
+                    <tr key={d.id} className="hover:bg-slate-50">
+                      <td className="px-4 py-3">
+                        <div className="font-mono font-bold text-red-700">
+                          Sl.No {d.serialNo || d.dispatchNumber}
+                        </div>
+                        <div className="text-xs text-slate-500">
+                          {d.dispatchDate.slice(0, 10)}
+                          {d.dispatchTime ? ` · ${d.dispatchTime}` : ""}
+                        </div>
+                      </td>
+                      <td className="px-4 py-3 font-medium text-slate-900">
+                        {d.customer.name}
+                      </td>
+                      <td className="px-4 py-3 text-xs text-slate-600">
+                        <div className="font-semibold text-slate-800">
+                          {d.vehicleNumber}
+                        </div>
+                        <div>
+                          {d.supplyChallanNo || d.challanNumber}
+                          {d.transitDocNo ? ` · TP: ${d.transitDocNo}` : ""}
+                        </div>
+                      </td>
+                      <td className="px-4 py-3 text-xs text-slate-700">
+                        {d.items.map((i, idx) => (
+                          <div key={idx}>
+                            {i.material.name}: {Number(i.dispatchedQty)}{" "}
+                            {i.unitCode}
+                          </div>
+                        ))}
+                      </td>
+                      <td className="px-4 py-3 text-right font-mono font-semibold text-slate-900">
+                        ₹{totalAmt.toLocaleString("en-IN")}
+                      </td>
+                      <td className="px-4 py-3 text-right">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setSlipModalState({ slip: d, autoPrint: false })
+                          }
+                          className="inline-flex items-center gap-1 rounded border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100"
+                        >
+                          <Printer className="h-3.5 w-3.5" />
+                          Print
+                        </button>
+                      </td>
+                    </tr>
+                  );
                 })
-              }
-              className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-            />
-          </div>
-          <div>
-            <label className="block text-xs font-medium text-slate-600">
-              Rate ₹ {form.orderItemId ? "(Locked)" : ""}
-            </label>
-            <input
-              type="number"
-              step="0.01"
-              disabled={Boolean(form.orderItemId)}
-              value={form.unitRate}
-              onChange={(e) => setForm({ ...form, unitRate: e.target.value })}
-              className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm disabled:bg-slate-100"
-            />
-          </div>
-          <div>
-            <label className="block text-xs font-medium text-slate-600">
-              Transport / Royalty ₹
-            </label>
-            <input
-              type="number"
-              step="0.01"
-              value={form.transportCharges}
-              onChange={(e) => setForm({ ...form, transportCharges: e.target.value })}
-              placeholder="Transport ₹"
-              className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-            />
-          </div>
+              )}
+            </tbody>
+          </table>
         </div>
+      )}
 
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-4">
-          <input
-            type="text"
-            placeholder="From (Plant / Quarry)"
-            value={form.fromLocation}
-            onChange={(e) => setForm({ ...form, fromLocation: e.target.value })}
-            className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
-          />
-          <input
-            type="text"
-            placeholder="Delivery destination (A/C Site)"
-            value={form.destination}
-            onChange={(e) => setForm({ ...form, destination: e.target.value })}
-            className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
-          />
-          <input
-            type="text"
-            placeholder="Supply Challan No. (optional auto)"
-            value={form.supplyChallanNo}
-            onChange={(e) => setForm({ ...form, supplyChallanNo: e.target.value })}
-            className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
-          />
-          <input
-            type="text"
-            placeholder="T.P. No. (Transit Pass)"
-            value={form.transitDocNo}
-            onChange={(e) => setForm({ ...form, transitDocNo: e.target.value })}
-            className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
-          />
-        </div>
-
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-          <input
-            type="text"
-            placeholder="Sl. No. (auto e.g. 301)"
-            value={form.serialNo}
-            onChange={(e) => setForm({ ...form, serialNo: e.target.value })}
-            className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
-          />
-          <input
-            type="text"
-            placeholder="Driver name"
-            value={form.driverName}
-            onChange={(e) => setForm({ ...form, driverName: e.target.value })}
-            className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
-          />
-          <input
-            type="text"
-            placeholder="Issuing operator name"
-            value={form.dispatchOperatorName}
-            onChange={(e) =>
-              setForm({ ...form, dispatchOperatorName: e.target.value })
-            }
-            className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
-          />
-        </div>
-
-        {canCreate && (
-          <div className="flex justify-end pt-2">
-            <button
-              disabled={dispatchMut.isPending}
-              onClick={() => dispatchMut.mutate()}
-              className="inline-flex items-center gap-2 rounded-lg bg-amber-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-amber-700"
-            >
-              <Plus className="h-4 w-4" />
-              {dispatchMut.isPending
-                ? "Posting Dispatch & Deducting Stock..."
-                : "Post Gate Dispatch & Issue Challan"}
-            </button>
-          </div>
-        )}
-      </div>
-
-      {showSlip && lastCreated && (
+      {slipModalState && (
         <CrusherDispatchSlipModal
-          slip={lastCreated}
-          onClose={() => setShowSlip(false)}
+          slip={slipModalState.slip}
+          autoPrint={slipModalState.autoPrint}
+          onClose={() => setSlipModalState(null)}
         />
       )}
     </div>
@@ -602,7 +861,7 @@ function DispatchContent({ canCreate }: { canCreate: boolean }) {
 
 export default function CrusherDispatchPage() {
   return (
-    <CrusherShell title="Loading & Truck Dispatch">
+    <CrusherShell title="Loading & Dispatch">
       {(user) => (
         <DispatchContent
           canCreate={hasCrusherPermission(user.permissions, "dispatches", "create")}

@@ -115,8 +115,13 @@ class CreateCustomerOrderDto {
   @IsUUID()
   crusherPlantId?: string;
 
+  @IsOptional()
   @IsUUID()
-  customerId!: string;
+  customerId?: string;
+
+  @IsOptional()
+  @IsString()
+  customerName?: string;
 
   @IsString()
   orderDate!: string;
@@ -195,6 +200,10 @@ class DispatchItemDto {
 
   @IsOptional()
   @IsNumberString()
+  lineAmount?: string;
+
+  @IsOptional()
+  @IsNumberString()
   discountAmount?: string;
 
   @IsOptional()
@@ -211,8 +220,13 @@ class CreateDispatchDto {
   @IsUUID()
   orderId?: string;
 
+  @IsOptional()
   @IsUUID()
-  customerId!: string;
+  customerId?: string;
+
+  @IsOptional()
+  @IsString()
+  customerName?: string;
 
   @IsString()
   dispatchDate!: string;
@@ -297,6 +311,10 @@ class CreateDispatchDto {
   @IsOptional()
   @IsString()
   idempotencyKey?: string;
+
+  @IsOptional()
+  @IsBoolean()
+  autoCreateInvoice?: boolean;
 
   @IsArray()
   @ArrayMinSize(1)

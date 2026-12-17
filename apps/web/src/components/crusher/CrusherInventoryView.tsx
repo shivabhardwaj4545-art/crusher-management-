@@ -370,7 +370,7 @@ function InventoryInner({
         <div className="rounded-xl border border-slate-200 bg-white overflow-x-auto">
           <div className="border-b border-slate-200 px-4 py-3 flex items-center justify-between">
             <h2 className="text-sm font-semibold text-slate-800">
-              Stock Reservations (Customer Orders & Internal Civil Transfers)
+              Stock Reservations (Customer Orders &amp; Manual Allocations)
             </h2>
           </div>
           <table className="w-full text-left text-sm">
@@ -535,7 +535,6 @@ function InventoryInner({
                     className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
                   >
                     <option value="CUSTOMER_ORDER">Customer Order</option>
-                    <option value="INTER_DEPT_TRANSFER">Civil Site Transfer</option>
                     <option value="MANUAL">Manual Allocation</option>
                   </select>
                 </div>

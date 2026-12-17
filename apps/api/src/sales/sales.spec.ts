@@ -456,4 +456,124 @@ describe("Crusher Phase 5: Customer Orders, Rate Approvals, Dispatch & Billing",
       })
     );
   });
+
+  it("createAndPostDispatch auto-creates a new customer from customerName, uses explicit slip amount, and auto-issues invoice", async () => {
+    const postMovementInTx = vi
+      .fn()
+      .mockResolvedValue({ movementId: "mv-1", balanceAfter: "150", outboxIds: ["ev-mv"] });
+    const inventory = { postMovementInTx } as unknown as InventoryService;
+    const outbox = {
+      enqueueInTx: vi.fn().mockResolvedValue("ev-inv"),
+      publishAfterCommit: vi.fn().mockResolvedValue(undefined),
+    } as unknown as OutboxService;
+
+    const partyCreate = vi.fn().mockResolvedValue({
+      id: "cust-new",
+      code: "CUST-12345-99",
+      name: "Bittu Builders",
+      businessName: "Bittu Builders",
+      billingAddress: null,
+      gstin: null,
+      paymentTermsDays: 0,
+    });
+    const invoiceCreate = vi.fn().mockResolvedValue({
+      id: "inv-new",
+      invoiceNumber: "AKX-26-00010",
+    });
+
+    const prisma = {
+      runInTenantTransaction: vi.fn(async (_orgId, fn) =>
+        fn({
+          businessParty: {
+            findFirst: vi.fn().mockResolvedValue(null),
+            create: partyCreate,
+          },
+          material: {
+            findMany: vi.fn().mockResolvedValue([
+              { id: "mat-10", name: "10mm", defaultSellingRate: new Prisma.Decimal("50") },
+            ]),
+          },
+          salesDispatch: {
+            findFirst: vi.fn(),
+            count: vi.fn().mockResolvedValue(2),
+            create: vi.fn().mockResolvedValue({
+              id: "dsp-new",
+              dispatchNumber: "DSP-1",
+              challanNumber: "DC-1",
+              serialNo: "303",
+              crusherPlantId: null,
+              destination: null,
+              vehicleNumber: "AR01A1234",
+              transportCharges: new Prisma.Decimal("0"),
+              royaltyCharges: new Prisma.Decimal("0"),
+              status: "DISPATCHED",
+              invoicedFlag: false,
+              customer: { name: "Bittu Builders", code: "CUST-12345-99" },
+              items: [
+                {
+                  id: "di-1",
+                  materialId: "mat-10",
+                  dispatchedQty: new Prisma.Decimal("200"),
+                  unitCode: "CFT",
+                  approvedRate: new Prisma.Decimal("45.00"),
+                  lineAmount: new Prisma.Decimal("9000.00"),
+                  discountAmount: new Prisma.Decimal("0.00"),
+                  taxPercent: new Prisma.Decimal("0"),
+                  taxAmount: new Prisma.Decimal("0.00"),
+                  totalLineAmount: new Prisma.Decimal("9000.00"),
+                  material: { code: "10MM", name: "10mm" },
+                },
+              ],
+            }),
+            update: vi.fn().mockResolvedValue({}),
+          },
+          salesDispatchItem: { updateMany: vi.fn().mockResolvedValue({}) },
+          taxConfig: {
+            findFirst: vi.fn().mockResolvedValue({ id: "tax-0", ratePercent: new Prisma.Decimal("0") }),
+          },
+          $queryRaw: vi.fn().mockResolvedValue([
+            { id: "seq-1", prefix: "AKX-26-", padding: 5, next_number: 10 },
+          ]),
+          invoiceSequenceConfig: { update: vi.fn().mockResolvedValue({}) },
+          invoice: { create: invoiceCreate },
+          auditLog: { create: vi.fn().mockResolvedValue({}) },
+        })
+      ),
+    } as never;
+
+    const svc = new SalesService(prisma, inventory, outbox);
+    const result = await svc.createAndPostDispatch("org-1", "op-1", {
+      customerName: "Bittu Builders",
+      dispatchDate: "2026-12-17",
+      vehicleNumber: "AR01A1234",
+      measurementMethod: "CUBIC_FEET",
+      autoCreateInvoice: true,
+      items: [
+        {
+          warehouseId: "wh-fg",
+          materialId: "mat-10",
+          unitCode: "CFT",
+          loadedQty: "200",
+          dispatchedQty: "200",
+          lineAmount: "9000",
+        },
+      ],
+    });
+
+    expect(partyCreate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ name: "Bittu Builders", isCustomer: true }),
+      })
+    );
+    expect(invoiceCreate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          customerId: "cust-new",
+          invoiceNumber: "AKX-26-00010",
+          totalAmount: new Prisma.Decimal("9000.00"),
+        }),
+      })
+    );
+    expect(result.status).toBe("INVOICED");
+  });
 });

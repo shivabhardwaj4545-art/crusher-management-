@@ -23,6 +23,56 @@ export class SalesService {
     private readonly outbox: OutboxService
   ) {}
 
+  private async resolveOrCreateCustomerInTx(
+    tx: Prisma.TransactionClient,
+    organizationId: string,
+    customerId?: string,
+    customerName?: string
+  ) {
+    if (customerId?.trim()) {
+      const customer = await tx.businessParty.findFirst({
+        where: { id: customerId.trim(), organizationId, isCustomer: true },
+      });
+      if (!customer) throw new NotFoundException("Customer not found");
+      return customer;
+    }
+
+    const cleanName = customerName?.trim();
+    if (!cleanName) {
+      throw new BadRequestException("Customer selection or name is required");
+    }
+
+    const existing = await tx.businessParty.findFirst({
+      where: {
+        organizationId,
+        name: { equals: cleanName, mode: "insensitive" },
+      },
+    });
+    if (existing) {
+      if (!existing.isCustomer || !existing.isActive) {
+        return tx.businessParty.update({
+          where: { id: existing.id },
+          data: { isCustomer: true, isActive: true, version: { increment: 1 } },
+        });
+      }
+      return existing;
+    }
+
+    const custCode = `CUST-${Date.now().toString().slice(-5)}-${Math.floor(10 + Math.random() * 89)}`;
+    return tx.businessParty.create({
+      data: {
+        organizationId,
+        code: custCode,
+        name: cleanName,
+        businessName: cleanName,
+        partyCategory: "GENERAL",
+        isCustomer: true,
+        isSupplier: false,
+        isActive: true,
+      },
+    });
+  }
+
   async getPricingOverview(organizationId: string) {
     return this.prisma.runInTenantTransaction(organizationId, async (tx) => {
       const [priceLists, rules] = await Promise.all([
@@ -160,7 +210,8 @@ export class SalesService {
     userId: string,
     input: {
       crusherPlantId?: string;
-      customerId: string;
+      customerId?: string;
+      customerName?: string;
       orderDate: string;
       expectedDeliveryDate?: string;
       deliveryLocation?: string;
@@ -191,10 +242,12 @@ export class SalesService {
         if (dup) return { order: dup, outboxIds: [] as string[], deduplicated: true };
       }
 
-      const customer = await tx.businessParty.findFirst({
-        where: { id: input.customerId, organizationId, isCustomer: true },
-      });
-      if (!customer) throw new NotFoundException("Customer not found");
+      const customer = await this.resolveOrCreateCustomerInTx(
+        tx,
+        organizationId,
+        input.customerId,
+        input.customerName
+      );
 
       const [activeRule, priceItems, materials, outstandingInvoices] = await Promise.all([
         tx.rateApprovalRule.findFirst({
@@ -553,7 +606,9 @@ export class SalesService {
     input: {
       crusherPlantId?: string;
       orderId?: string;
-      customerId: string;
+      customerId?: string;
+      customerName?: string;
+      autoCreateInvoice?: boolean;
       dispatchDate: string;
       dispatchTime?: string;
       serialNo?: string;
@@ -582,6 +637,7 @@ export class SalesService {
         loadedQty: string;
         dispatchedQty: string;
         unitRate?: string;
+        lineAmount?: string;
         discountAmount?: string;
         taxPercent?: string;
       }>;
@@ -614,10 +670,12 @@ export class SalesService {
         if (dup) return { dispatch: dup, outboxIds: [] as string[], deduplicated: true };
       }
 
-      const customer = await tx.businessParty.findFirst({
-        where: { id: input.customerId, organizationId, isCustomer: true },
-      });
-      if (!customer) throw new NotFoundException("Customer not found");
+      const customer = await this.resolveOrCreateCustomerInTx(
+        tx,
+        organizationId,
+        input.customerId,
+        input.customerName
+      );
 
       const materials = await tx.material.findMany({
         where: { organizationId, id: { in: input.items.map((i) => i.materialId) } },
@@ -655,6 +713,8 @@ export class SalesService {
 
         let approvedRate = line.unitRate
           ? dec(line.unitRate).toDecimalPlaces(2)
+          : !line.orderItemId && line.lineAmount
+          ? dec(line.lineAmount).div(dispatched).toDecimalPlaces(2)
           : new Prisma.Decimal(mat.defaultSellingRate).toDecimalPlaces(2);
         let orderedQty: Prisma.Decimal | null = null;
         let taxPct = dec(line.taxPercent);
@@ -709,7 +769,10 @@ export class SalesService {
         }
 
         const disc = dec(line.discountAmount).toDecimalPlaces(2);
-        const lineAmt = dispatched.mul(approvedRate).toDecimalPlaces(2);
+        const lineAmt =
+          !line.orderItemId && line.lineAmount
+            ? dec(line.lineAmount).toDecimalPlaces(2)
+            : dispatched.mul(approvedRate).toDecimalPlaces(2);
         const taxable = lineAmt.minus(disc);
         const taxAmt = taxable.mul(taxPct).div(100).toDecimalPlaces(2);
         const totalLine = taxable.plus(taxAmt).toDecimalPlaces(2);
@@ -853,7 +916,131 @@ export class SalesService {
         },
       });
 
-      return { dispatch, outboxIds: allOutboxIds, deduplicated: false };
+      let finalDispatch = dispatch;
+      if (input.autoCreateInvoice) {
+        let zeroTax = await tx.taxConfig.findFirst({
+          where: { organizationId, code: "SLIP-0" },
+        });
+        if (!zeroTax) {
+          zeroTax = await tx.taxConfig.create({
+            data: {
+              organizationId,
+              code: "SLIP-0",
+              name: "Slip Bill of Supply (0% Tax)",
+              ratePercent: new Prisma.Decimal("0"),
+              isActive: true,
+            },
+          });
+        }
+
+        const seqRows = await tx.$queryRaw<
+          Array<{ id: string; prefix: string; padding: number; next_number: number }>
+        >`
+          SELECT id, prefix, padding, next_number
+          FROM invoice_sequence_configs
+          WHERE organization_id = ${organizationId}::uuid
+            AND code = 'DEFAULT'
+          FOR UPDATE
+        `;
+        let invoiceNumber = `SLIP-${dispatch.serialNo || suffix}`;
+        if (seqRows.length > 0) {
+          const seq = seqRows[0];
+          invoiceNumber = `${seq.prefix}${String(seq.next_number).padStart(seq.padding, "0")}`;
+          await tx.invoiceSequenceConfig.update({
+            where: { id: seq.id },
+            data: { nextNumber: { increment: 1 }, version: { increment: 1 } },
+          });
+        }
+
+        const invSubtotal = dispatch.items.reduce(
+          (s, i) => s.plus(i.lineAmount),
+          new Prisma.Decimal(0)
+        );
+        const invDiscount = dispatch.items.reduce(
+          (s, i) => s.plus(i.discountAmount),
+          new Prisma.Decimal(0)
+        );
+        const invTax = dispatch.items.reduce(
+          (s, i) => s.plus(i.taxAmount),
+          new Prisma.Decimal(0)
+        );
+        const invTotal = invSubtotal
+          .minus(invDiscount)
+          .plus(dispatch.transportCharges)
+          .plus(dispatch.royaltyCharges)
+          .plus(invTax)
+          .toDecimalPlaces(2);
+
+        const invoice = await tx.invoice.create({
+          data: {
+            organizationId,
+            taxConfigId: zeroTax.id,
+            crusherPlantId: dispatch.crusherPlantId,
+            customerId: customer.id,
+            invoiceNumber,
+            invoiceType: "BILL_OF_SUPPLY",
+            customerName: customer.businessName || customer.name,
+            billingAddress: customer.billingAddress,
+            deliveryAddress: dispatch.destination || null,
+            customerGstin: customer.gstin,
+            subtotal: invSubtotal.toDecimalPlaces(2),
+            discountAmount: invDiscount.toDecimalPlaces(2),
+            transportCharges: dispatch.transportCharges,
+            royaltyCharges: dispatch.royaltyCharges,
+            taxAmount: invTax.toDecimalPlaces(2),
+            totalAmount: invTotal,
+            vehicleNumbers: dispatch.vehicleNumber,
+            paymentTerms: `${customer.paymentTermsDays} Days`,
+            status: "ISSUED",
+            issuedById: userId,
+            items: {
+              create: dispatch.items.map((di) => ({
+                organizationId,
+                dispatchItemId: di.id,
+                materialId: di.materialId,
+                description: `${di.material.name} (Sl.No ${dispatch.serialNo || dispatch.dispatchNumber})`,
+                quantity: di.dispatchedQty,
+                unitCode: di.unitCode,
+                unitRate: di.approvedRate,
+                taxableAmount: new Prisma.Decimal(di.lineAmount).minus(di.discountAmount),
+                discountAmount: di.discountAmount,
+                taxPercent: di.taxPercent,
+                taxAmount: di.taxAmount,
+                lineTotal: di.totalLineAmount,
+              })),
+            },
+            dispatchAllocations: {
+              create: [{ dispatchId: dispatch.id }],
+            },
+          },
+        });
+
+        await tx.salesDispatch.update({
+          where: { id: dispatch.id },
+          data: { invoicedFlag: true, status: "INVOICED", version: { increment: 1 } },
+        });
+        await tx.salesDispatchItem.updateMany({
+          where: { dispatchId: dispatch.id },
+          data: { isInvoiced: true },
+        });
+        finalDispatch = {
+          ...dispatch,
+          status: "INVOICED",
+          invoicedFlag: true,
+        };
+
+        allOutboxIds.push(
+          await this.outbox.enqueueInTx(
+            tx,
+            organizationId,
+            REALTIME_EVENTS.INVOICE_ISSUED,
+            `org:${organizationId}`,
+            { invoiceId: invoice.id, invoiceNumber, totalAmount: invTotal.toFixed(2) }
+          )
+        );
+      }
+
+      return { dispatch: finalDispatch, outboxIds: allOutboxIds, deduplicated: false };
     });
 
     if (!res.deduplicated && res.outboxIds.length > 0) {
@@ -1351,7 +1538,7 @@ export class SalesService {
   async getSalesRegisterOverview(organizationId: string) {
     return this.prisma.runInTenantTransaction(organizationId, async (tx) => {
       const todayStr = new Date().toISOString().slice(0, 10);
-      const [dispatches, invoices, returns] = await Promise.all([
+      const [dispatches, invoices, returns, totalDispatchCount] = await Promise.all([
         tx.salesDispatch.findMany({
           where: { organizationId },
           include: {
@@ -1386,6 +1573,7 @@ export class SalesService {
           orderBy: { createdAt: "desc" },
           take: 50,
         }),
+        tx.salesDispatch.count({ where: { organizationId } }),
       ]);
 
       const activeDispatches = dispatches.filter((d) => d.status !== "CANCELLED");
@@ -1445,6 +1633,7 @@ export class SalesService {
           totalInvoicedRs: totalInvoicedRs.toFixed(2),
           totalCollectedRs: totalCollectedRs.toFixed(2),
           totalOutstandingRs: totalInvoicedRs.minus(totalCollectedRs).toFixed(2),
+          nextSerialNo: String(301 + totalDispatchCount),
         },
         materialBreakdown: Array.from(matSalesMap.values()).map((m) => ({
           code: m.code,

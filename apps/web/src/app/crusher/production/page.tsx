@@ -1,11 +1,13 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
+  ArrowLeft,
   CheckCircle2,
   Eye,
   Factory,
+  History,
   Plus,
   RefreshCw,
   RotateCcw,
@@ -48,11 +50,7 @@ interface ProductionBatchRow {
   productionDate: string;
   shift: string;
   supervisorName: string | null;
-  startTime: string | null;
-  endTime: string | null;
   crusherRunningHours: string;
-  electricityKwh: string;
-  dgRunningHours: string;
   dieselConsumedLitres: string;
   labourCount: number;
   labourCost: string;
@@ -61,8 +59,6 @@ interface ProductionBatchRow {
   rawMaterialCost: string;
   totalBatchCost: string;
   costAllocationMethod: string;
-  downtimeMinutes: number;
-  breakdownReason: string | null;
   qualityRemarks: string | null;
   hasMixedUnits: boolean;
   totalInputWeightMt: string | null;
@@ -104,12 +100,14 @@ interface PlantOption {
   code: string;
   name: string;
 }
+
 interface WarehouseOption {
   id: string;
   code: string;
   name: string;
   warehouseType?: string;
 }
+
 interface MaterialOption {
   id: string;
   code: string;
@@ -120,12 +118,6 @@ interface MaterialOption {
   defaultPurchaseRate: string;
   unit: { code: string };
 }
-interface MachineryOption {
-  id: string;
-  code: string;
-  name: string;
-  category: string;
-}
 
 function ProductionContent({
   canCreate,
@@ -135,48 +127,28 @@ function ProductionContent({
   canManage: boolean;
 }) {
   const qc = useQueryClient();
-  const [showCreate, setShowCreate] = useState(false);
+  const [view, setView] = useState<"form" | "past">(canCreate ? "form" : "past");
   const [detailBatch, setDetailBatch] = useState<ProductionBatchRow | null>(null);
   const [reverseTarget, setReverseTarget] = useState<ProductionBatchRow | null>(null);
   const [reverseReason, setReverseReason] = useState("");
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
-  const [form, setForm] = useState({
-    crusherPlantId: "",
-    machineryId: "",
-    cadence: "DAILY",
-    productionDate: new Date().toISOString().slice(0, 10),
-    shift: "DAY",
-    supervisorName: "",
-    startTime: "08:00",
-    endTime: "16:30",
-    crusherRunningHours: "8",
-    electricityKwh: "0",
-    dgRunningHours: "0",
-    dieselConsumedLitres: "0",
-    labourCount: "8",
-    labourCost: "4500",
-    utilityFuelCost: "6000",
-    machineryMaintCost: "1000",
-    costAllocationMethod: "PROPORTIONAL_OUTPUT_QTY",
-    downtimeMinutes: "0",
-    breakdownReason: "",
-    qualityRemarks: "",
-    submitImmediately: true,
-  });
+  const [productionDate, setProductionDate] = useState(() =>
+    new Date().toISOString().slice(0, 10)
+  );
+  const [runningHours, setRunningHours] = useState("");
+  const [supervisorName, setSupervisorName] = useState("");
+  const [labourCount, setLabourCount] = useState("");
+  const [dieselUsed, setDieselUsed] = useState("");
+  const [dailyNote, setDailyNote] = useState("");
+  const [postImmediately, setPostImmediately] = useState(true);
 
-  const [inputs, setInputs] = useState([
-    { warehouseId: "", materialId: "", unitCode: "MT", quantityConsumed: "", unitCost: "" },
+  const [inputs, setInputs] = useState<Array<{ materialId: string; qty: string }>>([
+    { materialId: "", qty: "" },
   ]);
-  const [outputs, setOutputs] = useState([
-    {
-      warehouseId: "",
-      materialId: "",
-      unitCode: "MT",
-      quantityProduced: "",
-      isByProduct: false,
-      allocationSharePct: "",
-    },
+  const [outputs, setOutputs] = useState<Array<{ materialId: string; qty: string }>>([
+    { materialId: "", qty: "" },
   ]);
 
   const prodQ = useQuery({
@@ -196,70 +168,175 @@ function ProductionContent({
     queryKey: ["crusher-materials-list"],
     queryFn: () => apiFetch<MaterialOption[]>("/api/v1/crusher-master/materials"),
   });
-  const fleetQ = useQuery({
-    queryKey: ["crusher-fleet-machinery"],
-    queryFn: () =>
-      apiFetch<{ machinery: MachineryOption[] }>("/api/v1/crusher-fleet/overview"),
-  });
 
-  const rawMaterials = (matQ.data ?? []).filter(
-    (m) => m.canConsumeInProd || m.classification === "RAW_MATERIAL"
+  const rawMaterials = useMemo(
+    () =>
+      (matQ.data ?? []).filter(
+        (m) => m.classification === "RAW_MATERIAL" || m.canConsumeInProd
+      ),
+    [matQ.data]
   );
-  const fgMaterials = (matQ.data ?? []).filter(
-    (m) => m.canProduceInProd || m.classification === "FINISHED_GOOD"
+
+  const fgMaterials = useMemo(
+    () =>
+      (matQ.data ?? []).filter(
+        (m) => m.classification === "FINISHED_GOOD" || m.canProduceInProd
+      ),
+    [matQ.data]
   );
+
+  const rawYard = useMemo(
+    () =>
+      (whQ.data ?? []).find((w) => w.warehouseType === "RAW_YARD") ??
+      whQ.data?.[0],
+    [whQ.data]
+  );
+
+  const fgYard = useMemo(
+    () =>
+      (whQ.data ?? []).find((w) => w.warehouseType === "FINISHED_YARD") ??
+      whQ.data?.[0],
+    [whQ.data]
+  );
+
+  const totalInputQty = useMemo(
+    () =>
+      inputs.reduce((sum, row) => {
+        const n = Number(row.qty);
+        return sum + (Number.isFinite(n) && n > 0 ? n : 0);
+      }, 0),
+    [inputs]
+  );
+
+  const totalOutputQty = useMemo(
+    () =>
+      outputs.reduce((sum, row) => {
+        const n = Number(row.qty);
+        return sum + (Number.isFinite(n) && n > 0 ? n : 0);
+      }, 0),
+    [outputs]
+  );
+
+  const liveYield =
+    totalInputQty > 0 && totalOutputQty > 0
+      ? ((totalOutputQty / totalInputQty) * 100).toFixed(1)
+      : null;
 
   const createMutation = useMutation({
-    mutationFn: () =>
-      apiFetch("/api/v1/crusher/production/batches", {
-        method: "POST",
-        body: JSON.stringify({
-          crusherPlantId: form.crusherPlantId || undefined,
-          machineryId: form.machineryId || undefined,
-          cadence: form.cadence,
-          productionDate: form.productionDate,
-          shift: form.shift,
-          supervisorName: form.supervisorName || undefined,
-          startTime: form.startTime || undefined,
-          endTime: form.endTime || undefined,
-          crusherRunningHours: form.crusherRunningHours || "0",
-          electricityKwh: form.electricityKwh || "0",
-          dgRunningHours: form.dgRunningHours || "0",
-          dieselConsumedLitres: form.dieselConsumedLitres || "0",
-          labourCount: Number(form.labourCount || 0),
-          labourCost: form.labourCost || "0",
-          utilityFuelCost: form.utilityFuelCost || "0",
-          machineryMaintCost: form.machineryMaintCost || "0",
-          costAllocationMethod: form.costAllocationMethod,
-          downtimeMinutes: Number(form.downtimeMinutes || 0),
-          breakdownReason: form.breakdownReason || undefined,
-          qualityRemarks: form.qualityRemarks || undefined,
-          submitImmediately: form.submitImmediately,
-          inputs: inputs.map((i) => ({
-            warehouseId: i.warehouseId,
-            materialId: i.materialId,
-            unitCode: i.unitCode,
-            quantityConsumed: i.quantityConsumed,
-            ...(i.unitCost ? { unitCost: i.unitCost } : {}),
-          })),
-          outputs: outputs.map((o) => ({
-            warehouseId: o.warehouseId,
-            materialId: o.materialId,
-            unitCode: o.unitCode,
-            quantityProduced: o.quantityProduced,
-            isByProduct: o.isByProduct,
-            ...(o.allocationSharePct
-              ? { allocationSharePct: o.allocationSharePct }
-              : {}),
-          })),
-        }),
-      }),
-    onSuccess: () => {
-      setShowCreate(false);
+    mutationFn: async () => {
+      if (!rawYard || !fgYard) {
+        throw new Error("Raw/Finished yards are not configured yet.");
+      }
+
+      const preparedInputs = inputs.map((row) => {
+        const mat =
+          rawMaterials.find((m) => m.id === row.materialId) ?? rawMaterials[0];
+        if (!mat) throw new Error("Please select a raw material.");
+        const q = Number(row.qty);
+        if (!Number.isFinite(q) || q <= 0) {
+          throw new Error(`Enter a valid quantity used for ${mat.name}.`);
+        }
+        return {
+          warehouseId: rawYard.id,
+          materialId: mat.id,
+          unitCode: mat.unit.code,
+          quantityConsumed: String(q),
+          ...(mat.defaultPurchaseRate ? { unitCost: mat.defaultPurchaseRate } : {}),
+        };
+      });
+
+      const preparedOutputs = outputs.map((row) => {
+        const mat =
+          fgMaterials.find((m) => m.id === row.materialId) ?? fgMaterials[0];
+        if (!mat) throw new Error("Please select a finished aggregate/product.");
+        const q = Number(row.qty);
+        if (!Number.isFinite(q) || q <= 0) {
+          throw new Error(`Enter a valid quantity produced for ${mat.name}.`);
+        }
+        return {
+          warehouseId: fgYard.id,
+          materialId: mat.id,
+          unitCode: mat.unit.code,
+          quantityProduced: String(q),
+          isByProduct: /dust/i.test(mat.name),
+        };
+      });
+
+      const created = await apiFetch<{ id: string; batchNumber: string }>(
+        "/api/v1/crusher/production/batches",
+        {
+          method: "POST",
+          body: JSON.stringify({
+            crusherPlantId: plantsQ.data?.[0]?.id || undefined,
+            cadence: "DAILY",
+            productionDate,
+            shift: "DAY",
+            supervisorName: supervisorName.trim() || undefined,
+            crusherRunningHours: runningHours.trim() || "0",
+            dieselConsumedLitres: dieselUsed.trim() || "0",
+            labourCount: labourCount.trim() ? Number(labourCount) : 0,
+            labourCost: "0",
+            utilityFuelCost: "0",
+            machineryMaintCost: "0",
+            costAllocationMethod: "PROPORTIONAL_OUTPUT_QTY",
+            qualityRemarks: dailyNote.trim() || undefined,
+            submitImmediately: true,
+            idempotencyKey: `prod-${Date.now()}`,
+            inputs: preparedInputs,
+            outputs: preparedOutputs,
+          }),
+        }
+      );
+
+      let posted = false;
+      if (canManage && postImmediately) {
+        await apiFetch(
+          `/api/v1/crusher/production/batches/${created.id}/transition`,
+          {
+            method: "POST",
+            body: JSON.stringify({ status: "APPROVED" }),
+          }
+        );
+        try {
+          await apiFetch(`/api/v1/crusher/production/batches/${created.id}/post`, {
+            method: "POST",
+            body: JSON.stringify({}),
+          });
+          posted = true;
+        } catch (postErr) {
+          const msg =
+            postErr instanceof Error ? postErr.message : "Stock posting failed";
+          throw new Error(
+            `Batch ${created.batchNumber} saved & approved, but stock update failed: ${msg}`
+          );
+        }
+      }
+
+      return { batchNumber: created.batchNumber, posted };
+    },
+    onSuccess: (res) => {
       setErrorMsg(null);
+      setSuccessMsg(
+        res.posted
+          ? `Production ${res.batchNumber} saved — Raw & Finished Inventory updated!`
+          : `Production ${res.batchNumber} submitted for approval.`
+      );
+      setRunningHours("");
+      setSupervisorName("");
+      setLabourCount("");
+      setDieselUsed("");
+      setDailyNote("");
+      setInputs([{ materialId: "", qty: "" }]);
+      setOutputs([{ materialId: "", qty: "" }]);
+      qc.invalidateQueries({ queryKey: ["crusher-production"] });
+      qc.invalidateQueries({ queryKey: ["crusher-inv"] });
+      qc.invalidateQueries({ queryKey: ["crusher-executive-dash"] });
+    },
+    onError: (e: Error) => {
+      setSuccessMsg(null);
+      setErrorMsg(e.message);
       qc.invalidateQueries({ queryKey: ["crusher-production"] });
     },
-    onError: (e: Error) => setErrorMsg(e.message),
   });
 
   const actionMutation = useMutation({
@@ -280,695 +357,625 @@ function ProductionContent({
       setReverseReason("");
       qc.invalidateQueries({ queryKey: ["crusher-production"] });
       qc.invalidateQueries({ queryKey: ["crusher-inv"] });
+      qc.invalidateQueries({ queryKey: ["crusher-executive-dash"] });
     },
     onError: (e: Error) => setErrorMsg(e.message),
   });
 
+  const batches = prodQ.data?.batches ?? [];
   const s = prodQ.data?.summary;
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-bold text-slate-900">
-            Crusher Production & History
-          </h1>
-          <p className="text-sm text-slate-500">
-            Multi-input & multi-output crushing batches, compatible mass-yield analytics, joint cost allocation, and atomic stock posting.
-          </p>
+    <div className="space-y-5">
+      {/* Header */}
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
+        <div className="flex items-center gap-3">
+          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-amber-50 text-amber-700">
+            <Factory className="h-5 w-5" />
+          </div>
+          <div>
+            <h1 className="text-base font-bold text-slate-900">
+              Crusher Production
+            </h1>
+            <p className="text-xs text-slate-500">
+              Log daily raw material consumed, aggregate sizes produced, plant hours, supervisor, labour, diesel &amp; daily notes.
+            </p>
+          </div>
         </div>
-        <div className="flex gap-2">
-          {canCreate && (
+
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setView("past")}
+            className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold transition ${
+              view === "past"
+                ? "bg-slate-900 text-white"
+                : "border border-slate-300 bg-white text-slate-800 hover:bg-slate-50"
+            }`}
+          >
+            <History className="h-4 w-4" />
+            Past Production ({batches.length})
+          </button>
+          {canCreate && view === "past" && (
             <button
-              onClick={() => setShowCreate(true)}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-amber-600 px-3.5 py-2 text-sm font-medium text-white hover:bg-amber-700"
+              type="button"
+              onClick={() => setView("form")}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-amber-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-amber-700"
             >
               <Plus className="h-4 w-4" />
-              Record Production Batch
+              New Production Entry
             </button>
           )}
           <button
+            type="button"
             onClick={() => prodQ.refetch()}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
           >
-            <RefreshCw className="h-4 w-4" />
+            <RefreshCw className="h-3.5 w-3.5" />
             Refresh
           </button>
         </div>
       </div>
 
+      {successMsg && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-semibold text-emerald-800">
+          <span className="flex items-center gap-2">
+            <CheckCircle2 className="h-4 w-4 text-emerald-600" />
+            {successMsg}
+          </span>
+          <button
+            type="button"
+            onClick={() => setView("past")}
+            className="rounded-lg bg-emerald-700 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-emerald-600"
+          >
+            View Past Production
+          </button>
+        </div>
+      )}
+
       {errorMsg && (
-        <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+        <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs text-rose-700">
           {errorMsg}
         </div>
       )}
 
-      {/* KPIs */}
-      <div className="grid grid-cols-2 gap-4 md:grid-cols-6">
-        <div className="rounded-xl border border-slate-200 bg-white p-4">
-          <p className="text-xs font-medium text-slate-500">Posted Batches</p>
-          <p className="mt-1 text-2xl font-bold text-slate-900">{s?.postedBatches ?? 0}</p>
-        </div>
-        <div className="rounded-xl border border-slate-200 bg-white p-4">
-          <p className="text-xs font-medium text-slate-500">Pending Posting</p>
-          <p className="mt-1 text-2xl font-bold text-amber-700">
-            {s?.pendingApprovalBatches ?? 0}
-          </p>
-        </div>
-        <div className="rounded-xl border border-slate-200 bg-white p-4">
-          <p className="text-xs font-medium text-slate-500">Running Hours</p>
-          <p className="mt-1 text-2xl font-bold text-slate-900">
-            {s?.totalRunningHours ?? "0.00"} h
-          </p>
-        </div>
-        <div className="rounded-xl border border-slate-200 bg-white p-4">
-          <p className="text-xs font-medium text-slate-500">Output (Weight MT)</p>
-          <p className="mt-1 text-2xl font-bold text-emerald-700">
-            {Number(s?.totalOutputWeightMt ?? 0).toLocaleString("en-IN")}
-          </p>
-        </div>
-        <div className="rounded-xl border border-slate-200 bg-white p-4">
-          <p className="text-xs font-medium text-slate-500">Mass Yield %</p>
-          <p className="mt-1 text-2xl font-bold text-slate-900">
-            {s?.avgYieldPercent ? `${s.avgYieldPercent}%` : "Mixed Units"}
-          </p>
-        </div>
-        <div className="rounded-xl border border-slate-200 bg-white p-4">
-          <p className="text-xs font-medium text-slate-500">Total Cost Allocated</p>
-          <p className="mt-1 text-2xl font-bold text-slate-900">
-            ₹{Number(s?.totalBatchCostRs ?? 0).toLocaleString("en-IN")}
-          </p>
-        </div>
-      </div>
-
-      {/* Material-wise output breakdown */}
-      {(prodQ.data?.outputByMaterial ?? []).length > 0 && (
-        <div className="rounded-xl border border-slate-200 bg-white p-4">
-          <h2 className="text-sm font-semibold text-slate-800 mb-3">
-            Material-wise Posted Production Summary
-          </h2>
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-6">
-            {(prodQ.data?.outputByMaterial ?? []).map((item) => (
-              <div
-                key={`${item.code}-${item.unitCode}`}
-                className="rounded-lg border border-slate-100 bg-slate-50 p-3"
-              >
-                <p className="text-xs font-medium text-slate-500 truncate">{item.name}</p>
-                <p className="mt-1 text-lg font-bold text-slate-900">
-                  {item.quantity.toLocaleString("en-IN")} {item.unitCode}
-                </p>
-                <p className="text-xs text-slate-500">
-                  Cost: ₹{item.costRs.toLocaleString("en-IN")}
-                </p>
-              </div>
-            ))}
+      {/* Daily Production Entry Form */}
+      {view === "form" && canCreate && (
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            createMutation.mutate();
+          }}
+          className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs space-y-6"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
+            <h2 className="text-sm font-bold text-slate-900">
+              Daily Production Entry
+            </h2>
+            <span className="text-[11px] text-slate-500">
+              All fields are manual entry
+            </span>
           </div>
-        </div>
-      )}
 
-      {/* Production Batches Table */}
-      <div className="rounded-xl border border-slate-200 bg-white overflow-x-auto">
-        <div className="border-b border-slate-200 px-4 py-3">
-          <h2 className="text-sm font-semibold text-slate-800">
-            Production Register (Workflow: Draft → Submitted → Reviewed → Approved → Inventory Posted)
-          </h2>
-        </div>
-        <table className="w-full text-left text-sm">
-          <thead className="bg-slate-50 text-xs font-semibold uppercase text-slate-500">
-            <tr>
-              <th className="px-4 py-3">Batch # / Date</th>
-              <th className="px-4 py-3">Shift / Machine</th>
-              <th className="px-4 py-3">Inputs Consumed</th>
-              <th className="px-4 py-3">Outputs Produced</th>
-              <th className="px-4 py-3 text-right">Yield</th>
-              <th className="px-4 py-3 text-right">Batch Cost</th>
-              <th className="px-4 py-3">Status</th>
-              <th className="px-4 py-3 text-right">Workflow Actions</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-slate-100">
-            {(prodQ.data?.batches ?? []).length === 0 ? (
-              <tr>
-                <td colSpan={8} className="px-4 py-8 text-center text-slate-400">
-                  No production batches logged yet.
-                </td>
-              </tr>
-            ) : (
-              (prodQ.data?.batches ?? []).map((b) => (
-                <tr key={b.id} className="hover:bg-slate-50">
-                  <td className="px-4 py-3">
-                    <div className="font-semibold text-slate-900">{b.batchNumber}</div>
-                    <div className="text-xs text-slate-500">
-                      {b.productionDate.slice(0, 10)} · {b.cadence}
-                    </div>
-                  </td>
-                  <td className="px-4 py-3 text-slate-700">
-                    <div>{b.shift} Shift ({b.crusherRunningHours} h)</div>
-                    <div className="text-xs text-slate-500">
-                      {b.machinery ? `${b.machinery.code}` : "Crusher"} · {b.supervisorName || "—"}
-                    </div>
-                  </td>
-                  <td className="px-4 py-3 text-xs text-slate-700">
-                    {b.inputs.map((i) => (
-                      <div key={i.id}>
-                        {i.material.code}: {Number(i.quantityConsumed).toLocaleString("en-IN")} {i.unitCode}
-                      </div>
-                    ))}
-                  </td>
-                  <td className="px-4 py-3 text-xs text-slate-700">
-                    {b.outputs.map((o) => (
-                      <div key={o.id}>
-                        {o.material.code}: {Number(o.quantityProduced).toLocaleString("en-IN")} {o.unitCode}
-                        {o.isByProduct ? " (By-prod)" : ""}
-                      </div>
-                    ))}
-                  </td>
-                  <td className="px-4 py-3 text-right font-mono text-xs">
-                    {b.hasMixedUnits ? (
-                      <span className="text-amber-700">Mixed Units</span>
-                    ) : b.yieldPercent ? (
-                      <span className="font-semibold text-emerald-700">{b.yieldPercent}%</span>
-                    ) : (
-                      "—"
-                    )}
-                  </td>
-                  <td className="px-4 py-3 text-right font-mono font-medium">
-                    ₹{Number(b.totalBatchCost).toLocaleString("en-IN")}
-                  </td>
-                  <td className="px-4 py-3">
-                    <span
-                      className={`inline-flex rounded-full px-2.5 py-0.5 text-xs font-medium ${
-                        b.status === "INVENTORY_POSTED"
-                          ? "bg-emerald-100 text-emerald-700"
-                          : b.status === "REVERSED"
-                          ? "bg-red-100 text-red-700"
-                          : "bg-amber-100 text-amber-800"
-                      }`}
-                    >
-                      {b.status}
-                    </span>
-                  </td>
-                  <td className="px-4 py-3 text-right">
-                    <div className="inline-flex flex-wrap justify-end gap-1.5">
-                      <button
-                        onClick={() => setDetailBatch(b)}
-                        className="inline-flex items-center gap-1 rounded border border-slate-200 px-2 py-1 text-xs text-slate-700 hover:bg-slate-100"
-                      >
-                        <Eye className="h-3.5 w-3.5" />
-                        View
-                      </button>
-                      {b.status === "DRAFT" && canCreate && (
-                        <button
-                          onClick={() =>
-                            actionMutation.mutate({
-                              url: `/api/v1/crusher/production/batches/${b.id}/submit`,
-                            })
-                          }
-                          className="rounded bg-slate-800 px-2 py-1 text-xs font-medium text-white hover:bg-slate-900"
-                        >
-                          Submit
-                        </button>
-                      )}
-                      {b.status === "SUBMITTED" && canManage && (
-                        <button
-                          onClick={() =>
-                            actionMutation.mutate({
-                              url: `/api/v1/crusher/production/batches/${b.id}/transition`,
-                              body: { status: "APPROVED" },
-                            })
-                          }
-                          className="rounded bg-blue-600 px-2 py-1 text-xs font-medium text-white hover:bg-blue-700"
-                        >
-                          Approve
-                        </button>
-                      )}
-                      {b.status === "REVIEWED" && canManage && (
-                        <button
-                          onClick={() =>
-                            actionMutation.mutate({
-                              url: `/api/v1/crusher/production/batches/${b.id}/transition`,
-                              body: { status: "APPROVED" },
-                            })
-                          }
-                          className="rounded bg-blue-600 px-2 py-1 text-xs font-medium text-white hover:bg-blue-700"
-                        >
-                          Approve
-                        </button>
-                      )}
-                      {b.status === "APPROVED" && canManage && (
-                        <button
-                          onClick={() =>
-                            actionMutation.mutate({
-                              url: `/api/v1/crusher/production/batches/${b.id}/post`,
-                            })
-                          }
-                          className="inline-flex items-center gap-1 rounded bg-emerald-600 px-2 py-1 text-xs font-medium text-white hover:bg-emerald-700"
-                        >
-                          <CheckCircle2 className="h-3.5 w-3.5" />
-                          Post Stock
-                        </button>
-                      )}
-                      {b.status === "INVENTORY_POSTED" && canManage && (
-                        <button
-                          onClick={() => setReverseTarget(b)}
-                          className="inline-flex items-center gap-1 rounded border border-red-200 px-2 py-1 text-xs font-medium text-red-700 hover:bg-red-50"
-                        >
-                          <RotateCcw className="h-3.5 w-3.5" />
-                          Reverse
-                        </button>
-                      )}
-                    </div>
-                  </td>
-                </tr>
-              ))
-            )}
-          </tbody>
-        </table>
-      </div>
+          {/* 1. Day Details */}
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
+            <label className="block space-y-1.5">
+              <span className="text-xs font-semibold text-slate-700">Date *</span>
+              <input
+                type="date"
+                required
+                value={productionDate}
+                onChange={(e) => setProductionDate(e.target.value)}
+                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
+              />
+            </label>
 
-      {/* Create Batch Modal */}
-      {showCreate && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 overflow-y-auto">
-          <div className="w-full max-w-4xl rounded-2xl bg-white p-6 shadow-xl space-y-5 my-8 max-h-[92vh] overflow-y-auto">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <Factory className="h-5 w-5 text-amber-600" />
-                <h3 className="text-lg font-bold text-slate-900">
-                  Record Crusher Production Batch
-                </h3>
-              </div>
-              <button
-                onClick={() => setShowCreate(false)}
-                className="text-sm text-slate-500 hover:text-slate-700"
-              >
-                Close
-              </button>
-            </div>
+            <label className="block space-y-1.5">
+              <span className="text-xs font-semibold text-slate-700">
+                Plant Running Hours
+              </span>
+              <input
+                type="number"
+                step="0.5"
+                min="0"
+                placeholder="e.g. 8 hrs"
+                value={runningHours}
+                onChange={(e) => setRunningHours(e.target.value)}
+                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
+              />
+            </label>
 
-            <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-              <div>
-                <label className="block text-xs font-medium text-slate-600">Crusher Plant</label>
-                <select
-                  value={form.crusherPlantId}
-                  onChange={(e) => setForm({ ...form, crusherPlantId: e.target.value })}
-                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                >
-                  <option value="">Default Plant</option>
-                  {(plantsQ.data ?? []).map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.code} — {p.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-slate-600">Crusher Machinery</label>
-                <select
-                  value={form.machineryId}
-                  onChange={(e) => setForm({ ...form, machineryId: e.target.value })}
-                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                >
-                  <option value="">Optional...</option>
-                  {(fleetQ.data?.machinery ?? []).map((m) => (
-                    <option key={m.id} value={m.id}>
-                      {m.code} — {m.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-slate-600">Date</label>
-                <input
-                  type="date"
-                  value={form.productionDate}
-                  onChange={(e) => setForm({ ...form, productionDate: e.target.value })}
-                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-slate-600">Cadence / Shift</label>
-                <div className="mt-1 flex gap-1.5">
-                  <select
-                    value={form.cadence}
-                    onChange={(e) => setForm({ ...form, cadence: e.target.value })}
-                    className="w-1/2 rounded-lg border border-slate-300 px-2 py-2 text-xs"
-                  >
-                    <option value="DAILY">DAILY</option>
-                    <option value="SHIFT">SHIFT</option>
-                    <option value="BATCH">BATCH</option>
-                  </select>
-                  <select
-                    value={form.shift}
-                    onChange={(e) => setForm({ ...form, shift: e.target.value })}
-                    className="w-1/2 rounded-lg border border-slate-300 px-2 py-2 text-xs"
-                  >
-                    <option value="DAY">DAY</option>
-                    <option value="NIGHT">NIGHT</option>
-                    <option value="GENERAL">GENERAL</option>
-                  </select>
-                </div>
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-slate-600">Supervisor</label>
-                <input
-                  type="text"
-                  value={form.supervisorName}
-                  onChange={(e) => setForm({ ...form, supervisorName: e.target.value })}
-                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-slate-600">Crusher Hours</label>
-                <input
-                  type="number"
-                  step="0.5"
-                  value={form.crusherRunningHours}
-                  onChange={(e) => setForm({ ...form, crusherRunningHours: e.target.value })}
-                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-slate-600">DG Hours / Diesel (L)</label>
-                <div className="mt-1 flex gap-1.5">
-                  <input
-                    type="number"
-                    placeholder="DG h"
-                    value={form.dgRunningHours}
-                    onChange={(e) => setForm({ ...form, dgRunningHours: e.target.value })}
-                    className="w-1/2 rounded-lg border border-slate-300 px-2 py-2 text-sm"
-                  />
-                  <input
-                    type="number"
-                    placeholder="Diesel L"
-                    value={form.dieselConsumedLitres}
-                    onChange={(e) => setForm({ ...form, dieselConsumedLitres: e.target.value })}
-                    className="w-1/2 rounded-lg border border-slate-300 px-2 py-2 text-sm"
-                  />
-                </div>
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-slate-600">Cost Allocation Method</label>
-                <select
-                  value={form.costAllocationMethod}
-                  onChange={(e) => setForm({ ...form, costAllocationMethod: e.target.value })}
-                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                >
-                  <option value="PROPORTIONAL_OUTPUT_QTY">Proportional Output Qty</option>
-                  <option value="MARKET_VALUE">Market Value</option>
-                  <option value="MANUAL_WEIGHTS">Manual Share %</option>
-                </select>
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-slate-600">Labour Cost (₹)</label>
-                <input
-                  type="number"
-                  value={form.labourCost}
-                  onChange={(e) => setForm({ ...form, labourCost: e.target.value })}
-                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-slate-600">Electricity / Fuel Cost (₹)</label>
-                <input
-                  type="number"
-                  value={form.utilityFuelCost}
-                  onChange={(e) => setForm({ ...form, utilityFuelCost: e.target.value })}
-                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-slate-600">Maint. Allocation (₹)</label>
-                <input
-                  type="number"
-                  value={form.machineryMaintCost}
-                  onChange={(e) => setForm({ ...form, machineryMaintCost: e.target.value })}
-                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-slate-600">Quality Remarks</label>
-                <input
-                  type="text"
-                  value={form.qualityRemarks}
-                  onChange={(e) => setForm({ ...form, qualityRemarks: e.target.value })}
-                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                />
-              </div>
-            </div>
+            <label className="block space-y-1.5">
+              <span className="text-xs font-semibold text-slate-700">
+                Supervisor Name
+              </span>
+              <input
+                type="text"
+                placeholder="e.g. Rajesh Kumar"
+                value={supervisorName}
+                onChange={(e) => setSupervisorName(e.target.value)}
+                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
+              />
+            </label>
 
-            {/* Raw Material Inputs */}
-            <div className="rounded-xl border border-slate-200 p-4 space-y-3">
+            <label className="block space-y-1.5">
+              <span className="text-xs font-semibold text-slate-700">
+                Labours Used
+              </span>
+              <input
+                type="number"
+                min="0"
+                placeholder="e.g. 10 labours"
+                value={labourCount}
+                onChange={(e) => setLabourCount(e.target.value)}
+                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
+              />
+            </label>
+
+            <label className="block space-y-1.5">
+              <span className="text-xs font-semibold text-slate-700">
+                Diesel Used (Litres)
+              </span>
+              <input
+                type="number"
+                step="0.1"
+                min="0"
+                placeholder="e.g. 120 L"
+                value={dieselUsed}
+                onChange={(e) => setDieselUsed(e.target.value)}
+                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
+              />
+            </label>
+          </div>
+
+          {/* 2. Raw Material Used & Output Produced side-by-side / stacked */}
+          <div className="grid gap-5 lg:grid-cols-2">
+            {/* Raw Material Used */}
+            <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 space-y-3">
               <div className="flex items-center justify-between">
-                <h4 className="text-sm font-semibold text-slate-800">
-                  Raw Material Inputs (Consumed From Raw Store)
-                </h4>
+                <div>
+                  <h3 className="text-xs font-bold text-slate-900">
+                    Raw Material Used
+                  </h3>
+                  <p className="text-[11px] text-slate-500">
+                    e.g. Soling, Boulders, Raw Stone
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setInputs([...inputs, { materialId: "", qty: "" }])}
+                  className="inline-flex items-center gap-1 rounded-lg border border-amber-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-amber-800 hover:bg-amber-50"
+                >
+                  <Plus className="h-3 w-3" />
+                  Add Raw Material
+                </button>
+              </div>
+
+              <div className="space-y-2.5">
+                {inputs.map((inp, idx) => {
+                  const selectedMat =
+                    rawMaterials.find((m) => m.id === inp.materialId) ??
+                    rawMaterials[0];
+                  return (
+                    <div key={idx} className="flex items-center gap-2">
+                      <select
+                        value={selectedMat?.id ?? ""}
+                        onChange={(e) => {
+                          const next = [...inputs];
+                          next[idx].materialId = e.target.value;
+                          setInputs(next);
+                        }}
+                        className="flex-1 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs"
+                      >
+                        {rawMaterials.map((m) => (
+                          <option key={m.id} value={m.id}>
+                            {m.name} ({m.unit.code})
+                          </option>
+                        ))}
+                      </select>
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="0.01"
+                        required
+                        placeholder={`Qty (${selectedMat?.unit.code ?? "MT"})`}
+                        value={inp.qty}
+                        onChange={(e) => {
+                          const next = [...inputs];
+                          next[idx].qty = e.target.value;
+                          setInputs(next);
+                        }}
+                        className="w-32 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs"
+                      />
+                      {inputs.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setInputs(inputs.filter((_, i) => i !== idx))
+                          }
+                          className="p-1.5 text-rose-500 hover:text-rose-700"
+                          title="Remove line"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Finished Output Produced */}
+            <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 space-y-3">
+              <div className="flex items-center justify-between">
+                <div>
+                  <h3 className="text-xs font-bold text-slate-900">
+                    Output Aggregates Produced
+                  </h3>
+                  <p className="text-[11px] text-slate-500">
+                    e.g. 6mm, 10mm, 20mm, 30mm, Dust, Sand
+                  </p>
+                </div>
                 <button
                   type="button"
                   onClick={() =>
-                    setInputs([
-                      ...inputs,
-                      {
-                        warehouseId: inputs[0]?.warehouseId || "",
-                        materialId: "",
-                        unitCode: "MT",
-                        quantityConsumed: "",
-                        unitCost: "",
-                      },
-                    ])
+                    setOutputs([...outputs, { materialId: "", qty: "" }])
                   }
-                  className="text-xs font-medium text-amber-700 hover:underline"
+                  className="inline-flex items-center gap-1 rounded-lg border border-emerald-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-50"
                 >
-                  + Add Input Line
+                  <Plus className="h-3 w-3" />
+                  Add Aggregate Size
                 </button>
               </div>
-              {inputs.map((inp, idx) => (
-                <div key={idx} className="grid grid-cols-12 gap-2 items-center">
-                  <select
-                    value={inp.warehouseId}
-                    onChange={(e) => {
-                      const next = [...inputs];
-                      next[idx].warehouseId = e.target.value;
-                      setInputs(next);
-                    }}
-                    className="col-span-3 rounded border border-slate-300 px-2 py-1.5 text-xs"
-                  >
-                    <option value="">Raw Yard...</option>
-                    {(whQ.data ?? []).map((w) => (
-                      <option key={w.id} value={w.id}>
-                        {w.code} — {w.name}
-                      </option>
-                    ))}
-                  </select>
-                  <select
-                    value={inp.materialId}
-                    onChange={(e) => {
-                      const mat = rawMaterials.find((m) => m.id === e.target.value);
-                      const next = [...inputs];
-                      next[idx].materialId = e.target.value;
-                      if (mat) {
-                        next[idx].unitCode = mat.unit.code;
-                        next[idx].unitCost = mat.defaultPurchaseRate;
-                      }
-                      setInputs(next);
-                    }}
-                    className="col-span-4 rounded border border-slate-300 px-2 py-1.5 text-xs"
-                  >
-                    <option value="">Raw Material...</option>
-                    {rawMaterials.map((m) => (
-                      <option key={m.id} value={m.id}>
-                        {m.code} — {m.name}
-                      </option>
-                    ))}
-                  </select>
-                  <input
-                    type="text"
-                    value={inp.unitCode}
-                    onChange={(e) => {
-                      const next = [...inputs];
-                      next[idx].unitCode = e.target.value;
-                      setInputs(next);
-                    }}
-                    placeholder="Unit"
-                    className="col-span-1 rounded border border-slate-300 px-2 py-1.5 text-xs"
-                  />
-                  <input
-                    type="number"
-                    step="0.01"
-                    value={inp.quantityConsumed}
-                    onChange={(e) => {
-                      const next = [...inputs];
-                      next[idx].quantityConsumed = e.target.value;
-                      setInputs(next);
-                    }}
-                    placeholder="Qty"
-                    className="col-span-2 rounded border border-slate-300 px-2 py-1.5 text-xs"
-                  />
-                  <input
-                    type="number"
-                    step="0.01"
-                    value={inp.unitCost}
-                    onChange={(e) => {
-                      const next = [...inputs];
-                      next[idx].unitCost = e.target.value;
-                      setInputs(next);
-                    }}
-                    placeholder="₹ Rate"
-                    className="col-span-1 rounded border border-slate-300 px-2 py-1.5 text-xs"
-                  />
-                  <div className="col-span-1 text-right">
-                    {inputs.length > 1 && (
-                      <button
-                        type="button"
-                        onClick={() => setInputs(inputs.filter((_, i) => i !== idx))}
-                        className="text-red-500 hover:text-red-700"
-                      >
-                        <Trash2 className="h-4 w-4" />
-                      </button>
-                    )}
-                  </div>
-                </div>
-              ))}
-            </div>
 
-            {/* Finished Outputs */}
-            <div className="rounded-xl border border-slate-200 p-4 space-y-3">
-              <div className="flex items-center justify-between">
-                <h4 className="text-sm font-semibold text-slate-800">
-                  Finished Goods & By-Product Outputs
-                </h4>
-                <button
-                  type="button"
-                  onClick={() =>
-                    setOutputs([
-                      ...outputs,
-                      {
-                        warehouseId: outputs[0]?.warehouseId || "",
-                        materialId: "",
-                        unitCode: "MT",
-                        quantityProduced: "",
-                        isByProduct: false,
-                        allocationSharePct: "",
-                      },
-                    ])
-                  }
-                  className="text-xs font-medium text-amber-700 hover:underline"
-                >
-                  + Add Output Product
-                </button>
+              <div className="space-y-2.5">
+                {outputs.map((out, idx) => {
+                  const selectedMat =
+                    fgMaterials.find((m) => m.id === out.materialId) ??
+                    fgMaterials[0];
+                  return (
+                    <div key={idx} className="flex items-center gap-2">
+                      <select
+                        value={selectedMat?.id ?? ""}
+                        onChange={(e) => {
+                          const next = [...outputs];
+                          next[idx].materialId = e.target.value;
+                          setOutputs(next);
+                        }}
+                        className="flex-1 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs"
+                      >
+                        {fgMaterials.map((m) => (
+                          <option key={m.id} value={m.id}>
+                            {m.name} ({m.unit.code})
+                          </option>
+                        ))}
+                      </select>
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="0.01"
+                        required
+                        placeholder={`Qty (${selectedMat?.unit.code ?? "MT"})`}
+                        value={out.qty}
+                        onChange={(e) => {
+                          const next = [...outputs];
+                          next[idx].qty = e.target.value;
+                          setOutputs(next);
+                        }}
+                        className="w-32 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs"
+                      />
+                      {outputs.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setOutputs(outputs.filter((_, i) => i !== idx))
+                          }
+                          className="p-1.5 text-rose-500 hover:text-rose-700"
+                          title="Remove line"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
               </div>
-              {outputs.map((out, idx) => (
-                <div key={idx} className="grid grid-cols-12 gap-2 items-center">
-                  <select
-                    value={out.warehouseId}
-                    onChange={(e) => {
-                      const next = [...outputs];
-                      next[idx].warehouseId = e.target.value;
-                      setOutputs(next);
-                    }}
-                    className="col-span-3 rounded border border-slate-300 px-2 py-1.5 text-xs"
-                  >
-                    <option value="">Finished Yard...</option>
-                    {(whQ.data ?? []).map((w) => (
-                      <option key={w.id} value={w.id}>
-                        {w.code} — {w.name}
-                      </option>
-                    ))}
-                  </select>
-                  <select
-                    value={out.materialId}
-                    onChange={(e) => {
-                      const mat = fgMaterials.find((m) => m.id === e.target.value);
-                      const next = [...outputs];
-                      next[idx].materialId = e.target.value;
-                      if (mat) next[idx].unitCode = mat.unit.code;
-                      setOutputs(next);
-                    }}
-                    className="col-span-4 rounded border border-slate-300 px-2 py-1.5 text-xs"
-                  >
-                    <option value="">Finished Product...</option>
-                    {fgMaterials.map((m) => (
-                      <option key={m.id} value={m.id}>
-                        {m.code} — {m.name}
-                      </option>
-                    ))}
-                  </select>
-                  <input
-                    type="text"
-                    value={out.unitCode}
-                    onChange={(e) => {
-                      const next = [...outputs];
-                      next[idx].unitCode = e.target.value;
-                      setOutputs(next);
-                    }}
-                    placeholder="Unit"
-                    className="col-span-1 rounded border border-slate-300 px-2 py-1.5 text-xs"
-                  />
-                  <input
-                    type="number"
-                    step="0.01"
-                    value={out.quantityProduced}
-                    onChange={(e) => {
-                      const next = [...outputs];
-                      next[idx].quantityProduced = e.target.value;
-                      setOutputs(next);
-                    }}
-                    placeholder="Qty"
-                    className="col-span-2 rounded border border-slate-300 px-2 py-1.5 text-xs"
-                  />
-                  <label className="col-span-1 flex items-center gap-1 text-xs text-slate-600">
-                    <input
-                      type="checkbox"
-                      checked={out.isByProduct}
-                      onChange={(e) => {
-                        const next = [...outputs];
-                        next[idx].isByProduct = e.target.checked;
-                        setOutputs(next);
-                      }}
-                    />
-                    By-prod
-                  </label>
-                  <div className="col-span-1 text-right">
-                    {outputs.length > 1 && (
-                      <button
-                        type="button"
-                        onClick={() => setOutputs(outputs.filter((_, i) => i !== idx))}
-                        className="text-red-500 hover:text-red-700"
-                      >
-                        <Trash2 className="h-4 w-4" />
-                      </button>
-                    )}
-                  </div>
-                </div>
-              ))}
             </div>
+          </div>
 
-            <div className="flex items-center justify-between pt-2">
-              <label className="flex items-center gap-2 text-sm text-slate-700">
+          {/* Live Totals Strip */}
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-slate-50 px-4 py-3 text-xs">
+            <div className="flex flex-wrap gap-6">
+              <span>
+                Total Raw Used:{" "}
+                <strong className="font-mono text-slate-900">
+                  {totalInputQty.toLocaleString("en-IN")} MT
+                </strong>
+              </span>
+              <span>
+                Total Production Output:{" "}
+                <strong className="font-mono text-emerald-700">
+                  {totalOutputQty.toLocaleString("en-IN")} MT
+                </strong>
+              </span>
+              {liveYield && (
+                <span>
+                  Yield:{" "}
+                  <strong className="font-mono text-slate-900">{liveYield}%</strong>
+                </span>
+              )}
+            </div>
+          </div>
+
+          {/* 3. Extra Note */}
+          <label className="block space-y-1.5">
+            <span className="text-xs font-semibold text-slate-700">
+              Daily Note / Extra Remarks (Optional)
+            </span>
+            <textarea
+              rows={2}
+              placeholder="e.g. Heavy rain today so production was lower, or jaw crusher belt changed..."
+              value={dailyNote}
+              onChange={(e) => setDailyNote(e.target.value)}
+              className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
+            />
+          </label>
+
+          {/* Footer */}
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-4">
+            {canManage ? (
+              <label className="inline-flex items-center gap-2 text-xs font-semibold text-teal-800">
                 <input
                   type="checkbox"
-                  checked={form.submitImmediately}
-                  onChange={(e) =>
-                    setForm({ ...form, submitImmediately: e.target.checked })
-                  }
+                  checked={postImmediately}
+                  onChange={(e) => setPostImmediately(e.target.checked)}
                 />
-                Submit immediately for manager approval
+                Update Raw &amp; Finished Inventory immediately on save
               </label>
-              <div className="flex gap-2">
-                <button
-                  onClick={() => setShowCreate(false)}
-                  className="rounded-lg border border-slate-300 px-4 py-2 text-sm text-slate-700"
-                >
-                  Cancel
-                </button>
-                <button
-                  disabled={createMutation.isPending}
-                  onClick={() => createMutation.mutate()}
-                  className="rounded-lg bg-amber-600 px-4 py-2 text-sm font-medium text-white hover:bg-amber-700"
-                >
-                  {createMutation.isPending ? "Saving..." : "Save Production Batch"}
-                </button>
+            ) : (
+              <span className="text-xs text-slate-500">
+                Submits for manager approval &amp; stock posting
+              </span>
+            )}
+
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setView("past")}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                <History className="h-4 w-4" />
+                Past Production
+              </button>
+              <button
+                type="submit"
+                disabled={createMutation.isPending}
+                className="rounded-xl bg-amber-600 px-6 py-2.5 text-xs font-semibold text-white hover:bg-amber-700 disabled:opacity-50"
+              >
+                {createMutation.isPending ? "Saving..." : "Save Production"}
+              </button>
+            </div>
+          </div>
+        </form>
+      )}
+
+      {/* Past Production History View */}
+      {view === "past" && (
+        <div className="space-y-5">
+          {canCreate && (
+            <div>
+              <button
+                type="button"
+                onClick={() => setView("form")}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                <ArrowLeft className="h-3.5 w-3.5" />
+                Back to Daily Entry
+              </button>
+            </div>
+          )}
+
+          {/* KPIs */}
+          <div className="grid grid-cols-2 gap-4 md:grid-cols-5">
+            <div className="rounded-xl border border-slate-200 bg-white p-4">
+              <p className="text-xs font-medium text-slate-500">Posted Entries</p>
+              <p className="mt-1 text-2xl font-bold text-slate-900">
+                {s?.postedBatches ?? 0}
+              </p>
+            </div>
+            <div className="rounded-xl border border-slate-200 bg-white p-4">
+              <p className="text-xs font-medium text-slate-500">Pending Posting</p>
+              <p className="mt-1 text-2xl font-bold text-amber-700">
+                {s?.pendingApprovalBatches ?? 0}
+              </p>
+            </div>
+            <div className="rounded-xl border border-slate-200 bg-white p-4">
+              <p className="text-xs font-medium text-slate-500">Plant Hours</p>
+              <p className="mt-1 text-2xl font-bold text-slate-900">
+                {s?.totalRunningHours ?? "0.00"} h
+              </p>
+            </div>
+            <div className="rounded-xl border border-slate-200 bg-white p-4">
+              <p className="text-xs font-medium text-slate-500">Total Raw Used</p>
+              <p className="mt-1 text-2xl font-bold text-slate-900">
+                {Number(s?.totalInputWeightMt ?? 0).toLocaleString("en-IN")} MT
+              </p>
+            </div>
+            <div className="rounded-xl border border-slate-200 bg-white p-4">
+              <p className="text-xs font-medium text-slate-500">Total Output</p>
+              <p className="mt-1 text-2xl font-bold text-emerald-700">
+                {Number(s?.totalOutputWeightMt ?? 0).toLocaleString("en-IN")} MT
+              </p>
+            </div>
+          </div>
+
+          {/* Aggregate-wise Summary */}
+          {(prodQ.data?.outputByMaterial ?? []).length > 0 && (
+            <div className="rounded-xl border border-slate-200 bg-white p-4">
+              <h2 className="mb-3 text-xs font-bold uppercase tracking-wide text-slate-500">
+                Aggregate Size-wise Production Summary
+              </h2>
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-6">
+                {(prodQ.data?.outputByMaterial ?? []).map((item) => (
+                  <div
+                    key={`${item.code}-${item.unitCode}`}
+                    className="rounded-lg border border-slate-100 bg-slate-50 p-3"
+                  >
+                    <p className="truncate text-xs font-medium text-slate-600">
+                      {item.name}
+                    </p>
+                    <p className="mt-1 font-mono text-base font-bold text-slate-900">
+                      {item.quantity.toLocaleString("en-IN")} {item.unitCode}
+                    </p>
+                  </div>
+                ))}
               </div>
             </div>
+          )}
+
+          {/* Production History Table */}
+          <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white shadow-xs">
+            <table className="w-full text-left text-xs">
+              <thead className="border-b border-slate-200 bg-slate-50 font-semibold uppercase text-slate-500">
+                <tr>
+                  <th className="px-4 py-3">Date &amp; Ref</th>
+                  <th className="px-4 py-3">Hours · Labour · Diesel · Supervisor</th>
+                  <th className="px-4 py-3">Raw Material Used</th>
+                  <th className="px-4 py-3">Output Produced</th>
+                  <th className="px-4 py-3">Note</th>
+                  <th className="px-4 py-3">Status</th>
+                  <th className="px-4 py-3 text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {batches.length === 0 ? (
+                  <tr>
+                    <td colSpan={7} className="px-4 py-8 text-center text-slate-400">
+                      No production entries logged yet.
+                    </td>
+                  </tr>
+                ) : (
+                  batches.map((b) => (
+                    <tr key={b.id} className="hover:bg-slate-50/60">
+                      <td className="px-4 py-3">
+                        <div className="font-semibold text-slate-900">
+                          {b.productionDate.slice(0, 10)}
+                        </div>
+                        <div className="font-mono text-[10px] text-slate-400">
+                          {b.batchNumber}
+                        </div>
+                      </td>
+                      <td className="px-4 py-3 text-slate-700">
+                        <div>
+                          {Number(b.crusherRunningHours)} hrs · {b.labourCount} labours ·{" "}
+                          {Number(b.dieselConsumedLitres)} L diesel
+                        </div>
+                        <div className="text-[11px] text-slate-500">
+                          Supervisor: {b.supervisorName || "—"}
+                        </div>
+                      </td>
+                      <td className="px-4 py-3 text-slate-700">
+                        {b.inputs.map((i) => (
+                          <div key={i.id}>
+                            {i.material.name}:{" "}
+                            <strong className="font-mono">
+                              {Number(i.quantityConsumed).toLocaleString("en-IN")}{" "}
+                              {i.unitCode}
+                            </strong>
+                          </div>
+                        ))}
+                      </td>
+                      <td className="px-4 py-3 text-slate-700">
+                        {b.outputs.map((o) => (
+                          <div key={o.id}>
+                            {o.material.name}:{" "}
+                            <strong className="font-mono text-emerald-700">
+                              {Number(o.quantityProduced).toLocaleString("en-IN")}{" "}
+                              {o.unitCode}
+                            </strong>
+                          </div>
+                        ))}
+                      </td>
+                      <td className="px-4 py-3 max-w-[200px] text-slate-600">
+                        {b.qualityRemarks || "—"}
+                      </td>
+                      <td className="px-4 py-3">
+                        <span
+                          className={`inline-flex rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
+                            b.status === "INVENTORY_POSTED"
+                              ? "bg-emerald-100 text-emerald-700"
+                              : b.status === "REVERSED"
+                              ? "bg-red-100 text-red-700"
+                              : "bg-amber-100 text-amber-800"
+                          }`}
+                        >
+                          {b.status === "INVENTORY_POSTED" ? "POSTED" : b.status}
+                        </span>
+                      </td>
+                      <td className="px-4 py-3 text-right">
+                        <div className="inline-flex flex-wrap justify-end gap-1.5">
+                          <button
+                            onClick={() => setDetailBatch(b)}
+                            className="inline-flex items-center gap-1 rounded border border-slate-200 px-2 py-1 text-[11px] text-slate-700 hover:bg-slate-100"
+                          >
+                            <Eye className="h-3 w-3" />
+                            View
+                          </button>
+                          {b.status === "DRAFT" && canCreate && (
+                            <button
+                              onClick={() =>
+                                actionMutation.mutate({
+                                  url: `/api/v1/crusher/production/batches/${b.id}/submit`,
+                                })
+                              }
+                              className="rounded bg-slate-800 px-2 py-1 text-[11px] font-medium text-white hover:bg-slate-900"
+                            >
+                              Submit
+                            </button>
+                          )}
+                          {(b.status === "SUBMITTED" || b.status === "REVIEWED") &&
+                            canManage && (
+                              <button
+                                onClick={() =>
+                                  actionMutation.mutate({
+                                    url: `/api/v1/crusher/production/batches/${b.id}/transition`,
+                                    body: { status: "APPROVED" },
+                                  })
+                                }
+                                className="rounded bg-blue-600 px-2 py-1 text-[11px] font-medium text-white hover:bg-blue-700"
+                              >
+                                Approve
+                              </button>
+                            )}
+                          {b.status === "APPROVED" && canManage && (
+                            <button
+                              onClick={() =>
+                                actionMutation.mutate({
+                                  url: `/api/v1/crusher/production/batches/${b.id}/post`,
+                                })
+                              }
+                              className="inline-flex items-center gap-1 rounded bg-emerald-600 px-2 py-1 text-[11px] font-medium text-white hover:bg-emerald-700"
+                            >
+                              <CheckCircle2 className="h-3 w-3" />
+                              Post Stock
+                            </button>
+                          )}
+                          {b.status === "INVENTORY_POSTED" && canManage && (
+                            <button
+                              onClick={() => setReverseTarget(b)}
+                              className="inline-flex items-center gap-1 rounded border border-red-200 px-2 py-1 text-[11px] font-medium text-red-700 hover:bg-red-50"
+                            >
+                              <RotateCcw className="h-3 w-3" />
+                              Reverse
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
           </div>
         </div>
       )}
@@ -976,64 +983,83 @@ function ProductionContent({
       {/* Batch Detail Modal */}
       {detailBatch && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
-          <div className="w-full max-w-2xl rounded-2xl bg-white p-6 shadow-xl space-y-4 max-h-[90vh] overflow-y-auto">
+          <div className="max-h-[90vh] w-full max-w-2xl space-y-4 overflow-y-auto rounded-2xl bg-white p-6 shadow-xl">
             <div className="flex items-center justify-between">
-              <h3 className="text-lg font-bold text-slate-900">
-                {detailBatch.batchNumber} — Cost & Yield Breakdown
+              <h3 className="text-base font-bold text-slate-900">
+                {detailBatch.batchNumber} — Production Details
               </h3>
               <button
                 onClick={() => setDetailBatch(null)}
-                className="text-sm text-slate-500 hover:text-slate-700"
+                className="text-xs text-slate-500 hover:text-slate-700"
               >
                 Close
               </button>
             </div>
-            <div className="grid grid-cols-3 gap-3 rounded-lg bg-slate-50 p-3 text-xs">
+            <div className="grid grid-cols-2 gap-3 rounded-xl bg-slate-50 p-3 text-xs sm:grid-cols-4">
               <div>
-                <span className="text-slate-500">Raw Cost:</span>{" "}
-                <strong className="font-mono">₹{detailBatch.rawMaterialCost}</strong>
+                <span className="text-slate-500">Date:</span>{" "}
+                <strong>{detailBatch.productionDate.slice(0, 10)}</strong>
               </div>
               <div>
-                <span className="text-slate-500">Utilities/Fuel:</span>{" "}
-                <strong className="font-mono">₹{detailBatch.utilityFuelCost}</strong>
+                <span className="text-slate-500">Hours:</span>{" "}
+                <strong>{detailBatch.crusherRunningHours} h</strong>
               </div>
               <div>
-                <span className="text-slate-500">Labour + Maint:</span>{" "}
-                <strong className="font-mono">
-                  ₹{Number(detailBatch.labourCost) + Number(detailBatch.machineryMaintCost)}
-                </strong>
+                <span className="text-slate-500">Labours:</span>{" "}
+                <strong>{detailBatch.labourCount}</strong>
               </div>
+              <div>
+                <span className="text-slate-500">Diesel:</span>{" "}
+                <strong>{detailBatch.dieselConsumedLitres} L</strong>
+              </div>
+              <div className="col-span-2 sm:col-span-4">
+                <span className="text-slate-500">Supervisor:</span>{" "}
+                <strong>{detailBatch.supervisorName || "—"}</strong>
+              </div>
+              {detailBatch.qualityRemarks && (
+                <div className="col-span-2 sm:col-span-4">
+                  <span className="text-slate-500">Note:</span>{" "}
+                  <span>{detailBatch.qualityRemarks}</span>
+                </div>
+              )}
             </div>
-            <div>
-              <h4 className="text-xs font-semibold uppercase text-slate-500 mb-1.5">
-                Allocated Output Unit Costs ({detailBatch.costAllocationMethod})
-              </h4>
-              <table className="w-full text-xs border border-slate-200">
-                <thead className="bg-slate-50">
-                  <tr>
-                    <th className="p-2 text-left">Material</th>
-                    <th className="p-2 text-right">Qty</th>
-                    <th className="p-2 text-right">Share %</th>
-                    <th className="p-2 text-right">Unit Cost</th>
-                    <th className="p-2 text-right">Allocated Total</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {detailBatch.outputs.map((o) => (
-                    <tr key={o.id}>
-                      <td className="p-2">{o.material.name}</td>
-                      <td className="p-2 text-right font-mono">
-                        {o.quantityProduced} {o.unitCode}
-                      </td>
-                      <td className="p-2 text-right font-mono">{o.allocationSharePct}%</td>
-                      <td className="p-2 text-right font-mono">₹{o.allocatedUnitCost}</td>
-                      <td className="p-2 text-right font-mono font-semibold">
-                        ₹{o.allocatedTotalCost}
-                      </td>
-                    </tr>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div>
+                <h4 className="mb-1.5 text-xs font-semibold uppercase text-slate-500">
+                  Raw Material Used
+                </h4>
+                <div className="space-y-1 text-xs">
+                  {detailBatch.inputs.map((i) => (
+                    <div
+                      key={i.id}
+                      className="flex justify-between rounded bg-slate-50 px-2.5 py-1.5"
+                    >
+                      <span>{i.material.name}</span>
+                      <strong className="font-mono">
+                        {i.quantityConsumed} {i.unitCode}
+                      </strong>
+                    </div>
                   ))}
-                </tbody>
-              </table>
+                </div>
+              </div>
+              <div>
+                <h4 className="mb-1.5 text-xs font-semibold uppercase text-slate-500">
+                  Output Produced
+                </h4>
+                <div className="space-y-1 text-xs">
+                  {detailBatch.outputs.map((o) => (
+                    <div
+                      key={o.id}
+                      className="flex justify-between rounded bg-emerald-50 px-2.5 py-1.5"
+                    >
+                      <span>{o.material.name}</span>
+                      <strong className="font-mono text-emerald-800">
+                        {o.quantityProduced} {o.unitCode}
+                      </strong>
+                    </div>
+                  ))}
+                </div>
+              </div>
             </div>
           </div>
         </div>
@@ -1042,29 +1068,24 @@ function ProductionContent({
       {/* Reversal Modal */}
       {reverseTarget && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
-          <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl space-y-4">
-            <h3 className="text-lg font-bold text-red-700">
-              Reverse Posted Production ({reverseTarget.batchNumber})
+          <div className="w-full max-w-md space-y-4 rounded-2xl bg-white p-6 shadow-xl">
+            <h3 className="text-base font-bold text-red-700">
+              Reverse Production ({reverseTarget.batchNumber})
             </h3>
             <p className="text-xs text-slate-600">
-              This restores raw materials back to hopper stock and deducts produced finished goods. Reversal fails safely if finished stock has already been dispatched.
+              This restores raw materials back to Raw Material Inventory and deducts produced aggregates from Finished Goods Inventory.
             </p>
-            <div>
-              <label className="block text-xs font-medium text-slate-600">
-                Mandatory Reversal Reason
-              </label>
-              <textarea
-                rows={3}
-                value={reverseReason}
-                onChange={(e) => setReverseReason(e.target.value)}
-                className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                placeholder="Explain audit reason for reversing..."
-              />
-            </div>
+            <textarea
+              rows={3}
+              value={reverseReason}
+              onChange={(e) => setReverseReason(e.target.value)}
+              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
+              placeholder="Explain reason for reversing..."
+            />
             <div className="flex justify-end gap-2">
               <button
                 onClick={() => setReverseTarget(null)}
-                className="rounded-lg border border-slate-300 px-4 py-2 text-sm text-slate-700"
+                className="rounded-lg border border-slate-300 px-4 py-2 text-xs text-slate-700"
               >
                 Cancel
               </button>
@@ -1076,7 +1097,7 @@ function ProductionContent({
                     body: { reason: reverseReason },
                   })
                 }
-                className="rounded-lg bg-red-600 px-4 py-2 text-sm font-medium text-white hover:bg-red-700 disabled:opacity-50"
+                className="rounded-lg bg-red-600 px-4 py-2 text-xs font-medium text-white hover:bg-red-700 disabled:opacity-50"
               >
                 Confirm Reversal
               </button>
@@ -1090,7 +1111,7 @@ function ProductionContent({
 
 export default function CrusherProductionPage() {
   return (
-    <CrusherShell title="Crusher Production & History">
+    <CrusherShell title="Crusher Production">
       {(user) => (
         <ProductionContent
           canCreate={hasCrusherPermission(user.permissions, "production", "create")}
