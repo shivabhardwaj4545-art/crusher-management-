@@ -7,7 +7,7 @@ COPY package.json ./
 COPY apps/api/package.json ./apps/api/
 COPY apps/web/package.json ./apps/web/
 COPY apps/worker/package.json ./apps/worker/
-RUN npm install --workspace=@aikodx/api --include-workspace-root=false --no-audit --no-fund
+RUN npm install --workspace=@aikodx/api --include-workspace-root=false --include=dev --no-audit --no-fund
 
 COPY apps/api ./apps/api
 RUN npm --workspace=@aikodx/api run prisma:generate && npm --workspace=@aikodx/api run build

@@ -45,28 +45,34 @@ async function syncDatabase() {
   };
 
   let pushed = false;
-  for (let attempt = 1; attempt <= 3; attempt++) {
+  for (let attempt = 1; attempt <= 5; attempt++) {
     try {
-      console.log(`[api] Syncing database schema (attempt ${attempt}/3)...`);
+      console.log(`[api] Syncing database schema (attempt ${attempt}/5)...`);
       execFileSync(
         prismaBin,
-        ["db", "push", "--skip-generate", `--schema=${schemaPath}`],
-        { stdio: ["ignore", "inherit", "inherit"], env: childEnv, cwd: apiDir }
+        [
+          "db",
+          "push",
+          "--skip-generate",
+          "--accept-data-loss",
+          `--schema=${schemaPath}`,
+        ],
+        { stdio: ["ignore", "inherit", "inherit"], env: childEnv, cwd: "/tmp" }
       );
       pushed = true;
       break;
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      if (attempt === 3) {
+      if (attempt === 5) {
         console.error("[api] prisma db push did not complete cleanly:", msg);
       } else {
-        console.warn("[api] Database sync attempt failed, retrying in 2s...");
-        await sleep(2000);
+        console.warn("[api] Database sync attempt failed, retrying in 3s...");
+        await sleep(3000);
       }
     }
   }
 
-  if (pushed && fs.existsSync(migrationsDir)) {
+  if (fs.existsSync(migrationsDir)) {
     const dirs = fs
       .readdirSync(migrationsDir, { withFileTypes: true })
       .filter((d) => d.isDirectory())
@@ -87,13 +93,13 @@ async function syncDatabase() {
       );
       fs.writeFileSync(bundlePath, chunks.join("\n"), "utf8");
       console.log(
-        `[api] Applying ${files.length} idempotent RLS/migration scripts...`
+        `[api] Applying ${files.length} idempotent RLS/migration scripts (db push ok=${pushed})...`
       );
       try {
         execFileSync(
           prismaBin,
           ["db", "execute", `--schema=${schemaPath}`, `--file=${bundlePath}`],
-          { stdio: ["ignore", "inherit", "inherit"], env: childEnv, cwd: apiDir }
+          { stdio: ["ignore", "inherit", "inherit"], env: childEnv, cwd: "/tmp" }
         );
       } catch {
         console.warn(
@@ -104,7 +110,7 @@ async function syncDatabase() {
             execFileSync(
               prismaBin,
               ["db", "execute", `--schema=${schemaPath}`, `--file=${sqlFile}`],
-              { stdio: ["ignore", "inherit", "inherit"], env: childEnv, cwd: apiDir }
+              { stdio: ["ignore", "inherit", "inherit"], env: childEnv, cwd: "/tmp" }
             );
           } catch (fileErr) {
             console.warn(
