@@ -85,14 +85,17 @@ function GpsContent({
   const vehQ = useQuery({
     queryKey: ["crusher-fleet-vehicles"],
     queryFn: () =>
-      apiFetch<{ vehicles: VehicleOption[] }>("/api/v1/crusher/fleet/overview"),
+      apiFetch<{ vehicles: VehicleOption[] }>("/api/v1/crusher-fleet/overview"),
   });
 
   const provMut = useMutation({
     mutationFn: () =>
       apiFetch("/api/v1/crusher/hub/gps/providers", {
         method: "POST",
-        body: JSON.stringify(provForm),
+        body: JSON.stringify({
+          ...provForm,
+          endpointUrl: provForm.endpointUrl || undefined,
+        }),
       }),
     onSuccess: () => {
       setModal(null);
@@ -105,7 +108,12 @@ function GpsContent({
     mutationFn: () =>
       apiFetch("/api/v1/crusher/hub/gps/devices", {
         method: "POST",
-        body: JSON.stringify(devForm),
+        body: JSON.stringify({
+          providerId: devForm.providerId || undefined,
+          vehicleId: devForm.vehicleId || undefined,
+          deviceImei: devForm.deviceImei,
+          simNumber: devForm.simNumber || undefined,
+        }),
       }),
     onSuccess: () => {
       setModal(null);

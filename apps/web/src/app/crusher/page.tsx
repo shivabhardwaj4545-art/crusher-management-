@@ -81,7 +81,7 @@ function DashboardInner() {
 
   const plantsQ = useQuery({
     queryKey: ["crusher-plants"],
-    queryFn: () => apiFetch<PlantOption[]>("/api/v1/crusher/config/plants"),
+    queryFn: () => apiFetch<PlantOption[]>("/api/v1/crusher-master/plants"),
   });
 
   const dashQ = useQuery({

@@ -186,7 +186,7 @@ function ProductionContent({
   });
   const plantsQ = useQuery({
     queryKey: ["crusher-plants"],
-    queryFn: () => apiFetch<PlantOption[]>("/api/v1/crusher/config/plants"),
+    queryFn: () => apiFetch<PlantOption[]>("/api/v1/crusher-master/plants"),
   });
   const whQ = useQuery({
     queryKey: ["warehouses"],
@@ -194,12 +194,12 @@ function ProductionContent({
   });
   const matQ = useQuery({
     queryKey: ["crusher-materials-list"],
-    queryFn: () => apiFetch<MaterialOption[]>("/api/v1/crusher/config/materials"),
+    queryFn: () => apiFetch<MaterialOption[]>("/api/v1/crusher-master/materials"),
   });
   const fleetQ = useQuery({
     queryKey: ["crusher-fleet-machinery"],
     queryFn: () =>
-      apiFetch<{ machinery: MachineryOption[] }>("/api/v1/crusher/fleet/overview"),
+      apiFetch<{ machinery: MachineryOption[] }>("/api/v1/crusher-fleet/overview"),
   });
 
   const rawMaterials = (matQ.data ?? []).filter(

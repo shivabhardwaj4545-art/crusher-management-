@@ -93,7 +93,15 @@ function SalaryContent({ canCreate }: { canCreate: boolean }) {
     mutationFn: () =>
       apiFetch("/api/v1/crusher/admin/salary", {
         method: "POST",
-        body: JSON.stringify(salForm),
+        body: JSON.stringify({
+          ...salForm,
+          overtimeHours: salForm.overtimeHours || "0",
+          overtimeAmount: salForm.overtimeAmount || "0",
+          allowances: salForm.allowances || "0",
+          deductions: salForm.deductions || "0",
+          advanceAdjusted: salForm.advanceAdjusted || "0",
+          paidAmount: salForm.paidAmount || undefined,
+        }),
       }),
     onSuccess: () => {
       setModal(null);

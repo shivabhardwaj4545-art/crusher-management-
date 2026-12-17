@@ -66,9 +66,9 @@ export function CrusherPartiesView({
   const [billingAddress, setBillingAddress] = useState("");
   const [gstin, setGstin] = useState("");
   const [pan, setPan] = useState("");
-  const [creditLimit, setCreditLimit] = useState("0");
-  const [paymentTermsDays, setPaymentTermsDays] = useState("15");
-  const [openingBalance, setOpeningBalance] = useState("0");
+  const [creditLimit, setCreditLimit] = useState("");
+  const [paymentTermsDays, setPaymentTermsDays] = useState("");
+  const [openingBalance, setOpeningBalance] = useState("");
   const [salespersonName, setSalespersonName] = useState("");
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -110,7 +110,8 @@ export function CrusherPartiesView({
           gstin: gstin || undefined,
           pan: pan || undefined,
           creditLimit: creditLimit.trim() || "0",
-          paymentTermsDays: Number(paymentTermsDays) || 0,
+          paymentTermsDays:
+            paymentTermsDays.trim() === "" ? 15 : Number(paymentTermsDays),
           openingBalance: openingBalance.trim() || "0",
           salespersonName: salespersonName || undefined,
         }),
@@ -125,8 +126,9 @@ export function CrusherPartiesView({
       setBillingAddress("");
       setGstin("");
       setPan("");
-      setCreditLimit("0");
-      setOpeningBalance("0");
+      setCreditLimit("");
+      setPaymentTermsDays("");
+      setOpeningBalance("");
       setSalespersonName("");
       setShowAdd(false);
       queryClient.invalidateQueries({ queryKey: ["parties", type] });
@@ -226,7 +228,7 @@ export function CrusherPartiesView({
               {errorMsg}
             </p>
           )}
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4 items-end">
             <input
               type="text"
               required
@@ -289,30 +291,45 @@ export function CrusherPartiesView({
               onChange={(e) => setPan(e.target.value)}
               className="rounded-lg border border-slate-300 px-3 py-2 text-xs"
             />
-            <input
-              type="number"
-              step="0.01"
-              placeholder="Credit Limit (₹)"
-              value={creditLimit}
-              onChange={(e) => setCreditLimit(e.target.value)}
-              className="rounded-lg border border-slate-300 px-3 py-2 text-xs"
-            />
-            <input
-              type="number"
-              min={0}
-              placeholder="Payment Terms (Days)"
-              value={paymentTermsDays}
-              onChange={(e) => setPaymentTermsDays(e.target.value)}
-              className="rounded-lg border border-slate-300 px-3 py-2 text-xs"
-            />
-            <input
-              type="number"
-              step="0.01"
-              placeholder="Opening Balance (₹)"
-              value={openingBalance}
-              onChange={(e) => setOpeningBalance(e.target.value)}
-              className="rounded-lg border border-slate-300 px-3 py-2 text-xs"
-            />
+            <label className="block space-y-1">
+              <span className="text-[11px] font-medium text-slate-600">
+                {type === "supplier" ? "Supplier Credit Limit (₹)" : "Credit Limit (₹)"}
+              </span>
+              <input
+                type="number"
+                step="0.01"
+                placeholder="Credit Limit (₹) — default 0"
+                value={creditLimit}
+                onChange={(e) => setCreditLimit(e.target.value)}
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
+              />
+            </label>
+            <label className="block space-y-1">
+              <span className="text-[11px] font-medium text-slate-600">
+                Payment Terms (Days)
+              </span>
+              <input
+                type="number"
+                min={0}
+                placeholder="Payment Terms (Days) — default 15"
+                value={paymentTermsDays}
+                onChange={(e) => setPaymentTermsDays(e.target.value)}
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
+              />
+            </label>
+            <label className="block space-y-1">
+              <span className="text-[11px] font-medium text-slate-600">
+                Opening Balance (₹)
+              </span>
+              <input
+                type="number"
+                step="0.01"
+                placeholder="Opening Balance (₹) — default 0"
+                value={openingBalance}
+                onChange={(e) => setOpeningBalance(e.target.value)}
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
+              />
+            </label>
             {type === "customer" && (
               <input
                 type="text"

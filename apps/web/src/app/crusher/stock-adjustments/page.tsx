@@ -71,7 +71,7 @@ function StockAdjustmentsContent({
   });
   const matQ = useQuery({
     queryKey: ["crusher-materials-list"],
-    queryFn: () => apiFetch<MaterialOption[]>("/api/v1/crusher/config/materials"),
+    queryFn: () => apiFetch<MaterialOption[]>("/api/v1/crusher-master/materials"),
   });
 
   const createMutation = useMutation({

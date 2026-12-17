@@ -199,15 +199,16 @@ export class OperationsController {
   @Header("Cache-Control", "private, no-store")
   listParties(
     @Req() req: Request & { user: AuthenticatedUser },
-    @Query("type") type?: "customer" | "supplier"
+    @Query("type") type?: string
   ) {
     const orgId = req.user.organizationId;
+    const normalizedType = type?.trim().toLowerCase();
     return this.prisma.runInTenantTransaction(orgId, (tx) =>
       tx.businessParty.findMany({
         where: {
           organizationId: orgId,
-          ...(type === "customer" ? { isCustomer: true } : {}),
-          ...(type === "supplier" ? { isSupplier: true } : {}),
+          ...(normalizedType === "customer" ? { isCustomer: true } : {}),
+          ...(normalizedType === "supplier" ? { isSupplier: true } : {}),
         },
         orderBy: { name: "asc" },
         take: 100,

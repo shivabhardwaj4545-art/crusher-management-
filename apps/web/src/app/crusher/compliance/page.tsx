@@ -157,6 +157,7 @@ function ComplianceContent({
           ...docForm,
           issueDate: docForm.issueDate || undefined,
           expiryDate: docForm.expiryDate || undefined,
+          renewalCost: docForm.renewalCost || undefined,
         }),
       }),
     onSuccess: () => {
@@ -171,7 +172,12 @@ function ComplianceContent({
     mutationFn: () =>
       apiFetch("/api/v1/crusher/admin/compliance/royalty-transits", {
         method: "POST",
-        body: JSON.stringify(royForm),
+        body: JSON.stringify({
+          ...royForm,
+          transitDocNo: royForm.transitDocNo || undefined,
+          sourceName: royForm.sourceName || undefined,
+          royaltyAmount: royForm.royaltyAmount || undefined,
+        }),
       }),
     onSuccess: () => {
       setModal(null);
