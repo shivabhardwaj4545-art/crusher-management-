@@ -1,8 +1,9 @@
 "use client";
 
 import React, { useMemo, useState } from "react";
+import Link from "next/link";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Plus, Search, Users } from "lucide-react";
+import { CheckCircle2, Plus, Search, Users } from "lucide-react";
 import { apiFetch } from "@/lib/api";
 
 export interface BusinessPartyRow {
@@ -36,13 +37,19 @@ const CUSTOMER_CATEGORIES = [
 ];
 
 const SUPPLIER_CATEGORIES = [
-  "STONE_SUPPLIER",
-  "SAND_SUPPLIER",
-  "FUEL_PUMP",
-  "PARTS_VENDOR",
-  "TRANSPORTER",
-  "GENERAL",
+  { value: "STONE_SUPPLIER", label: "Stone / Boulder Supplier" },
+  { value: "SAND_SUPPLIER", label: "Sand / Gravel Supplier" },
+  { value: "FUEL_PUMP", label: "Fuel / Diesel Pump" },
+  { value: "PARTS_VENDOR", label: "Spares & Parts Vendor" },
+  { value: "TRANSPORTER", label: "Transporter" },
+  { value: "GENERAL", label: "General Supplier" },
 ];
+
+function formatCategoryLabel(cat: string): string {
+  const sup = SUPPLIER_CATEGORIES.find((c) => c.value === cat);
+  if (sup) return sup.label;
+  return cat.replace(/_/g, " ");
+}
 
 export function CrusherPartiesView({
   type,
@@ -71,6 +78,7 @@ export function CrusherPartiesView({
   const [openingBalance, setOpeningBalance] = useState("");
   const [salespersonName, setSalespersonName] = useState("");
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
   const {
     data: parties = [],
@@ -94,30 +102,43 @@ export function CrusherPartiesView({
   }, [parties, search]);
 
   const createParty = useMutation({
-    mutationFn: () =>
-      apiFetch("/api/v1/parties", {
+    mutationFn: () => {
+      const trimmedName = name.trim();
+      const slug = trimmedName
+        .toUpperCase()
+        .replace(/[^A-Z0-9]+/g, "-")
+        .replace(/^-|-$/g, "")
+        .slice(0, 8);
+      const finalCode =
+        type === "supplier"
+          ? code.trim() || `SUP-${slug || "VENDOR"}-${Date.now().toString().slice(-4)}`
+          : code.trim();
+
+      return apiFetch("/api/v1/parties", {
         method: "POST",
         body: JSON.stringify({
-          code,
-          name,
-          businessName: businessName || undefined,
+          code: finalCode,
+          name: trimmedName,
+          businessName: businessName.trim() || undefined,
           partyCategory,
           isCustomer: type === "customer",
           isSupplier: type === "supplier",
-          phone: phone || undefined,
-          email: email || undefined,
-          billingAddress: billingAddress || undefined,
-          gstin: gstin || undefined,
-          pan: pan || undefined,
+          phone: phone.trim() || undefined,
+          email: email.trim() || undefined,
+          billingAddress: billingAddress.trim() || undefined,
+          gstin: gstin.trim() || undefined,
+          pan: pan.trim() || undefined,
           creditLimit: creditLimit.trim() || "0",
           paymentTermsDays:
             paymentTermsDays.trim() === "" ? 15 : Number(paymentTermsDays),
           openingBalance: openingBalance.trim() || "0",
-          salespersonName: salespersonName || undefined,
+          salespersonName: salespersonName.trim() || undefined,
         }),
-      }),
+      });
+    },
     onSuccess: () => {
       setErrorMsg(null);
+      setSuccessMsg(`${label} "${name.trim()}" saved successfully.`);
       setCode("");
       setName("");
       setBusinessName("");
@@ -135,6 +156,7 @@ export function CrusherPartiesView({
       queryClient.invalidateQueries({ queryKey: ["crusher-master"] });
     },
     onError: (err) => {
+      setSuccessMsg(null);
       setErrorMsg(err instanceof Error ? err.message : "Failed to save record");
     },
   });
@@ -150,8 +172,6 @@ export function CrusherPartiesView({
     },
   });
 
-  const categories =
-    type === "customer" ? CUSTOMER_CATEGORIES : SUPPLIER_CATEGORIES;
   const label = type === "customer" ? "Customer" : "Supplier";
 
   return (
@@ -163,12 +183,12 @@ export function CrusherPartiesView({
           </div>
           <div>
             <h1 className="text-base font-bold text-slate-900">
-              {label} Directory ({parties.length})
+              {label} Master ({parties.length})
             </h1>
             <p className="text-xs text-slate-500">
               {type === "customer"
                 ? "Manage contractors, builders, dealers, credit limits, and billing profiles."
-                : "Manage raw stone, sand gravel, fuel, and spare-parts suppliers."}
+                : "Add and manage raw stone, sand, fuel, and spares suppliers."}
             </p>
           </div>
         </div>
@@ -184,6 +204,14 @@ export function CrusherPartiesView({
               className="rounded-xl border border-slate-200 py-2 pr-3 pl-8 text-xs"
             />
           </div>
+          {type === "supplier" && (
+            <Link
+              href="/crusher/purchase-payments"
+              className="rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+            >
+              Supplier Ledger →
+            </Link>
+          )}
           {canManage && (
             <button
               type="button"
@@ -205,6 +233,13 @@ export function CrusherPartiesView({
         </div>
       )}
 
+      {successMsg && (
+        <div className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-semibold text-emerald-800">
+          <CheckCircle2 className="h-4 w-4 text-emerald-600" />
+          {successMsg}
+        </div>
+      )}
+
       {showAdd && canManage && (
         <form
           onSubmit={(e) => {
@@ -213,7 +248,7 @@ export function CrusherPartiesView({
           }}
           className="rounded-2xl border border-teal-200 bg-white p-5 shadow-xs space-y-4"
         >
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between border-b border-slate-100 pb-3">
             <h2 className="text-sm font-bold text-slate-900">New {label}</h2>
             <button
               type="button"
@@ -228,109 +263,198 @@ export function CrusherPartiesView({
               {errorMsg}
             </p>
           )}
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4 items-end">
-            <input
-              type="text"
-              required
-              placeholder={`${label} Code (e.g. ${type === "customer" ? "CUST-003" : "SUP-003"})`}
-              value={code}
-              onChange={(e) => setCode(e.target.value)}
-              className="rounded-lg border border-slate-300 px-3 py-2 text-xs"
-            />
-            <input
-              type="text"
-              required
-              placeholder="Contact / Display Name *"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              className="rounded-lg border border-slate-300 px-3 py-2 text-xs"
-            />
-            <input
-              type="text"
-              placeholder="Registered Business Name"
-              value={businessName}
-              onChange={(e) => setBusinessName(e.target.value)}
-              className="rounded-lg border border-slate-300 px-3 py-2 text-xs"
-            />
-            <select
-              value={partyCategory}
-              onChange={(e) => setPartyCategory(e.target.value)}
-              className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
-            >
-              {categories.map((c) => (
-                <option key={c} value={c}>
-                  {c}
-                </option>
-              ))}
-            </select>
-            <input
-              type="text"
-              placeholder="Phone Number"
-              value={phone}
-              onChange={(e) => setPhone(e.target.value)}
-              className="rounded-lg border border-slate-300 px-3 py-2 text-xs"
-            />
-            <input
-              type="email"
-              placeholder="Email Address"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              className="rounded-lg border border-slate-300 px-3 py-2 text-xs"
-            />
-            <input
-              type="text"
-              placeholder="GSTIN (Optional)"
-              value={gstin}
-              onChange={(e) => setGstin(e.target.value)}
-              className="rounded-lg border border-slate-300 px-3 py-2 text-xs"
-            />
-            <input
-              type="text"
-              placeholder="PAN (Optional)"
-              value={pan}
-              onChange={(e) => setPan(e.target.value)}
-              className="rounded-lg border border-slate-300 px-3 py-2 text-xs"
-            />
-            <label className="block space-y-1">
-              <span className="text-[11px] font-medium text-slate-600">
-                {type === "supplier" ? "Supplier Credit Limit (₹)" : "Credit Limit (₹)"}
-              </span>
+
+          {type === "supplier" ? (
+            /* Streamlined Supplier Form */
+            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+              <label className="block space-y-1">
+                <span className="text-xs font-semibold text-slate-700">
+                  Supplier Name *
+                </span>
+                <input
+                  type="text"
+                  required
+                  placeholder="e.g. Balaji Quarry & Stone"
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
+                />
+              </label>
+
+              <label className="block space-y-1">
+                <span className="text-xs font-semibold text-slate-700">
+                  Supplier Type *
+                </span>
+                <select
+                  value={partyCategory}
+                  onChange={(e) => setPartyCategory(e.target.value)}
+                  className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs"
+                >
+                  {SUPPLIER_CATEGORIES.map((c) => (
+                    <option key={c.value} value={c.value}>
+                      {c.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <label className="block space-y-1">
+                <span className="text-xs font-semibold text-slate-700">
+                  Phone Number
+                </span>
+                <input
+                  type="text"
+                  placeholder="e.g. 9876543210"
+                  value={phone}
+                  onChange={(e) => setPhone(e.target.value)}
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
+                />
+              </label>
+
+              <label className="block space-y-1">
+                <span className="text-xs font-semibold text-slate-700">
+                  Location / Address
+                </span>
+                <input
+                  type="text"
+                  placeholder="e.g. Quarry Road, Sector 4"
+                  value={billingAddress}
+                  onChange={(e) => setBillingAddress(e.target.value)}
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
+                />
+              </label>
+
+              <label className="block space-y-1">
+                <span className="text-xs font-semibold text-slate-700">
+                  Opening Balance (₹)
+                </span>
+                <input
+                  type="number"
+                  step="0.01"
+                  placeholder="Opening payable balance (default 0)"
+                  value={openingBalance}
+                  onChange={(e) => setOpeningBalance(e.target.value)}
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
+                />
+              </label>
+
+              <label className="block space-y-1">
+                <span className="text-xs font-semibold text-slate-700">
+                  GSTIN (Optional)
+                </span>
+                <input
+                  type="text"
+                  placeholder="GSTIN if registered"
+                  value={gstin}
+                  onChange={(e) => setGstin(e.target.value)}
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
+                />
+              </label>
+            </div>
+          ) : (
+            /* Customer Form */
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4 items-end">
               <input
-                type="number"
-                step="0.01"
-                placeholder="Credit Limit (₹) — default 0"
-                value={creditLimit}
-                onChange={(e) => setCreditLimit(e.target.value)}
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
+                type="text"
+                required
+                placeholder="Customer Code (e.g. CUST-003)"
+                value={code}
+                onChange={(e) => setCode(e.target.value)}
+                className="rounded-lg border border-slate-300 px-3 py-2 text-xs"
               />
-            </label>
-            <label className="block space-y-1">
-              <span className="text-[11px] font-medium text-slate-600">
-                Payment Terms (Days)
-              </span>
               <input
-                type="number"
-                min={0}
-                placeholder="Payment Terms (Days) — default 15"
-                value={paymentTermsDays}
-                onChange={(e) => setPaymentTermsDays(e.target.value)}
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
+                type="text"
+                required
+                placeholder="Contact / Display Name *"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                className="rounded-lg border border-slate-300 px-3 py-2 text-xs"
               />
-            </label>
-            <label className="block space-y-1">
-              <span className="text-[11px] font-medium text-slate-600">
-                Opening Balance (₹)
-              </span>
               <input
-                type="number"
-                step="0.01"
-                placeholder="Opening Balance (₹) — default 0"
-                value={openingBalance}
-                onChange={(e) => setOpeningBalance(e.target.value)}
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
+                type="text"
+                placeholder="Registered Business Name"
+                value={businessName}
+                onChange={(e) => setBusinessName(e.target.value)}
+                className="rounded-lg border border-slate-300 px-3 py-2 text-xs"
               />
-            </label>
-            {type === "customer" && (
+              <select
+                value={partyCategory}
+                onChange={(e) => setPartyCategory(e.target.value)}
+                className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
+              >
+                {CUSTOMER_CATEGORIES.map((c) => (
+                  <option key={c} value={c}>
+                    {c}
+                  </option>
+                ))}
+              </select>
+              <input
+                type="text"
+                placeholder="Phone Number"
+                value={phone}
+                onChange={(e) => setPhone(e.target.value)}
+                className="rounded-lg border border-slate-300 px-3 py-2 text-xs"
+              />
+              <input
+                type="email"
+                placeholder="Email Address"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                className="rounded-lg border border-slate-300 px-3 py-2 text-xs"
+              />
+              <input
+                type="text"
+                placeholder="GSTIN (Optional)"
+                value={gstin}
+                onChange={(e) => setGstin(e.target.value)}
+                className="rounded-lg border border-slate-300 px-3 py-2 text-xs"
+              />
+              <input
+                type="text"
+                placeholder="PAN (Optional)"
+                value={pan}
+                onChange={(e) => setPan(e.target.value)}
+                className="rounded-lg border border-slate-300 px-3 py-2 text-xs"
+              />
+              <label className="block space-y-1">
+                <span className="text-[11px] font-medium text-slate-600">
+                  Credit Limit (₹)
+                </span>
+                <input
+                  type="number"
+                  step="0.01"
+                  placeholder="Credit Limit (₹) — default 0"
+                  value={creditLimit}
+                  onChange={(e) => setCreditLimit(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
+                />
+              </label>
+              <label className="block space-y-1">
+                <span className="text-[11px] font-medium text-slate-600">
+                  Payment Terms (Days)
+                </span>
+                <input
+                  type="number"
+                  min={0}
+                  placeholder="Payment Terms (Days) — default 15"
+                  value={paymentTermsDays}
+                  onChange={(e) => setPaymentTermsDays(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
+                />
+              </label>
+              <label className="block space-y-1">
+                <span className="text-[11px] font-medium text-slate-600">
+                  Opening Balance (₹)
+                </span>
+                <input
+                  type="number"
+                  step="0.01"
+                  placeholder="Opening Balance (₹) — default 0"
+                  value={openingBalance}
+                  onChange={(e) => setOpeningBalance(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
+                />
+              </label>
               <input
                 type="text"
                 placeholder="Assigned Salesperson"
@@ -338,16 +462,17 @@ export function CrusherPartiesView({
                 onChange={(e) => setSalespersonName(e.target.value)}
                 className="rounded-lg border border-slate-300 px-3 py-2 text-xs"
               />
-            )}
-            <input
-              type="text"
-              placeholder="Billing Address"
-              value={billingAddress}
-              onChange={(e) => setBillingAddress(e.target.value)}
-              className="rounded-lg border border-slate-300 px-3 py-2 text-xs sm:col-span-2 lg:col-span-4"
-            />
-          </div>
-          <div className="flex justify-end">
+              <input
+                type="text"
+                placeholder="Billing Address"
+                value={billingAddress}
+                onChange={(e) => setBillingAddress(e.target.value)}
+                className="rounded-lg border border-slate-300 px-3 py-2 text-xs sm:col-span-2 lg:col-span-4"
+              />
+            </div>
+          )}
+
+          <div className="flex justify-end border-t border-slate-100 pt-3">
             <button
               type="submit"
               disabled={createParty.isPending}
@@ -369,11 +494,17 @@ export function CrusherPartiesView({
             <table className="w-full text-left text-xs">
               <thead className="border-b border-slate-200 bg-slate-50 text-slate-500">
                 <tr>
-                  <th className="px-4 py-3">Code &amp; Name</th>
-                  <th className="px-4 py-3">Category</th>
-                  <th className="px-4 py-3">Contact &amp; GSTIN</th>
-                  <th className="px-4 py-3 text-right">Credit Limit</th>
-                  <th className="px-4 py-3 text-right">Terms</th>
+                  <th className="px-4 py-3">{label} Name</th>
+                  <th className="px-4 py-3">Type</th>
+                  <th className="px-4 py-3">Phone &amp; Location</th>
+                  {type === "supplier" ? (
+                    <th className="px-4 py-3 text-right">Opening Balance</th>
+                  ) : (
+                    <>
+                      <th className="px-4 py-3 text-right">Credit Limit</th>
+                      <th className="px-4 py-3 text-right">Terms</th>
+                    </>
+                  )}
                   <th className="px-4 py-3 text-right">Status</th>
                 </tr>
               </thead>
@@ -381,30 +512,37 @@ export function CrusherPartiesView({
                 {filtered.map((p) => (
                   <tr key={p.id} className="hover:bg-slate-50/60">
                     <td className="px-4 py-3">
-                      <p className="font-semibold text-slate-900">
-                        {p.code} — {p.name}
+                      <p className="font-semibold text-slate-900">{p.name}</p>
+                      <p className="font-mono text-[10px] text-slate-400">
+                        {p.code}
+                        {p.gstin ? ` · GSTIN: ${p.gstin}` : ""}
                       </p>
-                      {p.businessName && (
-                        <p className="text-[11px] text-slate-500">{p.businessName}</p>
-                      )}
                     </td>
                     <td className="px-4 py-3">
                       <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-medium text-slate-700">
-                        {p.partyCategory}
+                        {formatCategoryLabel(p.partyCategory)}
                       </span>
                     </td>
                     <td className="px-4 py-3 text-slate-600">
-                      <p>{p.phone || "No phone"}</p>
-                      <p className="font-mono text-[11px] text-slate-400">
-                        {p.gstin || "No GSTIN"}
+                      <p>{p.phone || "—"}</p>
+                      <p className="text-[11px] text-slate-400">
+                        {p.billingAddress || "—"}
                       </p>
                     </td>
-                    <td className="px-4 py-3 text-right font-mono font-semibold text-slate-900">
-                      ₹{Number(p.creditLimit).toLocaleString("en-IN")}
-                    </td>
-                    <td className="px-4 py-3 text-right text-slate-600">
-                      {p.paymentTermsDays} days
-                    </td>
+                    {type === "supplier" ? (
+                      <td className="px-4 py-3 text-right font-mono font-semibold text-slate-900">
+                        ₹{Number(p.openingBalance).toLocaleString("en-IN")}
+                      </td>
+                    ) : (
+                      <>
+                        <td className="px-4 py-3 text-right font-mono font-semibold text-slate-900">
+                          ₹{Number(p.creditLimit).toLocaleString("en-IN")}
+                        </td>
+                        <td className="px-4 py-3 text-right text-slate-600">
+                          {p.paymentTermsDays} days
+                        </td>
+                      </>
+                    )}
                     <td className="px-4 py-3 text-right">
                       {canManage ? (
                         <button

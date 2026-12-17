@@ -142,6 +142,7 @@ function PurchasePaymentsContent({
       setInvSubtotal("");
       setShowAddInv(false);
       queryClient.invalidateQueries({ queryKey: ["sourcing"] });
+      queryClient.invalidateQueries({ queryKey: ["crusher-executive-dash"] });
     },
     onError: (err) =>
       setErrorMsg(err instanceof Error ? err.message : "Failed to save invoice"),
@@ -169,6 +170,7 @@ function PurchasePaymentsContent({
       setPayInvoiceId("");
       setShowAddPay(false);
       queryClient.invalidateQueries({ queryKey: ["sourcing"] });
+      queryClient.invalidateQueries({ queryKey: ["crusher-executive-dash"] });
     },
     onError: (err) =>
       setErrorMsg(err instanceof Error ? err.message : "Failed to record payment"),
@@ -192,6 +194,7 @@ function PurchasePaymentsContent({
       setRetReason("");
       setShowAddReturn(false);
       queryClient.invalidateQueries({ queryKey: ["sourcing"] });
+      queryClient.invalidateQueries({ queryKey: ["crusher-executive-dash"] });
     },
     onError: (err) =>
       setErrorMsg(err instanceof Error ? err.message : "Failed to post return"),

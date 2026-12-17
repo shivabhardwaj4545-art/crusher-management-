@@ -1,8 +1,8 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Calendar, MapPin, Plus } from "lucide-react";
+import { CheckCircle2, History, MapPin, Plus } from "lucide-react";
 import {
   CrusherShell,
   hasCrusherPermission,
@@ -14,21 +14,9 @@ interface SourceRow {
   code: string;
   name: string;
   location: string | null;
-  address: string | null;
   ownershipType: string;
-  landownerName: string | null;
-  landownerContact: string | null;
-  miningPermitNo: string | null;
-  leaseAgreementRef: string | null;
-  approvedLimitQty: string | null;
   extractedToDate: string;
-  permitValidFrom: string | null;
-  permitValidUntil: string | null;
-  royaltyRatePerUnit: string;
-  royaltyUnitCode: string | null;
-  notes: string | null;
   isActive: boolean;
-  crusherPlant: { id: string; code: string; name: string } | null;
   materials: Array<{
     material: { id: string; code: string; name: string; unit: { code: string } };
   }>;
@@ -45,28 +33,57 @@ interface MaterialRow {
   code: string;
   name: string;
   classification: string;
+  unit: { code: string };
 }
 
-function SourcesContent({ canManage }: { canManage: boolean }) {
+interface WarehouseRow {
+  id: string;
+  code: string;
+  name: string;
+  warehouseType?: string;
+}
+
+interface OwnSourceLog {
+  id: string;
+  referenceNo: string;
+  sourcingMode: string;
+  purchaseDate: string;
+  status: string;
+  source: { id: string; code: string; name: string } | null;
+  items: Array<{
+    id: string;
+    unitCode: string;
+    orderedQty: string;
+    receivedQty: string;
+    material: { id: string; name: string } | null;
+  }>;
+}
+
+function ownershipLabel(t: string): string {
+  if (t === "OWNED") return "Company Owned";
+  if (t === "LEASED") return "Leased Land";
+  if (t === "GOVT_PERMIT") return "Govt Permit";
+  return t;
+}
+
+function SourcesContent({
+  canManage,
+  canSourcing,
+}: {
+  canManage: boolean;
+  canSourcing: boolean;
+}) {
   const queryClient = useQueryClient();
-  const [showAdd, setShowAdd] = useState(false);
-  const [code, setCode] = useState("");
-  const [name, setName] = useState("");
-  const [crusherPlantId, setCrusherPlantId] = useState("");
-  const [location, setLocation] = useState("");
-  const [address, setAddress] = useState("");
+  const [selectedSourceId, setSelectedSourceId] = useState<string>("");
+  const [isNewMode, setIsNewMode] = useState(false);
+  const [newName, setNewName] = useState("");
+  const [materialId, setMaterialId] = useState("");
+  const [location, setLocation] = useState<string | null>(null);
   const [ownershipType, setOwnershipType] = useState("OWNED");
-  const [landownerName, setLandownerName] = useState("");
-  const [landownerContact, setLandownerContact] = useState("");
-  const [miningPermitNo, setMiningPermitNo] = useState("");
-  const [leaseAgreementRef, setLeaseAgreementRef] = useState("");
-  const [approvedLimitQty, setApprovedLimitQty] = useState("");
-  const [permitValidFrom, setPermitValidFrom] = useState("");
-  const [permitValidUntil, setPermitValidUntil] = useState("");
-  const [royaltyRatePerUnit, setRoyaltyRatePerUnit] = useState("0");
-  const [royaltyUnitCode, setRoyaltyUnitCode] = useState("MT");
-  const [selectedMaterialIds, setSelectedMaterialIds] = useState<string[]>([]);
+  const [quantitySourced, setQuantitySourced] = useState("");
+  const [showPastLogs, setShowPastLogs] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
   const { data: sources = [], isLoading } = useQuery<SourceRow[]>({
     queryKey: ["crusher-master", "sources"],
@@ -83,46 +100,209 @@ function SourcesContent({ canManage }: { canManage: boolean }) {
     queryFn: () => apiFetch<MaterialRow[]>("/api/v1/crusher-master/materials"),
   });
 
-  const createSource = useMutation({
-    mutationFn: () =>
-      apiFetch("/api/v1/crusher-master/sources", {
+  const { data: warehouses = [] } = useQuery<WarehouseRow[]>({
+    queryKey: ["warehouses"],
+    queryFn: () => apiFetch<WarehouseRow[]>("/api/v1/inventory/warehouses"),
+  });
+
+  const { data: sourcingOverview } = useQuery<{ records: OwnSourceLog[] }>({
+    queryKey: ["sourcing", "overview"],
+    queryFn: () => apiFetch<{ records: OwnSourceLog[] }>("/api/v1/sourcing/overview"),
+  });
+
+  const activeSources = useMemo(
+    () => sources.filter((s) => s.isActive),
+    [sources]
+  );
+
+  const productOptions = useMemo(
+    () =>
+      materials.filter(
+        (m) =>
+          m.classification === "RAW_MATERIAL" ||
+          m.classification === "FINISHED_GOOD"
+      ),
+    [materials]
+  );
+
+  const effectiveSource = useMemo(() => {
+    if (isNewMode) return undefined;
+    if (selectedSourceId) {
+      return activeSources.find((s) => s.id === selectedSourceId);
+    }
+    return activeSources[0];
+  }, [isNewMode, selectedSourceId, activeSources]);
+
+  const effectiveMaterial = useMemo(
+    () =>
+      productOptions.find((m) => m.id === materialId) ?? productOptions[0],
+    [productOptions, materialId]
+  );
+
+  const displayLocation =
+    location !== null ? location : effectiveSource?.location ?? "";
+  const displayOwnership =
+    effectiveSource && !isNewMode
+      ? effectiveSource.ownershipType
+      : ownershipType;
+
+  const ownSourceLogs = useMemo(
+    () =>
+      (sourcingOverview?.records ?? []).filter(
+        (r) => r.sourcingMode === "OWN_SOURCE"
+      ),
+    [sourcingOverview?.records]
+  );
+
+  const handleSelectSource = (val: string) => {
+    if (val === "__NEW__") {
+      setIsNewMode(true);
+      setSelectedSourceId("");
+      setNewName("");
+      setLocation("");
+      setOwnershipType("OWNED");
+    } else {
+      setIsNewMode(false);
+      setSelectedSourceId(val);
+      const found = activeSources.find((s) => s.id === val);
+      setLocation(found?.location ?? "");
+      if (found?.ownershipType) setOwnershipType(found.ownershipType);
+      if (found?.materials?.[0]?.material.id) {
+        setMaterialId(found.materials[0].material.id);
+      }
+    }
+  };
+
+  const saveSourcing = useMutation({
+    mutationFn: async () => {
+      const mat = effectiveMaterial;
+      if (!mat) throw new Error("Please select a product sourced.");
+
+      const qty = Number(quantitySourced);
+      if (!Number.isFinite(qty) || qty <= 0) {
+        throw new Error("Please enter a valid quantity sourced (> 0).");
+      }
+
+      const targetWh =
+        mat.classification === "FINISHED_GOOD"
+          ? warehouses.find((w) => w.warehouseType === "FINISHED_YARD") ??
+            warehouses[0]
+          : warehouses.find((w) => w.warehouseType === "RAW_YARD") ??
+            warehouses[0];
+
+      if (!targetWh) {
+        throw new Error("No receiving warehouse configured.");
+      }
+
+      let targetSource = effectiveSource;
+
+      // If in New Source mode, check if a source with the same name already exists
+      if (!targetSource) {
+        const trimmedName = newName.trim();
+        if (!trimmedName) {
+          throw new Error("Please enter a source name.");
+        }
+        const matchedByName = activeSources.find(
+          (s) => s.name.trim().toLowerCase() === trimmedName.toLowerCase()
+        );
+        if (matchedByName) {
+          targetSource = matchedByName;
+        } else {
+          if (!canManage) {
+            throw new Error("You do not have permission to create a new source.");
+          }
+          const slug = trimmedName
+            .toUpperCase()
+            .replace(/[^A-Z0-9]+/g, "-")
+            .replace(/^-|-$/g, "")
+            .slice(0, 8);
+          const created = await apiFetch<SourceRow>("/api/v1/crusher-master/sources", {
+            method: "POST",
+            body: JSON.stringify({
+              crusherPlantId: plants[0]?.id || undefined,
+              code: `SRC-${slug || "QUARRY"}-${Date.now().toString().slice(-4)}`,
+              name: trimmedName,
+              location: displayLocation.trim() || undefined,
+              ownershipType,
+              royaltyUnitCode: mat.unit.code,
+              materialIds: [mat.id],
+            }),
+          });
+          targetSource = created;
+        }
+      } else {
+        // Ensure selected material & edited location are linked to the existing source
+        const existingMatIds = (targetSource.materials ?? []).map(
+          (m) => m.material.id
+        );
+        const needsMatLink = !existingMatIds.includes(mat.id);
+        const nextLoc = displayLocation.trim();
+        const needsLocUpdate =
+          nextLoc !== "" && nextLoc !== (targetSource.location ?? "");
+
+        if (canManage && (needsMatLink || needsLocUpdate)) {
+          await apiFetch(`/api/v1/crusher-master/sources/${targetSource.id}`, {
+            method: "PATCH",
+            body: JSON.stringify({
+              ...(needsLocUpdate ? { location: nextLoc } : {}),
+              ...(needsMatLink
+                ? { materialIds: [...existingMatIds, mat.id] }
+                : {}),
+            }),
+          });
+        }
+      }
+
+      if (!canSourcing) {
+        throw new Error("You do not have permission to record sourced material.");
+      }
+
+      // Record OWN_SOURCE entry so extractedToDate adds up & inventory updates
+      await apiFetch("/api/v1/sourcing/records", {
         method: "POST",
         body: JSON.stringify({
-          crusherPlantId: crusherPlantId || plants[0]?.id || undefined,
-          code,
-          name,
-          location: location || undefined,
-          address: address || undefined,
-          ownershipType,
-          landownerName: landownerName || undefined,
-          landownerContact: landownerContact || undefined,
-          miningPermitNo: miningPermitNo || undefined,
-          leaseAgreementRef: leaseAgreementRef || undefined,
-          approvedLimitQty: approvedLimitQty || undefined,
-          permitValidFrom: permitValidFrom || undefined,
-          permitValidUntil: permitValidUntil || undefined,
-          royaltyRatePerUnit,
-          royaltyUnitCode: royaltyUnitCode || undefined,
-          materialIds: selectedMaterialIds,
+          crusherPlantId: plants[0]?.id || undefined,
+          sourcingMode: "OWN_SOURCE",
+          procurementType: "RAW_STONE",
+          sourceId: targetSource.id,
+          warehouseId: targetWh.id,
+          purchaseDate: new Date().toISOString().slice(0, 10),
+          sourceLocation: displayLocation.trim() || targetSource.location || undefined,
+          receiveImmediately: true,
+          idempotencyKey: `own-src-${Date.now()}`,
+          items: [
+            {
+              materialId: mat.id,
+              itemDescription: mat.name,
+              unitCode: mat.unit.code,
+              orderedQty: String(qty),
+              receivedQty: String(qty),
+              unitRate: "0",
+              isStockTracked: true,
+            },
+          ],
         }),
-      }),
-    onSuccess: () => {
-      setErrorMsg(null);
-      setCode("");
-      setName("");
-      setLocation("");
-      setAddress("");
-      setLandownerName("");
-      setLandownerContact("");
-      setMiningPermitNo("");
-      setLeaseAgreementRef("");
-      setApprovedLimitQty("");
-      setSelectedMaterialIds([]);
-      setShowAdd(false);
-      queryClient.invalidateQueries({ queryKey: ["crusher-master"] });
+      });
+
+      return { sourceName: targetSource.name, qty, unit: mat.unit.code, matName: mat.name };
     },
-    onError: (err) =>
-      setErrorMsg(err instanceof Error ? err.message : "Failed to save source"),
+    onSuccess: (res) => {
+      setErrorMsg(null);
+      setSuccessMsg(
+        `Added ${res.qty} ${res.unit} of ${res.matName} to "${res.sourceName}" and updated inventory.`
+      );
+      setQuantitySourced("");
+      setIsNewMode(false);
+      setNewName("");
+      setLocation(null);
+      queryClient.invalidateQueries({ queryKey: ["crusher-master"] });
+      queryClient.invalidateQueries({ queryKey: ["sourcing"] });
+      queryClient.invalidateQueries({ queryKey: ["inventory"] });
+    },
+    onError: (err) => {
+      setSuccessMsg(null);
+      setErrorMsg(err instanceof Error ? err.message : "Failed to save sourced material");
+    },
   });
 
   const toggleActive = useMutation({
@@ -136,10 +316,11 @@ function SourcesContent({ canManage }: { canManage: boolean }) {
     },
   });
 
-  const rawMaterials = materials.filter((m) => m.classification === "RAW_MATERIAL");
+  const canSubmit = canManage || canSourcing;
 
   return (
     <div className="space-y-5">
+      {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
         <div className="flex items-center gap-3">
           <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-50 text-emerald-700">
@@ -147,331 +328,329 @@ function SourcesContent({ canManage }: { canManage: boolean }) {
           </div>
           <div>
             <h1 className="text-base font-bold text-slate-900">
-              Own Material Source Master ({sources.length})
+              Own Source Master ({sources.length})
             </h1>
             <p className="text-xs text-slate-500">
-              Manage company-owned quarries, leased riverbeds, mining permits,
-              approved extraction limits, and royalty rates.
+              Log material sourced from your quarries/leases and add quantities to existing sources.
             </p>
           </div>
         </div>
 
-        {canManage && (
+        <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
-            onClick={() => setShowAdd((v) => !v)}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-teal-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-teal-600"
+            onClick={() => setShowPastLogs((v) => !v)}
+            className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold transition ${
+              showPastLogs
+                ? "bg-slate-900 text-white"
+                : "border border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
+            }`}
           >
-            <Plus className="h-4 w-4" />
-            Add Material Source
+            <History className="h-4 w-4" />
+            Past Sourced Entries ({ownSourceLogs.length})
           </button>
-        )}
+          {canManage && !isNewMode && (
+            <button
+              type="button"
+              onClick={() => handleSelectSource("__NEW__")}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-teal-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-teal-600"
+            >
+              <Plus className="h-4 w-4" />
+              New Source
+            </button>
+          )}
+        </div>
       </div>
 
-      {showAdd && canManage && (
+      {successMsg && (
+        <div className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-semibold text-emerald-800">
+          <CheckCircle2 className="h-4 w-4 text-emerald-600" />
+          {successMsg}
+        </div>
+      )}
+
+      {/* Simple 5-Field Entry Form */}
+      {canSubmit && !showPastLogs && (
         <form
           onSubmit={(e) => {
             e.preventDefault();
-            createSource.mutate();
+            saveSourcing.mutate();
           }}
-          className="rounded-2xl border border-teal-200 bg-white p-5 shadow-xs space-y-4"
+          className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs space-y-4"
         >
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between border-b border-slate-100 pb-3">
             <h2 className="text-sm font-bold text-slate-900">
-              Register Own / Leased Material Source
+              {isNewMode || activeSources.length === 0
+                ? "Add New Source & Log Material"
+                : "Log Material Sourced (Adds to Existing Source)"}
             </h2>
-            <button
-              type="button"
-              onClick={() => setShowAdd(false)}
-              className="text-xs text-slate-500 hover:text-slate-800"
-            >
-              Cancel
-            </button>
+            {isNewMode && activeSources.length > 0 && (
+              <button
+                type="button"
+                onClick={() => handleSelectSource(activeSources[0].id)}
+                className="text-xs font-semibold text-teal-700 hover:underline"
+              >
+                Use Existing Source
+              </button>
+            )}
           </div>
+
           {errorMsg && (
             <p className="rounded-lg bg-rose-50 px-3 py-2 text-xs text-rose-700">
               {errorMsg}
             </p>
           )}
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-            <input
-              type="text"
-              required
-              placeholder="Source Code (e.g. SRC-003) *"
-              value={code}
-              onChange={(e) => setCode(e.target.value)}
-              className="rounded-lg border border-slate-300 px-3 py-2 text-xs"
-            />
-            <input
-              type="text"
-              required
-              placeholder="Source Name *"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              className="rounded-lg border border-slate-300 px-3 py-2 text-xs"
-            />
-            <select
-              value={ownershipType}
-              onChange={(e) => setOwnershipType(e.target.value)}
-              className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
-            >
-              <option value="OWNED">Company Owned</option>
-              <option value="LEASED">Leased Land</option>
-              <option value="GOVT_PERMIT">Govt Permit Block</option>
-            </select>
-            <select
-              value={crusherPlantId || plants[0]?.id || ""}
-              onChange={(e) => setCrusherPlantId(e.target.value)}
-              className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
-            >
-              {plants.map((pl) => (
-                <option key={pl.id} value={pl.id}>
-                  Plant: {pl.code} — {pl.name}
-                </option>
-              ))}
-            </select>
-            <input
-              type="text"
-              placeholder="Geographic Location"
-              value={location}
-              onChange={(e) => setLocation(e.target.value)}
-              className="rounded-lg border border-slate-300 px-3 py-2 text-xs"
-            />
-            <input
-              type="text"
-              placeholder="Landowner Name"
-              value={landownerName}
-              onChange={(e) => setLandownerName(e.target.value)}
-              className="rounded-lg border border-slate-300 px-3 py-2 text-xs"
-            />
-            <input
-              type="text"
-              placeholder="Landowner Contact"
-              value={landownerContact}
-              onChange={(e) => setLandownerContact(e.target.value)}
-              className="rounded-lg border border-slate-300 px-3 py-2 text-xs"
-            />
-            <input
-              type="text"
-              placeholder="Mining Permit #"
-              value={miningPermitNo}
-              onChange={(e) => setMiningPermitNo(e.target.value)}
-              className="rounded-lg border border-slate-300 px-3 py-2 text-xs"
-            />
-            <input
-              type="text"
-              placeholder="Lease Agreement Ref"
-              value={leaseAgreementRef}
-              onChange={(e) => setLeaseAgreementRef(e.target.value)}
-              className="rounded-lg border border-slate-300 px-3 py-2 text-xs"
-            />
-            <input
-              type="number"
-              step="0.01"
-              placeholder="Approved Limit Qty (Optional)"
-              value={approvedLimitQty}
-              onChange={(e) => setApprovedLimitQty(e.target.value)}
-              className="rounded-lg border border-slate-300 px-3 py-2 text-xs"
-            />
-            <input
-              type="number"
-              step="0.01"
-              placeholder="Royalty Rate / Unit (₹)"
-              value={royaltyRatePerUnit}
-              onChange={(e) => setRoyaltyRatePerUnit(e.target.value)}
-              className="rounded-lg border border-slate-300 px-3 py-2 text-xs"
-            />
-            <input
-              type="text"
-              placeholder="Royalty Unit (e.g. MT)"
-              value={royaltyUnitCode}
-              onChange={(e) => setRoyaltyUnitCode(e.target.value)}
-              className="rounded-lg border border-slate-300 px-3 py-2 text-xs"
-            />
-            <div>
-              <label className="mb-1 block text-[11px] text-slate-500">
-                Permit Valid From
-              </label>
+
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            {/* 1. Source Name */}
+            <label className="block space-y-1.5">
+              <span className="text-xs font-semibold text-slate-700">
+                Source Name *
+              </span>
+              {isNewMode || activeSources.length === 0 ? (
+                <input
+                  type="text"
+                  required
+                  placeholder="Enter source name (e.g. Hillock Quarry)"
+                  value={newName}
+                  onChange={(e) => setNewName(e.target.value)}
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-xs"
+                />
+              ) : (
+                <select
+                  value={effectiveSource?.id ?? ""}
+                  onChange={(e) => handleSelectSource(e.target.value)}
+                  className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-xs"
+                >
+                  {activeSources.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.name} ({Number(s.extractedToDate).toLocaleString("en-IN")} sourced)
+                    </option>
+                  ))}
+                  {canManage && (
+                    <option value="__NEW__">+ Add New Source</option>
+                  )}
+                </select>
+              )}
+            </label>
+
+            {/* 2. Product Sourced */}
+            <label className="block space-y-1.5">
+              <span className="text-xs font-semibold text-slate-700">
+                Product Sourced *
+              </span>
+              <select
+                required
+                value={effectiveMaterial?.id ?? ""}
+                onChange={(e) => setMaterialId(e.target.value)}
+                className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-xs"
+              >
+                {productOptions.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.name} ({m.unit.code})
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            {/* 3. Location */}
+            <label className="block space-y-1.5">
+              <span className="text-xs font-semibold text-slate-700">
+                Location
+              </span>
               <input
-                type="date"
-                value={permitValidFrom}
-                onChange={(e) => setPermitValidFrom(e.target.value)}
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
+                type="text"
+                placeholder="e.g. Sector 9 Ridge / Riverbank"
+                value={displayLocation}
+                onChange={(e) => setLocation(e.target.value)}
+                className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-xs"
               />
-            </div>
-            <div>
-              <label className="mb-1 block text-[11px] text-slate-500">
-                Permit Valid Until
-              </label>
+            </label>
+
+            {/* 4. Ownership Type */}
+            <label className="block space-y-1.5">
+              <span className="text-xs font-semibold text-slate-700">
+                Ownership Type *
+              </span>
+              <select
+                value={displayOwnership}
+                disabled={Boolean(effectiveSource) && !isNewMode}
+                onChange={(e) => setOwnershipType(e.target.value)}
+                className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-xs disabled:bg-slate-50 disabled:text-slate-600"
+              >
+                <option value="OWNED">Company Owned</option>
+                <option value="LEASED">Leased Land</option>
+                <option value="GOVT_PERMIT">Govt Permit</option>
+              </select>
+            </label>
+
+            {/* 5. Quantity Sourced */}
+            <label className="block space-y-1.5">
+              <span className="text-xs font-semibold text-slate-700">
+                Quantity Sourced ({effectiveMaterial?.unit.code ?? "MT"}) *
+              </span>
               <input
-                type="date"
-                value={permitValidUntil}
-                onChange={(e) => setPermitValidUntil(e.target.value)}
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
+                type="number"
+                step="0.01"
+                min="0.01"
+                required
+                placeholder={`Enter quantity in ${effectiveMaterial?.unit.code ?? "MT"}`}
+                value={quantitySourced}
+                onChange={(e) => setQuantitySourced(e.target.value)}
+                className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-xs"
               />
-            </div>
-            <input
-              type="text"
-              placeholder="Full Address"
-              value={address}
-              onChange={(e) => setAddress(e.target.value)}
-              className="rounded-lg border border-slate-300 px-3 py-2 text-xs sm:col-span-2"
-            />
+            </label>
           </div>
 
-          {rawMaterials.length > 0 && (
-            <div>
-              <p className="mb-2 text-xs font-semibold text-slate-700">
-                Available Raw Materials at this Source
-              </p>
-              <div className="flex flex-wrap gap-2">
-                {rawMaterials.map((m) => {
-                  const checked = selectedMaterialIds.includes(m.id);
-                  return (
-                    <label
-                      key={m.id}
-                      className={`inline-flex cursor-pointer items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs ${
-                        checked
-                          ? "border-teal-500 bg-teal-50 text-teal-800"
-                          : "border-slate-200 bg-slate-50 text-slate-700"
-                      }`}
-                    >
-                      <input
-                        type="checkbox"
-                        checked={checked}
-                        onChange={() =>
-                          setSelectedMaterialIds((prev) =>
-                            prev.includes(m.id)
-                              ? prev.filter((x) => x !== m.id)
-                              : [...prev, m.id]
-                          )
-                        }
-                      />
-                      {m.code} — {m.name}
-                    </label>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-
-          <div className="flex justify-end">
+          <div className="flex items-center justify-end border-t border-slate-100 pt-4">
             <button
               type="submit"
-              disabled={createSource.isPending}
-              className="rounded-xl bg-teal-700 px-5 py-2 text-xs font-semibold text-white hover:bg-teal-600 disabled:opacity-50"
+              disabled={saveSourcing.isPending}
+              className="rounded-xl bg-teal-700 px-6 py-2.5 text-xs font-semibold text-white hover:bg-teal-600 disabled:opacity-50"
             >
-              {createSource.isPending ? "Saving..." : "Save Material Source"}
+              {saveSourcing.isPending ? "Saving..." : "Add Sourced Material"}
             </button>
           </div>
         </form>
       )}
 
-      {isLoading ? (
-        <p className="text-xs text-slate-500">Loading material sources...</p>
-      ) : sources.length === 0 ? (
-        <div className="rounded-2xl border border-slate-200 bg-white p-6 text-xs text-slate-500">
-          No own material sources configured yet.
+      {/* Past Sourced Entries Table (toggleable) */}
+      {showPastLogs ? (
+        <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs">
+          {ownSourceLogs.length === 0 ? (
+            <p className="p-6 text-xs text-slate-500">
+              No own-source entries recorded yet.
+            </p>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="border-b border-slate-200 bg-slate-50 text-slate-500">
+                  <tr>
+                    <th className="px-4 py-3">Date</th>
+                    <th className="px-4 py-3">Source Name</th>
+                    <th className="px-4 py-3">Product Sourced</th>
+                    <th className="px-4 py-3 text-right">Quantity</th>
+                    <th className="px-4 py-3 text-right">Status</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {ownSourceLogs.map((r) => {
+                    const item = r.items[0];
+                    const qty = item
+                      ? Number(
+                          r.status === "RECEIVED"
+                            ? item.receivedQty
+                            : item.orderedQty
+                        )
+                      : 0;
+                    return (
+                      <tr key={r.id} className="hover:bg-slate-50/60">
+                        <td className="px-4 py-3">
+                          <p className="font-medium text-slate-900">
+                            {r.purchaseDate.slice(0, 10)}
+                          </p>
+                          <p className="font-mono text-[10px] text-slate-400">
+                            {r.referenceNo}
+                          </p>
+                        </td>
+                        <td className="px-4 py-3 font-semibold text-slate-800">
+                          {r.source?.name ?? "—"}
+                        </td>
+                        <td className="px-4 py-3 text-slate-700">
+                          {item?.material?.name ?? "—"}
+                        </td>
+                        <td className="px-4 py-3 text-right font-mono font-semibold text-slate-900">
+                          {qty.toLocaleString("en-IN")} {item?.unitCode ?? ""}
+                        </td>
+                        <td className="px-4 py-3 text-right">
+                          <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700">
+                            {r.status}
+                          </span>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
         </div>
       ) : (
-        <div className="grid gap-4 md:grid-cols-2">
-          {sources.map((s) => (
-            <div
-              key={s.id}
-              className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs space-y-3"
-            >
-              <div className="flex items-start justify-between gap-2">
-                <div>
-                  <span className="font-mono text-[11px] font-semibold text-slate-500">
-                    {s.code} · {s.ownershipType}
-                  </span>
-                  <h2 className="text-sm font-bold text-slate-900">{s.name}</h2>
-                  <p className="text-xs text-slate-500">
-                    {s.location || "No location"}
-                    {s.crusherPlant ? ` · Plant: ${s.crusherPlant.code}` : ""}
-                  </p>
-                </div>
-
-                {canManage ? (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      toggleActive.mutate({ id: s.id, isActive: !s.isActive })
-                    }
-                    className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
-                      s.isActive
-                        ? "bg-emerald-50 text-emerald-700"
-                        : "bg-rose-50 text-rose-700"
-                    }`}
-                  >
-                    {s.isActive ? "Active" : "Inactive"}
-                  </button>
-                ) : (
-                  <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-semibold text-slate-700">
-                    {s.isActive ? "Active" : "Inactive"}
-                  </span>
-                )}
-              </div>
-
-              <div className="grid grid-cols-2 gap-2 rounded-xl bg-slate-50 p-3 text-xs">
-                <div>
-                  <p className="text-[10px] font-semibold uppercase text-slate-400">
-                    Mining Permit
-                  </p>
-                  <p className="font-mono font-semibold text-slate-800">
-                    {s.miningPermitNo || "Not set"}
-                  </p>
-                </div>
-                <div>
-                  <p className="text-[10px] font-semibold uppercase text-slate-400">
-                    Royalty Rate
-                  </p>
-                  <p className="font-mono font-semibold text-slate-800">
-                    ₹{Number(s.royaltyRatePerUnit).toLocaleString("en-IN")} /{" "}
-                    {s.royaltyUnitCode || "unit"}
-                  </p>
-                </div>
-                <div>
-                  <p className="text-[10px] font-semibold uppercase text-slate-400">
-                    Permit Validity
-                  </p>
-                  <p className="inline-flex items-center gap-1 text-slate-700">
-                    <Calendar className="h-3 w-3 text-slate-400" />
-                    {s.permitValidUntil
-                      ? s.permitValidUntil.slice(0, 10)
-                      : "No expiry"}
-                  </p>
-                </div>
-                <div>
-                  <p className="text-[10px] font-semibold uppercase text-slate-400">
-                    Extraction Limit
-                  </p>
-                  <p className="font-mono text-slate-700">
-                    {Number(s.extractedToDate)} /{" "}
-                    {s.approvedLimitQty ? Number(s.approvedLimitQty) : "Unlimited"}
-                  </p>
-                </div>
-              </div>
-
-              {s.landownerName && (
-                <p className="text-xs text-slate-600">
-                  Landowner: <strong>{s.landownerName}</strong>{" "}
-                  {s.landownerContact ? `(${s.landownerContact})` : ""}
-                </p>
-              )}
-
-              <div className="flex flex-wrap gap-1.5">
-                {s.materials.map((item) => (
-                  <span
-                    key={item.material.id}
-                    className="rounded-lg border border-teal-200 bg-teal-50 px-2 py-0.5 text-[11px] font-medium text-teal-800"
-                  >
-                    {item.material.code} — {item.material.name}
-                  </span>
-                ))}
-              </div>
+        /* Existing Sources Summary Cards */
+        <div className="space-y-3">
+          <h2 className="text-xs font-bold uppercase tracking-wide text-slate-500">
+            Sources &amp; Cumulative Quantity Sourced
+          </h2>
+          {isLoading ? (
+            <p className="text-xs text-slate-500">Loading sources...</p>
+          ) : sources.length === 0 ? (
+            <div className="rounded-2xl border border-slate-200 bg-white p-6 text-xs text-slate-500">
+              No sources configured yet. Use the form above to add your first source.
             </div>
-          ))}
+          ) : (
+            <div className="grid gap-4 md:grid-cols-2">
+              {sources.map((s) => (
+                <div
+                  key={s.id}
+                  className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs space-y-3"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <span className="font-mono text-[11px] font-semibold text-slate-500">
+                        {ownershipLabel(s.ownershipType)}
+                      </span>
+                      <h3 className="text-sm font-bold text-slate-900">{s.name}</h3>
+                      <p className="text-xs text-slate-500">
+                        {s.location || "No location specified"}
+                      </p>
+                    </div>
+
+                    {canManage ? (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          toggleActive.mutate({ id: s.id, isActive: !s.isActive })
+                        }
+                        className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
+                          s.isActive
+                            ? "bg-emerald-50 text-emerald-700"
+                            : "bg-rose-50 text-rose-700"
+                        }`}
+                      >
+                        {s.isActive ? "Active" : "Inactive"}
+                      </button>
+                    ) : (
+                      <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-semibold text-slate-700">
+                        {s.isActive ? "Active" : "Inactive"}
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="flex items-center justify-between rounded-xl bg-slate-50 px-3.5 py-2.5 text-xs">
+                    <span className="font-medium text-slate-600">
+                      Total Material Sourced
+                    </span>
+                    <span className="font-mono text-sm font-bold text-emerald-700">
+                      {Number(s.extractedToDate).toLocaleString("en-IN")} MT
+                    </span>
+                  </div>
+
+                  {s.materials.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5">
+                      {s.materials.map((item) => (
+                        <span
+                          key={item.material.id}
+                          className="rounded-lg border border-teal-200 bg-teal-50 px-2 py-0.5 text-[11px] font-medium text-teal-800"
+                        >
+                          {item.material.name}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       )}
     </div>
@@ -484,6 +663,7 @@ export default function CrusherSourcesPage() {
       {(user) => (
         <SourcesContent
           canManage={hasCrusherPermission(user.permissions, "sources", "manage")}
+          canSourcing={hasCrusherPermission(user.permissions, "sourcing", "create")}
         />
       )}
     </CrusherShell>

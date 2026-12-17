@@ -94,11 +94,13 @@ describe("Crusher Phase 2: Sourcing, Trips, Invoices & Supplier Ledger", () => {
     });
     const sourcingCreate = vi.fn().mockResolvedValue({
       id: "src-rec-2",
+      referenceNo: "SRC-2",
       tripId: "trip-1",
       status: "RECEIVED",
       items: [],
       trip: { id: "trip-1" },
     });
+    const invoiceCreate = vi.fn().mockResolvedValue({ id: "pinv-2" });
 
     const prisma = {
       runInTenantTransaction: vi.fn(async (_orgId, fn) =>
@@ -106,6 +108,10 @@ describe("Crusher Phase 2: Sourcing, Trips, Invoices & Supplier Ledger", () => {
           businessParty: { findFirst: vi.fn().mockResolvedValue({ id: "sup-1" }) },
           vehicleTrip: { create: tripCreate },
           sourcingRecord: { create: sourcingCreate },
+          purchaseInvoice: {
+            findUnique: vi.fn().mockResolvedValue(null),
+            create: invoiceCreate,
+          },
           auditLog: { create: vi.fn().mockResolvedValue({}) },
         })
       ),

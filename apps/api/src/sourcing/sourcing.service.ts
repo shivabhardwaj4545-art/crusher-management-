@@ -524,11 +524,18 @@ export class SourcingService {
             });
           }
 
-          if (input.supplierInvoiceNo && input.supplierId) {
+          if (
+            input.supplierId &&
+            input.sourcingMode !== "OWN_SOURCE" &&
+            !input.isNonStockExpense &&
+            totalAcquisitionCost.gt(0)
+          ) {
+            const autoInvoiceNo =
+              input.supplierInvoiceNo?.trim() || `PINV-${record.referenceNo}`;
             await this.createSupplierInvoiceInTx(tx, organizationId, userId, {
               supplierId: input.supplierId,
               sourcingRecordId: record.id,
-              invoiceNumber: input.supplierInvoiceNo,
+              invoiceNumber: autoInvoiceNo,
               invoiceDate: input.purchaseDate,
               subtotal: materialValue,
               taxAmount: taxAmt,
@@ -580,7 +587,7 @@ export class SourcingService {
       async (tx) => {
         const record = await tx.sourcingRecord.findFirst({
           where: { id: sourcingId, organizationId },
-          include: { items: true },
+          include: { items: true, purchaseInvoice: { select: { id: true } } },
         });
         if (!record) throw new NotFoundException("Sourcing record not found");
         if (record.status === "RECEIVED") {
@@ -659,16 +666,25 @@ export class SourcingService {
           include: { items: true },
         });
 
-        if (input.supplierInvoiceNo) {
+        if (
+          input.supplierInvoiceNo ||
+          (record.sourcingMode !== "OWN_SOURCE" &&
+            record.supplierId &&
+            !record.isNonStockExpense &&
+            !record.purchaseInvoice &&
+            new Prisma.Decimal(record.totalAcquisitionCost).gt(0))
+        ) {
           if (record.sourcingMode === "OWN_SOURCE" || !record.supplierId) {
             throw new BadRequestException(
               "Cannot create a supplier invoice for own-source material"
             );
           }
+          const autoInvoiceNo =
+            input.supplierInvoiceNo?.trim() || `PINV-${record.referenceNo}`;
           await this.createSupplierInvoiceInTx(tx, organizationId, userId, {
             supplierId: record.supplierId,
             sourcingRecordId: record.id,
-            invoiceNumber: input.supplierInvoiceNo,
+            invoiceNumber: autoInvoiceNo,
             invoiceDate: new Date().toISOString().slice(0, 10),
             subtotal: new Prisma.Decimal(record.materialValue),
             taxAmount: new Prisma.Decimal(record.taxAmount),
