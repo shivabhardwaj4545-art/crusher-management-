@@ -298,6 +298,101 @@ const CRUSHER_NAV_GROUPS: CrusherNavGroup[] = [
   },
 ];
 
+const EXEC_OR_ADMIN_ROLES = new Set([
+  "OWNER",
+  "ADMIN",
+  "CRUSHER_MANAGER",
+  "AUDITOR",
+  "VIEWER",
+]);
+
+const SUB_DEPT_ALLOWED_PATHS: Record<string, string[]> = {
+  PURCHASE_OPERATOR: [
+    "/crusher",
+    "/crusher/purchases",
+    "/crusher/sources",
+    "/crusher/suppliers",
+    "/crusher/purchase-payments",
+  ],
+  PRODUCTION_SUPERVISOR: [
+    "/crusher",
+    "/crusher/production",
+    "/crusher/raw-inventory",
+    "/crusher/finished-inventory",
+    "/crusher/stock-adjustments",
+    "/crusher/materials",
+  ],
+  STOREKEEPER: [
+    "/crusher",
+    "/crusher/raw-inventory",
+    "/crusher/finished-inventory",
+    "/crusher/stock-adjustments",
+    "/crusher/fuel",
+  ],
+  BILLING_OPERATOR: [
+    "/crusher",
+    "/crusher/dispatch",
+    "/crusher/sales",
+    "/crusher/customers",
+  ],
+  VEHICLE_MANAGER: [
+    "/crusher",
+    "/crusher/vehicles",
+    "/crusher/machinery",
+    "/crusher/maintenance",
+    "/crusher/vehicle-documents",
+    "/crusher/gps",
+    "/crusher/fuel",
+  ],
+  ACCOUNTANT: [
+    "/crusher",
+    "/crusher/payments",
+    "/crusher/customer-ledger",
+    "/crusher/expenses",
+    "/crusher/profitability",
+    "/crusher/purchase-payments",
+    "/crusher/reports",
+  ],
+  HR_OPERATOR: [
+    "/crusher",
+    "/crusher/employees",
+    "/crusher/salary",
+    "/crusher/compliance",
+    "/crusher/renewals",
+  ],
+  COMPLIANCE_OFFICER: [
+    "/crusher",
+    "/crusher/compliance",
+    "/crusher/renewals",
+  ],
+};
+
+export function isSubDeptScopedUser(user: CrusherMeUser | null | undefined): boolean {
+  if (!user?.roles || user.roles.length === 0) return false;
+  if (user.roles.some((r) => EXEC_OR_ADMIN_ROLES.has(r))) return false;
+  return user.roles.some((r) => Boolean(SUB_DEPT_ALLOWED_PATHS[r]));
+}
+
+export function canAccessCrusherRoute(
+  user: CrusherMeUser | null | undefined,
+  href: string
+): boolean {
+  if (!user) return false;
+  if (!isSubDeptScopedUser(user)) return true;
+  const normalized = href.split("?")[0];
+  for (const role of user.roles ?? []) {
+    const allowed = SUB_DEPT_ALLOWED_PATHS[role];
+    if (
+      allowed?.some(
+        (p) => normalized === p || (p !== "/crusher" && normalized.startsWith(`${p}/`))
+      )
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export function hasCrusherPermission(
   permissions: string[] | undefined,
   resource: string,
@@ -342,6 +437,14 @@ export function CrusherShell({
           router.replace("/site");
           return;
         }
+        if (
+          pathname &&
+          pathname !== "/crusher" &&
+          !canAccessCrusherRoute(res.user, pathname)
+        ) {
+          router.replace("/crusher");
+          return;
+        }
         setUser(res.user);
       })
       .catch(() => {
@@ -367,7 +470,7 @@ export function CrusherShell({
     );
   }
 
-  const visibleGroups = CRUSHER_ROLE_FILTER(CRUSHER_NAV_GROUPS, user.permissions);
+  const visibleGroups = CRUSHER_ROLE_FILTER(CRUSHER_NAV_GROUPS, user);
 
   const isAdminPanelUser =
     hasCrusherPermission(user.permissions, "users", "manage") ||
@@ -545,7 +648,7 @@ export function CrusherShell({
             <span className="hidden rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-medium capitalize text-slate-600 sm:inline-block">
               {wsStatus}
             </span>
-            <NotificationBell />
+            {!isSubDeptScopedUser(user) && <NotificationBell />}
             <div className="flex items-center gap-2 border-l border-slate-200 pl-3">
               <div className="flex h-7 w-7 items-center justify-center rounded-full bg-teal-700 text-[11px] font-bold text-white">
                 {displayName.slice(0, 2).toUpperCase()}
@@ -569,19 +672,20 @@ export function CrusherShell({
 
 function CRUSHER_ROLE_FILTER(
   groups: CrusherNavGroup[],
-  permissions: string[] | undefined
+  user: CrusherMeUser
 ) {
   return groups
     .map((g) => ({
       ...g,
       items: g.items.filter(
         (item) =>
-          !item.requiredPerm ||
-          hasCrusherPermission(
-            permissions,
-            item.requiredPerm.resource,
-            item.requiredPerm.action
-          )
+          canAccessCrusherRoute(user, item.href) &&
+          (!item.requiredPerm ||
+            hasCrusherPermission(
+              user.permissions,
+              item.requiredPerm.resource,
+              item.requiredPerm.action
+            ))
       ),
     }))
     .filter((g) => g.items.length > 0);

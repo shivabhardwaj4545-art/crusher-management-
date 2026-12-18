@@ -96,7 +96,6 @@ export const CRUSHER_ROLE_DEFINITIONS: RoleDefinition[] = [
       { resource: "machinery", action: "create" },
       { resource: "fuel", action: "read" },
       { resource: "hr", action: "read" },
-      { resource: "reports", action: "read" },
     ],
   },
   {
@@ -171,7 +170,6 @@ export const CRUSHER_ROLE_DEFINITIONS: RoleDefinition[] = [
     homePath: "/crusher/payments",
     requiresMfa: false,
     permissions: [
-      { resource: "dashboard", action: "read" },
       { resource: "crusher", action: "read" },
       { resource: "parties", action: "read" },
       { resource: "parties", action: "manage" },
@@ -200,7 +198,6 @@ export const CRUSHER_ROLE_DEFINITIONS: RoleDefinition[] = [
       { resource: "compliance", action: "manage" },
       { resource: "documents", action: "read" },
       { resource: "documents", action: "create" },
-      { resource: "reports", action: "read" },
     ],
   },
   {

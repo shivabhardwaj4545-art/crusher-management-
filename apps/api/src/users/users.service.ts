@@ -382,6 +382,18 @@ export class UsersService {
       },
     });
 
+    await tx.rolePermission.deleteMany({
+      where: {
+        roleId: roleRow.id,
+        NOT: {
+          OR: def.permissions.map((p) => ({
+            resource: p.resource,
+            action: p.action,
+          })),
+        },
+      },
+    });
+
     for (const perm of def.permissions) {
       await tx.rolePermission.upsert({
         where: {

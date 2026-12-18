@@ -39,10 +39,18 @@ export default function ProjectsDprPage() {
   const [labourCount, setLabourCount] = useState("10");
 
   useEffect(() => {
-    apiFetch<{ user: { isSiteEmployee?: boolean } }>("/api/v1/auth/me")
+    apiFetch<{ user: { isSiteEmployee?: boolean; roles?: string[] } }>("/api/v1/auth/me")
       .then((res) => {
         if (res.user?.isSiteEmployee) {
           router.replace("/site");
+          return;
+        }
+        const roles = res.user?.roles ?? [];
+        if (
+          roles.length > 0 &&
+          !roles.some((r) => ["OWNER", "ADMIN", "VIEWER"].includes(r))
+        ) {
+          router.replace("/crusher");
           return;
         }
         setAuthed(true);

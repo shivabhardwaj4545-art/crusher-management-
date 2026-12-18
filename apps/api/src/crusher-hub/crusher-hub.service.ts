@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   Injectable,
   NotFoundException,
 } from "@nestjs/common";
@@ -50,9 +51,23 @@ export class CrusherHubService {
       crusherPlantId?: string;
       dateFrom?: string;
       dateTo?: string;
+      actorUserId?: string;
     }
   ) {
     return this.prisma.runInTenantTransaction(organizationId, async (tx) => {
+      if (filters?.actorUserId && tx.userRoleAssignment?.findFirst) {
+        const allowed = await tx.userRoleAssignment.findFirst({
+          where: {
+            userId: filters.actorUserId,
+            organizationId,
+            role: { code: { in: ["OWNER", "ADMIN", "CRUSHER_MANAGER", "AUDITOR"] } },
+          },
+          select: { id: true },
+        });
+        if (!allowed) {
+          throw new ForbiddenException("Executive dashboard access is restricted");
+        }
+      }
       const todayStr = new Date().toISOString().slice(0, 10);
       const monthPrefix = todayStr.slice(0, 7);
 

@@ -195,6 +195,7 @@ export class CrusherHubController {
       crusherPlantId,
       dateFrom,
       dateTo,
+      actorUserId: req.user.userId,
     });
   }
 

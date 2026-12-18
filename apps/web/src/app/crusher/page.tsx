@@ -24,6 +24,7 @@ import {
 } from "recharts";
 import {
   CrusherShell,
+  canAccessCrusherRoute,
   hasCrusherPermission,
   type CrusherMeUser,
 } from "@/components/crusher/CrusherShell";
@@ -549,6 +550,20 @@ const SUB_DEPT_CARDS: QuickPortalCard[] = [
     action: "read",
   },
   {
+    title: "Vehicle Documents",
+    subtitle: "Track insurance, PUC, fitness & permits",
+    href: "/crusher/vehicle-documents",
+    resource: "fleet",
+    action: "read",
+  },
+  {
+    title: "GPS Tracking",
+    subtitle: "View live vehicle trackers & geofences",
+    href: "/crusher/gps",
+    resource: "fleet",
+    action: "read",
+  },
+  {
     title: "Fuel Management",
     subtitle: "Track diesel tank stock, purchases & fuel issues",
     href: "/crusher/fuel",
@@ -577,6 +592,20 @@ const SUB_DEPT_CARDS: QuickPortalCard[] = [
     action: "read",
   },
   {
+    title: "Costing & Profitability",
+    subtitle: "Review product margins, overheads & revenue",
+    href: "/crusher/profitability",
+    resource: "reports",
+    action: "read",
+  },
+  {
+    title: "Reports & Exports",
+    subtitle: "Download CSV / ledger operational reports",
+    href: "/crusher/reports",
+    resource: "reports",
+    action: "read",
+  },
+  {
     title: "Employees & Attendance",
     subtitle: "Tick Present, Late or Absent & add staff",
     href: "/crusher/employees",
@@ -597,11 +626,20 @@ const SUB_DEPT_CARDS: QuickPortalCard[] = [
     resource: "compliance",
     action: "read",
   },
+  {
+    title: "Renewal Calendar",
+    subtitle: "View upcoming statutory & plant permit expiries",
+    href: "/crusher/renewals",
+    resource: "compliance",
+    action: "read",
+  },
 ];
 
 function DepartmentQuickHome({ user }: { user: CrusherMeUser }) {
-  const allowedCards = SUB_DEPT_CARDS.filter((c) =>
-    hasCrusherPermission(user.permissions, c.resource, c.action)
+  const allowedCards = SUB_DEPT_CARDS.filter(
+    (c) =>
+      canAccessCrusherRoute(user, c.href) &&
+      hasCrusherPermission(user.permissions, c.resource, c.action)
   );
   const roleLabel = (user.roles ?? []).join(", ").replace(/_/g, " ") || "Staff";
 
