@@ -316,6 +316,22 @@ class CreateDispatchDto {
   @IsBoolean()
   autoCreateInvoice?: boolean;
 
+  @IsOptional()
+  @IsIn(["CREDIT", "FULL", "PARTIAL"])
+  paymentType?: "CREDIT" | "FULL" | "PARTIAL";
+
+  @IsOptional()
+  @IsIn(["CASH", "UPI", "BANK_TRANSFER", "CHEQUE"])
+  paymentMethod?: "CASH" | "UPI" | "BANK_TRANSFER" | "CHEQUE";
+
+  @IsOptional()
+  @IsNumberString()
+  paidAmount?: string;
+
+  @IsOptional()
+  @IsString()
+  paymentRef?: string;
+
   @IsArray()
   @ArrayMinSize(1)
   @ValidateNested({ each: true })

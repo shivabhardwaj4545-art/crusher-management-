@@ -609,6 +609,10 @@ export class SalesService {
       customerId?: string;
       customerName?: string;
       autoCreateInvoice?: boolean;
+      paymentType?: "CREDIT" | "FULL" | "PARTIAL";
+      paymentMethod?: "CASH" | "UPI" | "BANK_TRANSFER" | "CHEQUE";
+      paidAmount?: string;
+      paymentRef?: string;
       dispatchDate: string;
       dispatchTime?: string;
       serialNo?: string;
@@ -916,8 +920,25 @@ export class SalesService {
         },
       });
 
-      let finalDispatch = dispatch;
-      if (input.autoCreateInvoice) {
+      const wantsPayment =
+        input.paymentType === "FULL" ||
+        input.paymentType === "PARTIAL" ||
+        (input.paymentType === undefined && dec(input.paidAmount).gt(0));
+
+      if (input.paymentType === "PARTIAL" && dec(input.paidAmount).lte(0)) {
+        throw new BadRequestException("Part payment amount must be positive");
+      }
+
+      let finalDispatch: typeof dispatch & {
+        paymentSummary?: {
+          paymentNumber: string;
+          paymentMethod: string;
+          amountReceived: string;
+          balanceRemaining: string;
+        };
+      } = dispatch;
+
+      if (input.autoCreateInvoice || wantsPayment) {
         let zeroTax = await tx.taxConfig.findFirst({
           where: { organizationId, code: "SLIP-0" },
         });
@@ -971,6 +992,23 @@ export class SalesService {
           .plus(invTax)
           .toDecimalPlaces(2);
 
+        const receivedAmt =
+          input.paymentType === "FULL"
+            ? invTotal
+            : input.paymentType === "PARTIAL" || (input.paymentType === undefined && dec(input.paidAmount).gt(0))
+            ? dec(input.paidAmount).toDecimalPlaces(2)
+            : new Prisma.Decimal(0);
+
+        const allocAmt = receivedAmt.gt(0)
+          ? Prisma.Decimal.min(receivedAmt, invTotal).toDecimalPlaces(2)
+          : new Prisma.Decimal(0);
+        const unallocAmt = receivedAmt.minus(allocAmt).toDecimalPlaces(2);
+        const invStatus = allocAmt.gte(invTotal)
+          ? "PAID"
+          : allocAmt.gt(0)
+          ? "PARTIAL"
+          : "ISSUED";
+
         const invoice = await tx.invoice.create({
           data: {
             organizationId,
@@ -989,9 +1027,13 @@ export class SalesService {
             royaltyCharges: dispatch.royaltyCharges,
             taxAmount: invTax.toDecimalPlaces(2),
             totalAmount: invTotal,
+            paidAmount: allocAmt,
             vehicleNumbers: dispatch.vehicleNumber,
-            paymentTerms: `${customer.paymentTermsDays} Days`,
-            status: "ISSUED",
+            paymentTerms:
+              receivedAmt.gt(0) && allocAmt.gte(invTotal)
+                ? input.paymentMethod || "CASH"
+                : `${customer.paymentTermsDays} Days`,
+            status: invStatus,
             issuedById: userId,
             items: {
               create: dispatch.items.map((di) => ({
@@ -1038,6 +1080,77 @@ export class SalesService {
             { invoiceId: invoice.id, invoiceNumber, totalAmount: invTotal.toFixed(2) }
           )
         );
+
+        if (receivedAmt.gt(0)) {
+          const payMethod = input.paymentMethod || "CASH";
+          const paymentNumber = `RCP-${suffix}`;
+          const payment = await tx.customerPayment.create({
+            data: {
+              organizationId,
+              paymentNumber,
+              customerId: customer.id,
+              paymentDate: new Date(input.dispatchDate),
+              amountReceived: receivedAmt,
+              unallocatedAdvance: unallocAmt,
+              paymentMethod: payMethod,
+              transactionRef: input.paymentRef?.trim() || null,
+              receivingEmployee: input.dispatchOperatorName?.trim() || null,
+              status: "POSTED",
+              remarks: `Collected with Sales Slip Sl.No ${dispatch.serialNo || dispatch.dispatchNumber} (${dispatch.vehicleNumber})`,
+              createdById: userId,
+              allocations: {
+                create: [
+                  {
+                    organizationId,
+                    invoiceId: invoice.id,
+                    allocatedAmount: allocAmt,
+                  },
+                ],
+              },
+            },
+          });
+
+          allOutboxIds.push(
+            await this.outbox.enqueueInTx(
+              tx,
+              organizationId,
+              REALTIME_EVENTS.PAYMENT_RECEIVED,
+              `org:${organizationId}`,
+              {
+                paymentId: payment.id,
+                paymentNumber,
+                customerId: customer.id,
+                amount: receivedAmt.toFixed(2),
+              }
+            )
+          );
+
+          await tx.auditLog.create({
+            data: {
+              organizationId,
+              actorId: userId,
+              action: "crusher.customer_payment.collected",
+              resource: "customer_payments",
+              resourceId: payment.id,
+              metadata: {
+                paymentNumber,
+                amountReceived: receivedAmt.toFixed(2),
+                unallocatedAdvance: unallocAmt.toFixed(2),
+                dispatchId: dispatch.id,
+              },
+            },
+          });
+
+          finalDispatch.paymentSummary = {
+            paymentNumber,
+            paymentMethod: payMethod,
+            amountReceived: receivedAmt.toFixed(2),
+            balanceRemaining: Prisma.Decimal.max(
+              new Prisma.Decimal(0),
+              invTotal.minus(allocAmt)
+            ).toFixed(2),
+          };
+        }
       }
 
       return { dispatch: finalDispatch, outboxIds: allOutboxIds, deduplicated: false };
@@ -1074,9 +1187,38 @@ export class SalesService {
         throw new ConflictException("Dispatch is already cancelled");
       }
       if (locked[0].invoiced_flag) {
-        throw new ConflictException(
-          "Invoiced dispatch cannot be cancelled; issue a Sales Return / Credit Note or cancel the invoice first"
-        );
+        const allocs = await tx.invoiceDispatchAllocation.findMany({
+          where: { dispatchId },
+          include: {
+            invoice: { include: { dispatchAllocations: true } },
+          },
+        });
+        for (const alloc of allocs) {
+          const inv = alloc.invoice;
+          if (inv.status === "CANCELLED") continue;
+          if (new Prisma.Decimal(inv.paidAmount).gt(0)) {
+            throw new ConflictException(
+              "Cannot cancel slip with recorded payments; reverse customer payment first"
+            );
+          }
+          if (inv.dispatchAllocations.length > 1) {
+            throw new ConflictException(
+              "Dispatch is part of a consolidated multi-slip invoice; cancel the invoice first"
+            );
+          }
+          await tx.invoiceDispatchAllocation.deleteMany({
+            where: { invoiceId: inv.id },
+          });
+          await tx.invoice.update({
+            where: { id: inv.id },
+            data: {
+              status: "CANCELLED",
+              cancelReason: reason.trim(),
+              cancelledAt: new Date(),
+              version: { increment: 1 },
+            },
+          });
+        }
       }
 
       const dispatch = await tx.salesDispatch.findUnique({
@@ -1111,6 +1253,7 @@ export class SalesService {
         where: { id: dispatch.id },
         data: {
           status: "CANCELLED",
+          invoicedFlag: false,
           cancelReason: reason.trim(),
           cancelledAt: new Date(),
           version: { increment: 1 },

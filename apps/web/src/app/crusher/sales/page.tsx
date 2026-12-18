@@ -87,7 +87,9 @@ function SalesRegisterContent({ canManage }: { canManage: boolean }) {
       setCancelReason("");
       setErrorMsg(null);
       qc.invalidateQueries({ queryKey: ["crusher-sales-register"] });
+      qc.invalidateQueries({ queryKey: ["crusher-customer-ledger"] });
       qc.invalidateQueries({ queryKey: ["crusher-inv"] });
+      qc.invalidateQueries({ queryKey: ["crusher-production-inventory"] });
     },
     onError: (e: Error) => setErrorMsg(e.message),
   });
@@ -295,7 +297,7 @@ function SalesRegisterContent({ canManage }: { canManage: boolean }) {
                         <Printer className="h-3.5 w-3.5" />
                         Slip
                       </button>
-                      {canManage && !d.invoicedFlag && d.status !== "CANCELLED" && (
+                      {canManage && d.status !== "CANCELLED" && (
                         <button
                           onClick={() => setCancelTarget(d.id)}
                           className="inline-flex items-center gap-1 rounded border border-red-200 px-2 py-1 text-xs text-red-700 hover:bg-red-50"
@@ -317,10 +319,10 @@ function SalesRegisterContent({ canManage }: { canManage: boolean }) {
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
           <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl space-y-4">
             <h3 className="text-lg font-bold text-red-700">
-              Cancel Uninvoiced Dispatch
+              Cancel Sales Slip
             </h3>
             <p className="text-xs text-slate-600">
-              Stock will be returned back to the finished goods warehouse atomically and order fulfilled quantity will be decremented.
+              Stock will be returned back to the finished goods warehouse and Customer Ledger balance will be reversed (as long as no payment has been applied).
             </p>
             <textarea
               rows={3}

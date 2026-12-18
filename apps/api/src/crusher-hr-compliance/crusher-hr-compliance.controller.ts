@@ -9,7 +9,8 @@ import {
   Req,
   UseGuards,
 } from "@nestjs/common";
-import { IsIn, IsNumberString, IsOptional, IsString, IsUUID } from "class-validator";
+import { ArrayMinSize, IsArray, IsIn, IsNumberString, IsOptional, IsString, IsUUID, ValidateNested } from "class-validator";
+import { Type } from "class-transformer";
 import { Request } from "express";
 import { AuthenticatedUser, AuthGuard } from "../auth/auth.guard";
 import { CsrfGuard } from "../auth/csrf.guard";
@@ -22,8 +23,9 @@ class CreateCrusherEmployeeDto {
   @IsUUID()
   crusherPlantId?: string;
 
+  @IsOptional()
   @IsString()
-  employeeCode!: string;
+  employeeCode?: string;
 
   @IsString()
   fullName!: string;
@@ -78,6 +80,14 @@ class CreateCrusherEmployeeDto {
   @IsOptional()
   @IsString()
   emergencyContact?: string;
+
+  @IsOptional()
+  @IsIn(["PRESENT", "ABSENT", "LATE", "HALF_DAY"])
+  initialAttendance?: "PRESENT" | "ABSENT" | "LATE" | "HALF_DAY";
+
+  @IsOptional()
+  @IsString()
+  initialWorkDate?: string;
 }
 
 class MarkCrusherAttendanceDto {
@@ -87,8 +97,8 @@ class MarkCrusherAttendanceDto {
   @IsString()
   workDate!: string;
 
-  @IsIn(["PRESENT", "ABSENT", "HALF_DAY", "LEAVE", "WEEKLY_OFF", "OVERTIME"])
-  status!: "PRESENT" | "ABSENT" | "HALF_DAY" | "LEAVE" | "WEEKLY_OFF" | "OVERTIME";
+  @IsIn(["PRESENT", "ABSENT", "LATE", "HALF_DAY", "LEAVE", "WEEKLY_OFF", "OVERTIME"])
+  status!: "PRESENT" | "ABSENT" | "LATE" | "HALF_DAY" | "LEAVE" | "WEEKLY_OFF" | "OVERTIME";
 
   @IsOptional()
   @IsString()
@@ -105,6 +115,39 @@ class MarkCrusherAttendanceDto {
   @IsOptional()
   @IsString()
   remarks?: string;
+}
+
+class BulkAttendanceItemDto {
+  @IsUUID()
+  employeeId!: string;
+
+  @IsIn(["PRESENT", "ABSENT", "LATE", "HALF_DAY", "LEAVE", "WEEKLY_OFF", "OVERTIME"])
+  status!: "PRESENT" | "ABSENT" | "LATE" | "HALF_DAY" | "LEAVE" | "WEEKLY_OFF" | "OVERTIME";
+}
+
+class MarkBulkAttendanceDto {
+  @IsString()
+  workDate!: string;
+
+  @IsArray()
+  @ArrayMinSize(1)
+  @ValidateNested({ each: true })
+  @Type(() => BulkAttendanceItemDto)
+  items!: BulkAttendanceItemDto[];
+}
+
+class PaySalaryDto {
+  @IsOptional()
+  @IsNumberString()
+  paidAmount?: string;
+
+  @IsOptional()
+  @IsString()
+  paymentMethod?: string;
+
+  @IsOptional()
+  @IsString()
+  paymentDate?: string;
 }
 
 class IssueAdvanceDto {
@@ -370,7 +413,7 @@ export class CrusherHrComplianceController {
     @Req() req: Request & { user: AuthenticatedUser },
     @Body() dto: CreateCrusherEmployeeDto
   ) {
-    return this.svc.createCrusherEmployee(req.user.organizationId, dto);
+    return this.svc.createCrusherEmployee(req.user.organizationId, req.user.userId, dto);
   }
 
   @Post("attendance")
@@ -382,6 +425,21 @@ export class CrusherHrComplianceController {
     @Body() dto: MarkCrusherAttendanceDto
   ) {
     return this.svc.markCrusherAttendance(
+      req.user.organizationId,
+      req.user.userId,
+      dto
+    );
+  }
+
+  @Post("attendance/bulk")
+  @UseGuards(CsrfGuard)
+  @RequirePermission("hr", "create")
+  @Header("Cache-Control", "private, no-store")
+  markBulkAttendance(
+    @Req() req: Request & { user: AuthenticatedUser },
+    @Body() dto: MarkBulkAttendanceDto
+  ) {
+    return this.svc.markBulkCrusherAttendance(
       req.user.organizationId,
       req.user.userId,
       dto
@@ -414,6 +472,23 @@ export class CrusherHrComplianceController {
     return this.svc.recordAndPaySalary(
       req.user.organizationId,
       req.user.userId,
+      dto
+    );
+  }
+
+  @Post("salary/:id/pay")
+  @UseGuards(CsrfGuard)
+  @RequirePermission("hr", "create")
+  @Header("Cache-Control", "private, no-store")
+  paySalary(
+    @Req() req: Request & { user: AuthenticatedUser },
+    @Param("id") id: string,
+    @Body() dto: PaySalaryDto
+  ) {
+    return this.svc.paySalaryRecord(
+      req.user.organizationId,
+      req.user.userId,
+      id,
       dto
     );
   }

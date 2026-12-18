@@ -58,6 +58,15 @@ interface FinishedStockResponse {
   }>;
 }
 
+interface DispatchResponse extends DispatchSlipData {
+  paymentSummary?: {
+    paymentNumber: string;
+    paymentMethod: string;
+    amountReceived: string;
+    balanceRemaining: string;
+  };
+}
+
 interface RegisterDispatchRow extends DispatchSlipData {
   id: string;
   status: string;
@@ -91,7 +100,7 @@ function DispatchContent({ canCreate }: { canCreate: boolean }) {
   const qc = useQueryClient();
   const [viewMode, setViewMode] = useState<"entry" | "history">("entry");
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [lastCreated, setLastCreated] = useState<DispatchSlipData | null>(null);
+  const [lastCreated, setLastCreated] = useState<DispatchResponse | null>(null);
   const [slipModalState, setSlipModalState] = useState<{
     slip: DispatchSlipData;
     autoPrint: boolean;
@@ -111,6 +120,10 @@ function DispatchContent({ canCreate }: { canCreate: boolean }) {
   const [transitDocNo, setTransitDocNo] = useState("");
   const [driverName, setDriverName] = useState("");
   const [dispatchOperatorName, setDispatchOperatorName] = useState("");
+  const [paymentType, setPaymentType] = useState<"CREDIT" | "FULL" | "PARTIAL">("CREDIT");
+  const [paymentMethod, setPaymentMethod] = useState<"CASH" | "UPI" | "BANK_TRANSFER" | "CHEQUE">("CASH");
+  const [paidAmount, setPaidAmount] = useState("");
+  const [paymentRef, setPaymentRef] = useState("");
   const [lines, setLines] = useState<SlipLineItem[]>([
     {
       materialId: "",
@@ -229,6 +242,10 @@ function DispatchContent({ canCreate }: { canCreate: boolean }) {
     setSupplyChallanNo("");
     setTransitDocNo("");
     setDriverName("");
+    setPaymentType("CREDIT");
+    setPaymentMethod("CASH");
+    setPaidAmount("");
+    setPaymentRef("");
     setLines([
       {
         materialId: "",
@@ -263,12 +280,16 @@ function DispatchContent({ canCreate }: { canCreate: boolean }) {
         );
       }
 
+      if (paymentType === "PARTIAL" && !(Number(paidAmount) > 0)) {
+        throw new Error("Please enter a positive Paid Amount for part payment.");
+      }
+
       const matchedVehicle = (fleetQ.data?.vehicles ?? []).find(
         (v) =>
           v.registrationNo.toUpperCase() === vehicleNumber.trim().toUpperCase()
       );
 
-      const slip = await apiFetch<DispatchSlipData>(
+      const slip = await apiFetch<DispatchResponse>(
         "/api/v1/crusher/sales/dispatches",
         {
           method: "POST",
@@ -288,6 +309,12 @@ function DispatchContent({ canCreate }: { canCreate: boolean }) {
             driverName: driverName.trim() || undefined,
             dispatchOperatorName: dispatchOperatorName.trim() || undefined,
             autoCreateInvoice: true,
+            paymentType,
+            ...(paymentType !== "CREDIT" ? { paymentMethod } : {}),
+            ...(paymentType === "PARTIAL" ? { paidAmount: String(paidAmount) } : {}),
+            ...(paymentType !== "CREDIT" && paymentMethod !== "CASH" && paymentRef.trim()
+              ? { paymentRef: paymentRef.trim() }
+              : {}),
             items: validLines.map((l) => ({
               warehouseId: finishedWarehouse.id,
               materialId: l.materialId,
@@ -309,7 +336,7 @@ function DispatchContent({ canCreate }: { canCreate: boolean }) {
 
       qc.invalidateQueries({ queryKey: ["crusher-sales-register"] });
       qc.invalidateQueries({ queryKey: ["crusher-customer-ledger"] });
-      qc.invalidateQueries({ queryKey: ["crusher-customer-receipts"] });
+      qc.invalidateQueries({ queryKey: ["crusher-payments"] });
       qc.invalidateQueries({ queryKey: ["crusher-invoices"] });
       qc.invalidateQueries({ queryKey: ["parties-customers"] });
       qc.invalidateQueries({ queryKey: ["crusher-orders"] });
@@ -420,6 +447,14 @@ function DispatchContent({ canCreate }: { canCreate: boolean }) {
               </strong>{" "}
               for <strong>{lastCreated.customer.name}</strong> saved — stock deducted,
               Sales Register &amp; Customer Ledger updated.
+              {lastCreated.paymentSummary ? (
+                <span className="ml-1 font-medium">
+                  {" "}
+                  (₹{Number(lastCreated.paymentSummary.amountReceived).toLocaleString("en-IN")} collected via{" "}
+                  {lastCreated.paymentSummary.paymentMethod.replace("_", " ")} · Balance due: ₹
+                  {Number(lastCreated.paymentSummary.balanceRemaining).toLocaleString("en-IN")})
+                </span>
+              ) : null}
             </span>
           </div>
           <button
@@ -706,6 +741,111 @@ function DispatchContent({ canCreate }: { canCreate: boolean }) {
                 {totalSlipAmount.toLocaleString("en-IN", {
                   minimumFractionDigits: 2,
                 })}
+              </div>
+            )}
+          </div>
+
+          {/* Payment at Dispatch */}
+          <div className="space-y-3 rounded-xl border border-indigo-900/15 bg-white/85 p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-semibold uppercase tracking-wide text-indigo-950">
+                Payment Mode
+              </span>
+              <span className="text-[11px] text-slate-500">
+                Updates Payment Collection &amp; Customer Ledger automatically
+              </span>
+            </div>
+
+            <div className="grid grid-cols-3 gap-2">
+              {(
+                [
+                  { id: "CREDIT", label: "Credit (Udhari)" },
+                  { id: "FULL", label: "Full Paid" },
+                  { id: "PARTIAL", label: "Part Payment" },
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setPaymentType(opt.id)}
+                  className={`rounded-lg border px-3 py-2 text-xs font-semibold transition ${
+                    paymentType === opt.id
+                      ? "border-amber-600 bg-amber-600 text-white shadow-sm"
+                      : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+
+            {paymentType !== "CREDIT" && (
+              <div className="grid grid-cols-1 gap-3 pt-1 sm:grid-cols-3">
+                <div>
+                  <label className="block text-[11px] font-medium text-slate-600">
+                    Received Via *
+                  </label>
+                  <select
+                    value={paymentMethod}
+                    onChange={(e) =>
+                      setPaymentMethod(
+                        e.target.value as "CASH" | "UPI" | "BANK_TRANSFER" | "CHEQUE"
+                      )
+                    }
+                    className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+                  >
+                    <option value="CASH">Cash</option>
+                    <option value="UPI">UPI</option>
+                    <option value="BANK_TRANSFER">Bank Transfer</option>
+                    <option value="CHEQUE">Cheque</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-medium text-slate-600">
+                    {paymentType === "FULL" ? "Paid Amount (Auto)" : "Paid Amount (₹) *"}
+                  </label>
+                  {paymentType === "FULL" ? (
+                    <div className="mt-1 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm font-bold text-emerald-800">
+                      ₹{totalSlipAmount.toLocaleString("en-IN")}
+                    </div>
+                  ) : (
+                    <>
+                      <input
+                        type="number"
+                        step="any"
+                        min="0"
+                        value={paidAmount}
+                        onChange={(e) => setPaidAmount(e.target.value)}
+                        placeholder="e.g. 5000"
+                        className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-semibold"
+                      />
+                      {totalSlipAmount > 0 && (
+                        <p className="mt-1 text-[11px] text-slate-500">
+                          Balance Udhari: ₹
+                          {Math.max(0, totalSlipAmount - Number(paidAmount || 0)).toLocaleString(
+                            "en-IN"
+                          )}
+                        </p>
+                      )}
+                    </>
+                  )}
+                </div>
+
+                {paymentMethod !== "CASH" && (
+                  <div>
+                    <label className="block text-[11px] font-medium text-slate-600">
+                      UTR / Cheque Ref
+                    </label>
+                    <input
+                      type="text"
+                      value={paymentRef}
+                      onChange={(e) => setPaymentRef(e.target.value)}
+                      placeholder="Optional Ref No."
+                      className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+                    />
+                  </div>
+                )}
               </div>
             )}
           </div>

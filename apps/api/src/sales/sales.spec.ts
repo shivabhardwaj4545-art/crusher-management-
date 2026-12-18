@@ -576,4 +576,141 @@ describe("Crusher Phase 5: Customer Orders, Rate Approvals, Dispatch & Billing",
     );
     expect(result.status).toBe("INVOICED");
   });
+
+  it("createAndPostDispatch auto-records full or partial payment into customerPayment and invoice allocation", async () => {
+    const postMovementInTx = vi
+      .fn()
+      .mockResolvedValue({ movementId: "mv-1", balanceAfter: "150", outboxIds: ["ev-mv"] });
+    const inventory = { postMovementInTx } as unknown as InventoryService;
+    const outbox = {
+      enqueueInTx: vi.fn().mockResolvedValue("ev-pay"),
+      publishAfterCommit: vi.fn().mockResolvedValue(undefined),
+    } as unknown as OutboxService;
+
+    const invoiceCreate = vi.fn().mockResolvedValue({
+      id: "inv-part",
+      invoiceNumber: "AKX-26-00011",
+    });
+    const customerPaymentCreate = vi.fn().mockResolvedValue({
+      id: "pay-part",
+      paymentNumber: "RCP-1",
+    });
+
+    const prisma = {
+      runInTenantTransaction: vi.fn(async (_orgId, fn) =>
+        fn({
+          businessParty: {
+            findFirst: vi.fn().mockResolvedValue({
+              id: "cust-1",
+              name: "Cash Buyer",
+              businessName: "Cash Buyer",
+              billingAddress: null,
+              gstin: null,
+              paymentTermsDays: 0,
+            }),
+          },
+          material: {
+            findMany: vi.fn().mockResolvedValue([
+              { id: "mat-10", name: "10mm", defaultSellingRate: new Prisma.Decimal("50") },
+            ]),
+          },
+          salesDispatch: {
+            findFirst: vi.fn(),
+            count: vi.fn().mockResolvedValue(5),
+            create: vi.fn().mockResolvedValue({
+              id: "dsp-pay",
+              dispatchNumber: "DSP-1",
+              challanNumber: "DC-1",
+              serialNo: "306",
+              crusherPlantId: null,
+              destination: null,
+              vehicleNumber: "AR01A9999",
+              transportCharges: new Prisma.Decimal("0"),
+              royaltyCharges: new Prisma.Decimal("0"),
+              status: "DISPATCHED",
+              invoicedFlag: false,
+              customer: { name: "Cash Buyer", code: "CUST-1" },
+              items: [
+                {
+                  id: "di-1",
+                  materialId: "mat-10",
+                  dispatchedQty: new Prisma.Decimal("100"),
+                  unitCode: "CFT",
+                  approvedRate: new Prisma.Decimal("100.00"),
+                  lineAmount: new Prisma.Decimal("10000.00"),
+                  discountAmount: new Prisma.Decimal("0.00"),
+                  taxPercent: new Prisma.Decimal("0"),
+                  taxAmount: new Prisma.Decimal("0.00"),
+                  totalLineAmount: new Prisma.Decimal("10000.00"),
+                  material: { code: "10MM", name: "10mm" },
+                },
+              ],
+            }),
+            update: vi.fn().mockResolvedValue({}),
+          },
+          salesDispatchItem: { updateMany: vi.fn().mockResolvedValue({}) },
+          taxConfig: {
+            findFirst: vi.fn().mockResolvedValue({ id: "tax-0", ratePercent: new Prisma.Decimal("0") }),
+          },
+          $queryRaw: vi.fn().mockResolvedValue([
+            { id: "seq-1", prefix: "AKX-26-", padding: 5, next_number: 11 },
+          ]),
+          invoiceSequenceConfig: { update: vi.fn().mockResolvedValue({}) },
+          invoice: { create: invoiceCreate },
+          customerPayment: { create: customerPaymentCreate },
+          auditLog: { create: vi.fn().mockResolvedValue({}) },
+        })
+      ),
+    } as never;
+
+    const svc = new SalesService(prisma, inventory, outbox);
+    const result = (await svc.createAndPostDispatch("org-1", "op-1", {
+      customerId: "cust-1",
+      dispatchDate: "2026-12-18",
+      vehicleNumber: "AR01A9999",
+      measurementMethod: "CUBIC_FEET",
+      dispatchOperatorName: "Ramesh Issuer",
+      autoCreateInvoice: true,
+      paymentType: "PARTIAL",
+      paymentMethod: "CASH",
+      paidAmount: "4000",
+      items: [
+        {
+          warehouseId: "wh-fg",
+          materialId: "mat-10",
+          unitCode: "CFT",
+          loadedQty: "100",
+          dispatchedQty: "100",
+          lineAmount: "10000",
+        },
+      ],
+    })) as { paymentSummary?: { amountReceived: string; balanceRemaining: string; paymentMethod: string } };
+
+    expect(invoiceCreate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          status: "PARTIAL",
+          paidAmount: new Prisma.Decimal("4000.00"),
+          totalAmount: new Prisma.Decimal("10000.00"),
+        }),
+      })
+    );
+    expect(customerPaymentCreate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          customerId: "cust-1",
+          amountReceived: new Prisma.Decimal("4000.00"),
+          paymentMethod: "CASH",
+          receivingEmployee: "Ramesh Issuer",
+        }),
+      })
+    );
+    expect(result.paymentSummary).toEqual(
+      expect.objectContaining({
+        paymentMethod: "CASH",
+        amountReceived: "4000.00",
+        balanceRemaining: "6000.00",
+      })
+    );
+  });
 });

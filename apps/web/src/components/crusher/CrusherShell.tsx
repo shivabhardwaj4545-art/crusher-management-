@@ -9,14 +9,11 @@ import {
   BookOpen,
   Boxes,
   CalendarClock,
-  CheckSquare,
   ChevronDown,
   ChevronRight,
-  ClipboardList,
   Factory,
   FileCheck2,
   FileSpreadsheet,
-  FileText,
   Fuel,
   History,
   Layers,
@@ -153,18 +150,6 @@ const CRUSHER_NAV_GROUPS: CrusherNavGroup[] = [
     title: "Sales & Dispatch",
     items: [
       {
-        label: "Customer Orders & Pricing",
-        href: "/crusher/orders",
-        icon: ClipboardList,
-        requiredPerm: { resource: "orders", action: "read" },
-      },
-      {
-        label: "Rate Approvals",
-        href: "/crusher/rate-approvals",
-        icon: CheckSquare,
-        requiredPerm: { resource: "rate_approvals", action: "read" },
-      },
-      {
         label: "Loading & Dispatch",
         href: "/crusher/dispatch",
         icon: Truck,
@@ -175,12 +160,6 @@ const CRUSHER_NAV_GROUPS: CrusherNavGroup[] = [
         href: "/crusher/sales",
         icon: TrendingUp,
         requiredPerm: { resource: "dispatches", action: "read" },
-      },
-      {
-        label: "Invoices, Challans & Returns",
-        href: "/crusher/invoices",
-        icon: FileText,
-        requiredPerm: { resource: "billing", action: "read" },
       },
       {
         label: "Customer Master",

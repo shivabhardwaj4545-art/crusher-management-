@@ -214,4 +214,89 @@ describe("Crusher Phase 7: Employees, Advances, Payroll, Firm & Compliance", () 
       })
     ).rejects.toThrow(ConflictException);
   });
+
+  it("createCrusherEmployee auto-generates code with initial LATE attendance and paySalaryRecord settles pending salary cleanly", async () => {
+    const empCreate = vi.fn().mockResolvedValue({ id: "emp-new", employeeCode: "EMP-103" });
+    const attUpsert = vi.fn().mockResolvedValue({ id: "att-1", status: "LATE" });
+
+    const prismaCreate = {
+      runInTenantTransaction: vi.fn(async (_orgId, fn) =>
+        fn({
+          employee: {
+            count: vi.fn().mockResolvedValue(2),
+            findUnique: vi.fn().mockResolvedValue(null),
+            create: empCreate,
+          },
+          attendanceRecord: { upsert: attUpsert },
+        })
+      ),
+    } as never;
+
+    const svcCreate = new CrusherHrComplianceService(prismaCreate);
+    await svcCreate.createCrusherEmployee("org-1", "hr-1", {
+      fullName: "Kiran Helper",
+      roleTitle: "Helper",
+      salaryType: "DAILY",
+      salaryRate: "600",
+      initialAttendance: "LATE",
+      initialWorkDate: "2026-12-18",
+    });
+
+    expect(empCreate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          employeeCode: "EMP-103",
+          fullName: "Kiran Helper",
+        }),
+      })
+    );
+    expect(attUpsert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        create: expect.objectContaining({ status: "LATE" }),
+      })
+    );
+
+    const salUpdate = vi.fn().mockResolvedValue({ id: "sal-p1", paymentStatus: "PAID" });
+    const expUpsert = vi.fn().mockResolvedValue({});
+    const prismaPay = {
+      runInTenantTransaction: vi.fn(async (_orgId, fn) =>
+        fn({
+          salaryRecord: {
+            findFirst: vi.fn().mockResolvedValue({
+              id: "sal-p1",
+              salaryMonth: "2026-12",
+              netSalary: new Prisma.Decimal("15000.00"),
+              paidAmount: new Prisma.Decimal("5000.00"),
+              paymentMethod: "CASH",
+              employee: { fullName: "Kiran Helper", crusherPlantId: "pl-1" },
+            }),
+            update: salUpdate,
+          },
+          expense: { upsert: expUpsert },
+        })
+      ),
+    } as never;
+
+    const svcPay = new CrusherHrComplianceService(prismaPay);
+    await svcPay.paySalaryRecord("org-1", "hr-1", "sal-p1", {
+      paymentMethod: "UPI",
+    });
+
+    expect(salUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          paidAmount: new Prisma.Decimal("15000.00"),
+          paymentStatus: "PAID",
+          paymentMethod: "UPI",
+        }),
+      })
+    );
+    expect(expUpsert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        update: expect.objectContaining({
+          amount: new Prisma.Decimal("15000.00"),
+        }),
+      })
+    );
+  });
 });

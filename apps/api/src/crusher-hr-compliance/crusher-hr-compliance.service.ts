@@ -104,7 +104,7 @@ export class CrusherHrComplianceService {
           where: { organizationId },
           include: { employee: { select: { employeeCode: true, fullName: true, roleTitle: true } } },
           orderBy: [{ workDate: "desc" }, { createdAt: "desc" }],
-          take: 150,
+          take: 500,
         }),
         tx.employeeAdvance.findMany({
           where: { organizationId },
@@ -124,7 +124,7 @@ export class CrusherHrComplianceService {
         (a) => a.workDate.toISOString().slice(0, 10) === todayStr
       );
       const presentToday = todayAttendance.filter((a) =>
-        ["PRESENT", "HALF_DAY", "OVERTIME"].includes(a.status)
+        ["PRESENT", "LATE", "HALF_DAY", "OVERTIME"].includes(a.status)
       ).length;
       const openAdvanceRs = advances
         .filter((a) => a.status !== "RECOVERED")
@@ -165,9 +165,10 @@ export class CrusherHrComplianceService {
 
   async createCrusherEmployee(
     organizationId: string,
+    userId: string,
     input: {
       crusherPlantId?: string;
-      employeeCode: string;
+      employeeCode?: string;
       fullName: string;
       roleTitle: string;
       departmentCode?: string;
@@ -182,17 +183,35 @@ export class CrusherHrComplianceService {
       identityDocRef?: string;
       bankAccountRef?: string;
       emergencyContact?: string;
+      initialAttendance?: "PRESENT" | "ABSENT" | "LATE" | "HALF_DAY";
+      initialWorkDate?: string;
     }
   ) {
-    const code = input.employeeCode.trim().toUpperCase();
     return this.prisma.runInTenantTransaction(organizationId, async (tx) => {
-      const exists = await tx.employee.findUnique({
-        where: { organizationId_employeeCode: { organizationId, employeeCode: code } },
-        select: { id: true },
-      });
-      if (exists) throw new ConflictException(`Employee code ${code} already exists`);
+      let code = input.employeeCode?.trim().toUpperCase();
+      if (!code) {
+        const count = await tx.employee.count({ where: { organizationId } });
+        code = `EMP-${101 + count}`;
+        let guard = 0;
+        while (
+          (await tx.employee.findUnique({
+            where: { organizationId_employeeCode: { organizationId, employeeCode: code } },
+            select: { id: true },
+          })) &&
+          guard < 10
+        ) {
+          guard += 1;
+          code = `EMP-${101 + count + guard}`;
+        }
+      } else {
+        const exists = await tx.employee.findUnique({
+          where: { organizationId_employeeCode: { organizationId, employeeCode: code } },
+          select: { id: true },
+        });
+        if (exists) throw new ConflictException(`Employee code ${code} already exists`);
+      }
 
-      return tx.employee.create({
+      const emp = await tx.employee.create({
         data: {
           organizationId,
           crusherPlantId: input.crusherPlantId || null,
@@ -213,6 +232,43 @@ export class CrusherHrComplianceService {
           emergencyContact: input.emergencyContact?.trim() || null,
         },
       });
+
+      if (input.initialAttendance) {
+        const workDate = new Date(
+          input.initialWorkDate || new Date().toISOString().slice(0, 10)
+        );
+        await tx.attendanceRecord.upsert({
+          where: { employeeId_workDate: { employeeId: emp.id, workDate } },
+          update: {
+            status: input.initialAttendance,
+            shift: "DAY",
+            workingHours:
+              input.initialAttendance === "HALF_DAY"
+                ? new Prisma.Decimal("4")
+                : input.initialAttendance === "ABSENT"
+                ? new Prisma.Decimal("0")
+                : new Prisma.Decimal("8"),
+            recordedById: userId,
+          },
+          create: {
+            organizationId,
+            employeeId: emp.id,
+            workDate,
+            status: input.initialAttendance,
+            shift: "DAY",
+            workingHours:
+              input.initialAttendance === "HALF_DAY"
+                ? new Prisma.Decimal("4")
+                : input.initialAttendance === "ABSENT"
+                ? new Prisma.Decimal("0")
+                : new Prisma.Decimal("8"),
+            overtimeHours: new Prisma.Decimal("0"),
+            recordedById: userId,
+          },
+        });
+      }
+
+      return emp;
     });
   }
 
@@ -222,7 +278,7 @@ export class CrusherHrComplianceService {
     input: {
       employeeId: string;
       workDate: string;
-      status: "PRESENT" | "ABSENT" | "HALF_DAY" | "LEAVE" | "WEEKLY_OFF" | "OVERTIME";
+      status: "PRESENT" | "ABSENT" | "LATE" | "HALF_DAY" | "LEAVE" | "WEEKLY_OFF" | "OVERTIME";
       shift?: string;
       workingHours?: string;
       overtimeHours?: string;
@@ -230,6 +286,13 @@ export class CrusherHrComplianceService {
     }
   ) {
     const workDate = new Date(input.workDate);
+    const defaultHrs =
+      input.workingHours ||
+      (input.status === "ABSENT" || input.status === "LEAVE" || input.status === "WEEKLY_OFF"
+        ? "0"
+        : input.status === "HALF_DAY"
+        ? "4"
+        : "8");
     return this.prisma.runInTenantTransaction(organizationId, async (tx) => {
       const emp = await tx.employee.findFirst({
         where: { id: input.employeeId, organizationId },
@@ -242,7 +305,7 @@ export class CrusherHrComplianceService {
         update: {
           status: input.status,
           shift: input.shift || "DAY",
-          workingHours: dec(input.workingHours || "8"),
+          workingHours: dec(defaultHrs),
           overtimeHours: dec(input.overtimeHours || "0"),
           remarks: input.remarks?.trim() || null,
           recordedById: userId,
@@ -253,12 +316,58 @@ export class CrusherHrComplianceService {
           workDate,
           status: input.status,
           shift: input.shift || "DAY",
-          workingHours: dec(input.workingHours || "8"),
+          workingHours: dec(defaultHrs),
           overtimeHours: dec(input.overtimeHours || "0"),
           remarks: input.remarks?.trim() || null,
           recordedById: userId,
         },
       });
+    });
+  }
+
+  async markBulkCrusherAttendance(
+    organizationId: string,
+    userId: string,
+    input: {
+      workDate: string;
+      items: Array<{
+        employeeId: string;
+        status: "PRESENT" | "ABSENT" | "LATE" | "HALF_DAY" | "LEAVE" | "WEEKLY_OFF" | "OVERTIME";
+      }>;
+    }
+  ) {
+    const workDate = new Date(input.workDate);
+    return this.prisma.runInTenantTransaction(organizationId, async (tx) => {
+      const results = [];
+      for (const item of input.items) {
+        const hrs =
+          item.status === "ABSENT" || item.status === "LEAVE" || item.status === "WEEKLY_OFF"
+            ? "0"
+            : item.status === "HALF_DAY"
+            ? "4"
+            : "8";
+        const row = await tx.attendanceRecord.upsert({
+          where: { employeeId_workDate: { employeeId: item.employeeId, workDate } },
+          update: {
+            status: item.status,
+            shift: "DAY",
+            workingHours: dec(hrs),
+            recordedById: userId,
+          },
+          create: {
+            organizationId,
+            employeeId: item.employeeId,
+            workDate,
+            status: item.status,
+            shift: "DAY",
+            workingHours: dec(hrs),
+            overtimeHours: dec("0"),
+            recordedById: userId,
+          },
+        });
+        results.push(row);
+      }
+      return results;
     });
   }
 
@@ -454,6 +563,88 @@ export class CrusherHrComplianceService {
       }
 
       return sal;
+    });
+  }
+
+  async paySalaryRecord(
+    organizationId: string,
+    userId: string,
+    salaryId: string,
+    input: {
+      paidAmount?: string;
+      paymentMethod?: string;
+      paymentDate?: string;
+    }
+  ) {
+    return this.prisma.runInTenantTransaction(organizationId, async (tx) => {
+      const existing = await tx.salaryRecord.findFirst({
+        where: { id: salaryId, organizationId },
+        include: { employee: { select: { fullName: true, crusherPlantId: true } } },
+      });
+      if (!existing) throw new NotFoundException("Salary record not found");
+
+      const remaining = new Prisma.Decimal(existing.netSalary).minus(existing.paidAmount);
+      if (remaining.lte(0)) {
+        throw new ConflictException("Salary is already fully paid");
+      }
+
+      const addPay =
+        input.paidAmount !== undefined && input.paidAmount !== ""
+          ? dec(input.paidAmount).toDecimalPlaces(2)
+          : remaining;
+      if (addPay.lte(0) || addPay.gt(remaining)) {
+        throw new BadRequestException(
+          `Payment amount must be between 0.01 and ${remaining.toFixed(2)}`
+        );
+      }
+
+      const nextPaid = new Prisma.Decimal(existing.paidAmount).plus(addPay).toDecimalPlaces(2);
+      const nextStatus = nextPaid.gte(existing.netSalary) ? "PAID" : "PARTIAL";
+
+      const updated = await tx.salaryRecord.update({
+        where: { id: existing.id },
+        data: {
+          paidAmount: nextPaid,
+          paymentStatus: nextStatus,
+          paymentDate: input.paymentDate ? new Date(input.paymentDate) : new Date(),
+          paymentMethod: input.paymentMethod || existing.paymentMethod || "CASH",
+          version: { increment: 1 },
+        },
+      });
+
+      await tx.expense.upsert({
+        where: {
+          organizationId_sourceModule_sourceRecordId: {
+            organizationId,
+            sourceModule: "STAFF_SALARY",
+            sourceRecordId: existing.id,
+          },
+        },
+        update: {
+          amount: nextPaid,
+          paidAmount: nextPaid,
+          paymentMethod: input.paymentMethod || existing.paymentMethod || "CASH",
+        },
+        create: {
+          organizationId,
+          crusherPlantId: existing.employee.crusherPlantId,
+          expenseNumber: `SAL-${existing.salaryMonth}-${existing.id.slice(0, 6)}`,
+          categoryCode: "STAFF_SALARY",
+          category: "Staff Salary",
+          description: `Salary ${existing.salaryMonth} — ${existing.employee.fullName}`,
+          amount: nextPaid,
+          paidAmount: nextPaid,
+          paymentMethod: input.paymentMethod || "CASH",
+          expenseDate: input.paymentDate ? new Date(input.paymentDate) : new Date(),
+          departmentCode: "CRUSHER",
+          costBucket: "OVERHEAD",
+          sourceModule: "STAFF_SALARY",
+          sourceRecordId: existing.id,
+          recordedById: userId,
+        },
+      });
+
+      return updated;
     });
   }
 
