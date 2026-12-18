@@ -31,6 +31,7 @@ export interface CreateSourcingInput {
     | "SOLING"
     | "ADDITIONAL_MATERIAL";
   supplierId?: string;
+  supplierName?: string;
   sourceId?: string;
   warehouseId?: string;
   purchaseDate: string;
@@ -70,6 +71,10 @@ export interface CreateSourcingInput {
   isNonStockExpense?: boolean;
   receiveImmediately?: boolean;
   supplierInvoiceNo?: string;
+  paymentType?: "CREDIT" | "FULL" | "PARTIAL";
+  paymentMethod?: "CASH" | "UPI" | "BANK_TRANSFER" | "CHEQUE";
+  paidAmount?: string;
+  paymentRef?: string;
   idempotencyKey?: string;
   items: SourcingItemInput[];
 }
@@ -219,14 +224,14 @@ export class SourcingService {
       if (!input.sourceId) {
         throw new BadRequestException("Own source requires sourceId");
       }
-      if (input.supplierId || input.supplierInvoiceNo) {
+      if (input.supplierId || input.supplierName?.trim() || input.supplierInvoiceNo) {
         throw new BadRequestException(
           "Own-source receipts must not reference a supplier or fictitious supplier invoice"
         );
       }
-    } else if (!input.supplierId) {
+    } else if (!input.supplierId && !input.supplierName?.trim()) {
       throw new BadRequestException(
-        `${input.sourcingMode} requires a valid supplierId`
+        `${input.sourcingMode} requires a supplier selection or name`
       );
     }
 
@@ -243,12 +248,49 @@ export class SourcingService {
           }
         }
 
-        if (input.supplierId) {
-          const sup = await tx.businessParty.findFirst({
-            where: { id: input.supplierId, organizationId, isSupplier: true },
-            select: { id: true },
-          });
-          if (!sup) throw new NotFoundException("Supplier not found");
+        let resolvedSupplierId = input.supplierId || null;
+        if (input.sourcingMode !== "OWN_SOURCE") {
+          if (resolvedSupplierId) {
+            const sup = await tx.businessParty.findFirst({
+              where: { id: resolvedSupplierId, organizationId, isSupplier: true },
+              select: { id: true },
+            });
+            if (!sup) throw new NotFoundException("Supplier not found");
+          } else if (input.supplierName?.trim()) {
+            const cleanName = input.supplierName.trim();
+            const existingSup = await tx.businessParty.findFirst({
+              where: {
+                organizationId,
+                name: { equals: cleanName, mode: "insensitive" },
+              },
+            });
+            if (existingSup) {
+              if (!existingSup.isSupplier || !existingSup.isActive) {
+                await tx.businessParty.update({
+                  where: { id: existingSup.id },
+                  data: { isSupplier: true, isActive: true, version: { increment: 1 } },
+                });
+              }
+              resolvedSupplierId = existingSup.id;
+            } else {
+              const supCode = `SUP-${Date.now().toString().slice(-5)}-${Math.floor(
+                10 + Math.random() * 89
+              )}`;
+              const createdSup = await tx.businessParty.create({
+                data: {
+                  organizationId,
+                  code: supCode,
+                  name: cleanName,
+                  businessName: cleanName,
+                  partyCategory: "GENERAL",
+                  isCustomer: false,
+                  isSupplier: true,
+                  isActive: true,
+                },
+              });
+              resolvedSupplierId = createdSup.id;
+            }
+          }
         }
 
         if (input.sourceId) {
@@ -419,7 +461,7 @@ export class SourcingService {
             referenceNo: refNo,
             sourcingMode: input.sourcingMode,
             procurementType: input.procurementType,
-            supplierId: input.supplierId || null,
+            supplierId: resolvedSupplierId,
             sourceId: input.sourceId || null,
             warehouseId: input.warehouseId || null,
             tripId,
@@ -525,15 +567,15 @@ export class SourcingService {
           }
 
           if (
-            input.supplierId &&
+            resolvedSupplierId &&
             input.sourcingMode !== "OWN_SOURCE" &&
             !input.isNonStockExpense &&
             totalAcquisitionCost.gt(0)
           ) {
             const autoInvoiceNo =
               input.supplierInvoiceNo?.trim() || `PINV-${record.referenceNo}`;
-            await this.createSupplierInvoiceInTx(tx, organizationId, userId, {
-              supplierId: input.supplierId,
+            const createdInv = await this.createSupplierInvoiceInTx(tx, organizationId, userId, {
+              supplierId: resolvedSupplierId,
               sourcingRecordId: record.id,
               invoiceNumber: autoInvoiceNo,
               invoiceDate: input.purchaseDate,
@@ -542,6 +584,62 @@ export class SourcingService {
               otherCharges: totalAcquisitionCost.minus(materialValue).minus(taxAmt),
               totalAmount: totalAcquisitionCost,
             });
+
+            const wantsPay =
+              input.paymentType === "FULL" ||
+              input.paymentType === "PARTIAL" ||
+              (input.paymentType === undefined && dec(input.paidAmount).gt(0));
+            if (wantsPay && tx.supplierPayment) {
+              const payAmt =
+                input.paymentType === "FULL"
+                  ? totalAcquisitionCost
+                  : dec(input.paidAmount).toDecimalPlaces(2);
+              if (payAmt.lte(0)) {
+                throw new BadRequestException("Part payment amount must be positive");
+              }
+              const allocAmt = Prisma.Decimal.min(
+                payAmt,
+                totalAcquisitionCost
+              ).toDecimalPlaces(2);
+              const invStatus = allocAmt.gte(totalAcquisitionCost) ? "PAID" : "PARTIAL";
+
+              await tx.purchaseInvoice.update({
+                where: { id: createdInv.id },
+                data: {
+                  paidAmount: allocAmt,
+                  status: invStatus,
+                  version: { increment: 1 },
+                },
+              });
+
+              const paySuffix = `${Date.now().toString().slice(-6)}-${Math.floor(
+                10 + Math.random() * 89
+              )}`;
+              await tx.supplierPayment.create({
+                data: {
+                  organizationId,
+                  supplierId: resolvedSupplierId,
+                  paymentNumber: `PAY-${paySuffix}`,
+                  paymentDate: new Date(input.purchaseDate),
+                  amount: payAmt,
+                  allocatedAmount: allocAmt,
+                  method: input.paymentMethod || "CASH",
+                  referenceNo: input.paymentRef?.trim() || null,
+                  remarks: `From Purchase ${record.referenceNo}`,
+                  isAdvance: payAmt.gt(allocAmt),
+                  recordedById: userId,
+                  allocations: {
+                    create: [
+                      {
+                        organizationId,
+                        invoiceId: createdInv.id,
+                        amount: allocAmt,
+                      },
+                    ],
+                  },
+                },
+              });
+            }
           }
         }
 

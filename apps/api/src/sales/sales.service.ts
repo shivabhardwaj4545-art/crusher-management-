@@ -891,6 +891,33 @@ export class SalesService {
         });
       }
 
+      if (input.vehicleId && tx.vehicleTrip) {
+        const totalQty = preparedItems.reduce(
+          (s, i) => s.plus(i.dispatchedQty),
+          new Prisma.Decimal(0)
+        );
+        await tx.vehicleTrip.create({
+          data: {
+            organizationId,
+            crusherPlantId: dispatch.crusherPlantId,
+            tripNumber: `TRP-${suffix}`,
+            vehicleId: input.vehicleId,
+            vehicleNumber: dispatch.vehicleNumber,
+            vehicleOwnership: dispatch.vehicleOwnership,
+            driverName: dispatch.driverName,
+            tripPurpose: "CUSTOMER_DELIVERY",
+            sourceLocation: dispatch.fromLocation || "Crusher Plant",
+            destinationLocation: dispatch.destination || customer.name,
+            materialId: preparedItems[0]?.materialId || null,
+            quantityCarried: totalQty,
+            unitCode: preparedItems[0]?.unitCode || null,
+            status: "COMPLETED",
+            remarks: `Auto from Sales Slip Sl.No ${dispatch.serialNo || dispatch.dispatchNumber}`,
+            createdById: userId,
+          },
+        });
+      }
+
       allOutboxIds.push(
         await this.outbox.enqueueInTx(
           tx,

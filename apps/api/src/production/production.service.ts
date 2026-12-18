@@ -943,6 +943,91 @@ export class ProductionService {
         include: { inputs: true, outputs: true },
       });
 
+      // Auto-link diesel consumption to FuelTank/FuelIssue & running hours to MachineryRunningLog
+      const dieselQty = new Prisma.Decimal(batch.dieselConsumedLitres ?? 0);
+      const runHours = new Prisma.Decimal(batch.crusherRunningHours ?? 0).plus(
+        batch.dgRunningHours ?? 0
+      );
+
+      let targetMachine: { id: string; crusherPlantId: string | null } | null = null;
+      if ((dieselQty.gt(0) || runHours.gt(0)) && tx.machinery) {
+        if (batch.machineryId) {
+          targetMachine = await tx.machinery.findFirst({
+            where: { id: batch.machineryId, organizationId },
+            select: { id: true, crusherPlantId: true },
+          });
+        } else {
+          targetMachine = await tx.machinery.findFirst({
+            where: {
+              organizationId,
+              status: { not: "RETIRED" },
+              category: { in: ["CRUSHER", "DG_SET"] },
+            },
+            orderBy: { category: "asc" },
+            select: { id: true, crusherPlantId: true },
+          });
+        }
+      }
+
+      if (dieselQty.gt(0) && tx.fuelTank && tx.fuelIssue) {
+        const tank = await tx.fuelTank.findFirst({
+          where: {
+            organizationId,
+            isActive: true,
+            ...(batch.crusherPlantId ? { crusherPlantId: batch.crusherPlantId } : {}),
+          },
+          orderBy: { currentBalance: "desc" },
+        });
+        if (tank && new Prisma.Decimal(tank.currentBalance).gte(dieselQty)) {
+          await tx.fuelTank.update({
+            where: { id: tank.id },
+            data: {
+              currentBalance: { decrement: dieselQty },
+              version: { increment: 1 },
+            },
+          });
+          await tx.fuelIssue.create({
+            data: {
+              organizationId,
+              issueNumber: `ISS-P-${batch.batchNumber}`,
+              tankId: tank.id,
+              targetType: "MACHINERY",
+              machineryId: targetMachine?.id || null,
+              operatorOrDriver: batch.supervisorName || null,
+              issuedAt: batch.productionDate,
+              quantityLitres: dieselQty,
+              actualConsumed: dieselQty,
+              remarks: `Auto from Production ${batch.batchNumber}`,
+              idempotencyKey: `PROD-${batch.id}`,
+              issuedById: userId,
+            },
+          });
+        }
+      }
+
+      if (runHours.gt(0) && targetMachine && tx.machinery && tx.machineryRunningLog) {
+        await tx.machinery.update({
+          where: { id: targetMachine.id },
+          data: {
+            currentHourMeter: { increment: runHours },
+            version: { increment: 1 },
+          },
+        });
+        await tx.machineryRunningLog.create({
+          data: {
+            organizationId,
+            machineryId: targetMachine.id,
+            logDate: batch.productionDate,
+            shift: batch.shift || "DAY",
+            operatorName: batch.supervisorName || null,
+            totalRunningHours: runHours,
+            dieselIssuedLitres: dieselQty,
+            reasonForOperation: `Auto from Production ${batch.batchNumber}`,
+            createdById: userId,
+          },
+        });
+      }
+
       await tx.auditLog.create({
         data: {
           organizationId,

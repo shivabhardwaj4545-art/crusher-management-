@@ -162,7 +162,26 @@ function DispatchContent({ canCreate }: { canCreate: boolean }) {
   const fleetQ = useQuery({
     queryKey: ["crusher-fleet-vehicles"],
     queryFn: () =>
-      apiFetch<{ vehicles: VehicleOption[] }>("/api/v1/crusher-fleet/overview"),
+      apiFetch<{
+        vehicles: VehicleOption[];
+        drivers: Array<{ id: string; fullName: string }>;
+      }>("/api/v1/crusher-fleet/overview"),
+  });
+
+  const ledgerQ = useQuery({
+    queryKey: ["crusher-customer-ledger"],
+    queryFn: () =>
+      apiFetch<{
+        ledgers: Array<{ customerId: string; outstandingBalance: string }>;
+      }>("/api/v1/crusher/finance/customer-ledger"),
+  });
+
+  const hrQ = useQuery({
+    queryKey: ["crusher-hr"],
+    queryFn: () =>
+      apiFetch<{
+        employees: Array<{ id: string; fullName: string; roleTitle: string }>;
+      }>("/api/v1/crusher/admin/hr"),
   });
 
   const fgStockQ = useQuery({
@@ -223,6 +242,41 @@ function DispatchContent({ canCreate }: { canCreate: boolean }) {
     }
     return Array.from(set);
   }, [fleetQ.data?.vehicles, regQ.data?.dispatches]);
+
+  const driverSuggestions = useMemo(() => {
+    const set = new Set<string>();
+    for (const d of fleetQ.data?.drivers ?? []) {
+      if (d.fullName) set.add(d.fullName);
+    }
+    for (const e of hrQ.data?.employees ?? []) {
+      if (/driver/i.test(e.roleTitle || "")) set.add(e.fullName);
+    }
+    for (const r of regQ.data?.dispatches ?? []) {
+      if (r.driverName) set.add(r.driverName);
+    }
+    return Array.from(set);
+  }, [fleetQ.data?.drivers, hrQ.data?.employees, regQ.data?.dispatches]);
+
+  const issuingSuggestions = useMemo(() => {
+    const set = new Set<string>();
+    for (const e of hrQ.data?.employees ?? []) {
+      if (/supervisor|manager|operator|billing|accountant/i.test(e.roleTitle || "")) {
+        set.add(e.fullName);
+      }
+    }
+    for (const r of regQ.data?.dispatches ?? []) {
+      if (r.dispatchOperatorName) set.add(r.dispatchOperatorName);
+    }
+    return Array.from(set);
+  }, [hrQ.data?.employees, regQ.data?.dispatches]);
+
+  const selectedCustomerBalance = useMemo(() => {
+    if (!customerId) return null;
+    const row = (ledgerQ.data?.ledgers ?? []).find(
+      (l) => l.customerId === customerId
+    );
+    return row ? Number(row.outstandingBalance) : null;
+  }, [customerId, ledgerQ.data?.ledgers]);
 
   const totalSlipAmount = useMemo(
     () =>
@@ -337,6 +391,8 @@ function DispatchContent({ canCreate }: { canCreate: boolean }) {
       qc.invalidateQueries({ queryKey: ["crusher-sales-register"] });
       qc.invalidateQueries({ queryKey: ["crusher-customer-ledger"] });
       qc.invalidateQueries({ queryKey: ["crusher-payments"] });
+      qc.invalidateQueries({ queryKey: ["crusher-fleet-vehicles"] });
+      qc.invalidateQueries({ queryKey: ["crusher-fleet"] });
       qc.invalidateQueries({ queryKey: ["crusher-invoices"] });
       qc.invalidateQueries({ queryKey: ["parties-customers"] });
       qc.invalidateQueries({ queryKey: ["crusher-orders"] });
@@ -556,6 +612,19 @@ function DispatchContent({ canCreate }: { canCreate: boolean }) {
                   placeholder="Type initials or party name..."
                   className="w-full rounded-lg border border-indigo-900/25 bg-white px-3 py-2 text-sm focus:border-amber-500 focus:outline-none"
                 />
+                {selectedCustomerBalance !== null && (
+                  <p
+                    className={`mt-1 text-[11px] font-semibold ${
+                      selectedCustomerBalance > 0
+                        ? "text-red-700"
+                        : "text-emerald-700"
+                    }`}
+                  >
+                    {selectedCustomerBalance > 0
+                      ? `Pending Udhari: ₹${selectedCustomerBalance.toLocaleString("en-IN")}`
+                      : "No pending balance"}
+                  </p>
+                )}
               </div>
             </div>
           </div>
@@ -858,11 +927,17 @@ function DispatchContent({ canCreate }: { canCreate: boolean }) {
               </label>
               <input
                 type="text"
+                list="crusher-driver-suggestions"
                 value={driverName}
                 onChange={(e) => setDriverName(e.target.value)}
                 placeholder="Driver name (optional)"
                 className="mt-1 w-full rounded-lg border border-indigo-900/25 bg-white px-3 py-2 text-sm focus:border-amber-500 focus:outline-none"
               />
+              <datalist id="crusher-driver-suggestions">
+                {driverSuggestions.map((d) => (
+                  <option key={d} value={d} />
+                ))}
+              </datalist>
             </div>
             <div>
               <label className="block text-xs font-semibold uppercase tracking-wide text-indigo-950">
@@ -870,11 +945,17 @@ function DispatchContent({ canCreate }: { canCreate: boolean }) {
               </label>
               <input
                 type="text"
+                list="crusher-issuing-suggestions"
                 value={dispatchOperatorName}
                 onChange={(e) => setDispatchOperatorName(e.target.value)}
                 placeholder="Issuing person name (optional)"
                 className="mt-1 w-full rounded-lg border border-indigo-900/25 bg-white px-3 py-2 text-sm focus:border-amber-500 focus:outline-none"
               />
+              <datalist id="crusher-issuing-suggestions">
+                {issuingSuggestions.map((op) => (
+                  <option key={op} value={op} />
+                ))}
+              </datalist>
             </div>
           </div>
 

@@ -435,4 +435,86 @@ describe("Crusher Phase 4: Production, Yield, Cost Allocation, Adjustments & Res
       })
     ).rejects.toThrow(ConflictException);
   });
+
+  it("postBatchToInventory deducts diesel from FuelTank and logs MachineryRunningLog when present", async () => {
+    const postMovementInTx = vi
+      .fn()
+      .mockResolvedValue({ movementId: "mv-1", balanceAfter: "100", outboxIds: [] });
+    const tankUpdate = vi.fn().mockResolvedValue({});
+    const fuelIssueCreate = vi.fn().mockResolvedValue({ id: "iss-1" });
+    const machUpdate = vi.fn().mockResolvedValue({});
+    const machLogCreate = vi.fn().mockResolvedValue({ id: "mlog-1" });
+
+    const prisma = {
+      runInTenantTransaction: vi.fn(async (_orgId, fn) =>
+        fn({
+          $queryRaw: vi.fn().mockResolvedValue([{ id: "batch-1", status: "APPROVED" }]),
+          crusherProductionBatch: {
+            findUnique: vi.fn().mockResolvedValue({
+              id: "batch-1",
+              batchNumber: "PROD-1",
+              crusherPlantId: "pl-1",
+              machineryId: null,
+              productionDate: new Date("2026-12-18"),
+              shift: "DAY",
+              supervisorName: "Rajesh Supervisor",
+              crusherRunningHours: new Prisma.Decimal("8"),
+              dgRunningHours: new Prisma.Decimal("0"),
+              dieselConsumedLitres: new Prisma.Decimal("65"),
+              inputs: [],
+              outputs: [],
+            }),
+            update: vi.fn().mockResolvedValue({ id: "batch-1", status: "INVENTORY_POSTED" }),
+          },
+          machinery: {
+            findFirst: vi.fn().mockResolvedValue({ id: "mach-1", crusherPlantId: "pl-1" }),
+            update: machUpdate,
+          },
+          fuelTank: {
+            findFirst: vi.fn().mockResolvedValue({
+              id: "tank-1",
+              currentBalance: new Prisma.Decimal("500"),
+            }),
+            update: tankUpdate,
+          },
+          fuelIssue: { create: fuelIssueCreate },
+          machineryRunningLog: { create: machLogCreate },
+          auditLog: { create: vi.fn().mockResolvedValue({}) },
+        })
+      ),
+    } as never;
+
+    const svc = new ProductionService(
+      prisma,
+      { postMovementInTx } as never,
+      { publishAfterCommit: vi.fn() } as never
+    );
+    await svc.postBatchToInventory("org-1", "u-1", "batch-1");
+
+    expect(tankUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          currentBalance: { decrement: new Prisma.Decimal("65") },
+        }),
+      })
+    );
+    expect(fuelIssueCreate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          tankId: "tank-1",
+          machineryId: "mach-1",
+          quantityLitres: new Prisma.Decimal("65"),
+        }),
+      })
+    );
+    expect(machLogCreate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          machineryId: "mach-1",
+          totalRunningHours: new Prisma.Decimal("8"),
+          dieselIssuedLitres: new Prisma.Decimal("65"),
+        }),
+      })
+    );
+  });
 });

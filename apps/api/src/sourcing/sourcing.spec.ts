@@ -290,4 +290,90 @@ describe("Crusher Phase 2: Sourcing, Trips, Invoices & Supplier Ledger", () => {
       })
     ).rejects.toThrow(ConflictException);
   });
+
+  it("createSourcingRecord auto-creates supplier from supplierName and records partial payment immediately", async () => {
+    const postMovementInTx = vi
+      .fn()
+      .mockResolvedValue({ movementId: "mv-1", balanceAfter: "100", outboxIds: [] });
+    const partyCreate = vi.fn().mockResolvedValue({ id: "sup-new", name: "Hill Stone Quarry" });
+    const invCreate = vi.fn().mockResolvedValue({ id: "pinv-1" });
+    const invUpdate = vi.fn().mockResolvedValue({});
+    const payCreate = vi.fn().mockResolvedValue({ id: "spay-1" });
+
+    const prisma = {
+      runInTenantTransaction: vi.fn(async (_orgId, fn) =>
+        fn({
+          businessParty: {
+            findFirst: vi.fn().mockResolvedValue(null),
+            create: partyCreate,
+          },
+          sourcingRecord: {
+            create: vi.fn().mockResolvedValue({
+              id: "src-new",
+              referenceNo: "SRC-1",
+              sourcingMode: "SUPPLIER_DELIVERY",
+              status: "RECEIVED",
+              totalAcquisitionCost: new Prisma.Decimal("5000.00"),
+            }),
+          },
+          purchaseInvoice: {
+            findUnique: vi.fn().mockResolvedValue(null),
+            create: invCreate,
+            update: invUpdate,
+          },
+          supplierPayment: { create: payCreate },
+          auditLog: { create: vi.fn().mockResolvedValue({}) },
+        })
+      ),
+    } as never;
+
+    const svc = new SourcingService(
+      prisma,
+      { postMovementInTx } as never,
+      { publishAfterCommit: vi.fn() } as never
+    );
+    await svc.createSourcingRecord("org-1", "u-1", {
+      sourcingMode: "SUPPLIER_DELIVERY",
+      procurementType: "RAW_STONE",
+      supplierName: "Hill Stone Quarry",
+      warehouseId: "wh-raw",
+      purchaseDate: "2026-12-18",
+      receiveImmediately: true,
+      paymentType: "PARTIAL",
+      paymentMethod: "CASH",
+      paidAmount: "2000",
+      items: [
+        {
+          materialId: "mat-raw",
+          unitCode: "MT",
+          orderedQty: "10",
+          receivedQty: "10",
+          unitRate: "500",
+        },
+      ],
+    });
+
+    expect(partyCreate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ name: "Hill Stone Quarry", isSupplier: true }),
+      })
+    );
+    expect(invUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          paidAmount: new Prisma.Decimal("2000.00"),
+          status: "PARTIAL",
+        }),
+      })
+    );
+    expect(payCreate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          supplierId: "sup-new",
+          amount: new Prisma.Decimal("2000.00"),
+          method: "CASH",
+        }),
+      })
+    );
+  });
 });

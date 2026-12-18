@@ -17,6 +17,7 @@ import {
   CrusherShell,
   hasCrusherPermission,
 } from "@/components/crusher/CrusherShell";
+import { CustomerAutocompleteInput } from "@/components/crusher/CustomerAutocompleteInput";
 import { apiFetch } from "@/lib/api";
 
 interface SourcingOverviewResponse {
@@ -92,6 +93,7 @@ function PurchasesContent({ canCreate }: { canCreate: boolean }) {
   const [search, setSearch] = useState("");
 
   const [supplierId, setSupplierId] = useState("");
+  const [supplierName, setSupplierName] = useState("");
   const [purchaseDate, setPurchaseDate] = useState(() =>
     new Date().toISOString().slice(0, 10)
   );
@@ -102,6 +104,12 @@ function PurchasesContent({ canCreate }: { canCreate: boolean }) {
   const [shipmentMode, setShipmentMode] = useState<
     "SUPPLIER_DELIVERY" | "SELF_PICKUP"
   >("SUPPLIER_DELIVERY");
+  const [paymentType, setPaymentType] = useState<"CREDIT" | "FULL" | "PARTIAL">("CREDIT");
+  const [paymentMethod, setPaymentMethod] = useState<
+    "CASH" | "UPI" | "BANK_TRANSFER" | "CHEQUE"
+  >("CASH");
+  const [paidAmount, setPaidAmount] = useState("");
+  const [paymentRef, setPaymentRef] = useState("");
 
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
@@ -213,9 +221,8 @@ function PurchasesContent({ canCreate }: { canCreate: boolean }) {
 
   const createPurchase = useMutation({
     mutationFn: () => {
-      const chosenSupplierId = supplierId || suppliers[0]?.id;
-      if (!chosenSupplierId) {
-        throw new Error("Please select a supplier first.");
+      if (!supplierId && !supplierName.trim()) {
+        throw new Error("Please select or type a supplier name.");
       }
       if (!selectedMaterial) {
         throw new Error("Please select a material.");
@@ -231,17 +238,27 @@ function PurchasesContent({ canCreate }: { canCreate: boolean }) {
       if (!Number.isFinite(r) || r < 0) {
         throw new Error("Please enter a valid rate.");
       }
+      if (paymentType === "PARTIAL" && !(Number(paidAmount) > 0)) {
+        throw new Error("Please enter a positive Paid Amount for part payment.");
+      }
 
       return apiFetch("/api/v1/sourcing/records", {
         method: "POST",
         body: JSON.stringify({
           sourcingMode: shipmentMode,
           procurementType: "RAW_STONE",
-          supplierId: chosenSupplierId,
+          supplierId: supplierId || undefined,
+          supplierName: supplierName.trim() || undefined,
           warehouseId: rawWarehouse.id,
           purchaseDate,
           transportIncluded: shipmentMode === "SUPPLIER_DELIVERY",
           receiveImmediately: true,
+          paymentType,
+          ...(paymentType !== "CREDIT" ? { paymentMethod } : {}),
+          ...(paymentType === "PARTIAL" ? { paidAmount: String(paidAmount) } : {}),
+          ...(paymentType !== "CREDIT" && paymentMethod !== "CASH" && paymentRef.trim()
+            ? { paymentRef: paymentRef.trim() }
+            : {}),
           idempotencyKey: `src-${Date.now()}`,
           items: [
             {
@@ -260,12 +277,19 @@ function PurchasesContent({ canCreate }: { canCreate: boolean }) {
     onSuccess: () => {
       setErrorMsg(null);
       setSuccessMsg(
-        "Purchase recorded — Raw Inventory, Purchase Invoices & Supplier Ledger updated."
+        "Purchase recorded — Raw Inventory, Purchase Payments & Supplier Ledger updated."
       );
+      setSupplierId("");
+      setSupplierName("");
       setQuantity("");
       setRate(null);
       setTotalAmount("");
+      setPaymentType("CREDIT");
+      setPaymentMethod("CASH");
+      setPaidAmount("");
+      setPaymentRef("");
       queryClient.invalidateQueries({ queryKey: ["sourcing"] });
+      queryClient.invalidateQueries({ queryKey: ["parties", "supplier"] });
       queryClient.invalidateQueries({ queryKey: ["inventory"] });
       queryClient.invalidateQueries({ queryKey: ["crusher-master"] });
       queryClient.invalidateQueries({ queryKey: ["crusher-executive-dash"] });
@@ -389,27 +413,23 @@ function PurchasesContent({ canCreate }: { canCreate: boolean }) {
           )}
 
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            <label className="block space-y-1.5">
-              <span className="text-xs font-semibold text-slate-700">
+            <div className="space-y-1.5">
+              <span className="block text-xs font-semibold text-slate-700">
                 Supplier Name *
               </span>
-              <select
-                required
-                value={supplierId || suppliers[0]?.id || ""}
-                onChange={(e) => setSupplierId(e.target.value)}
-                className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-xs"
-              >
-                {suppliers.length === 0 ? (
-                  <option value="">No suppliers found</option>
-                ) : (
-                  suppliers.map((s) => (
-                    <option key={s.id} value={s.id}>
-                      {s.name} ({s.code})
-                    </option>
-                  ))
-                )}
-              </select>
-            </label>
+              <CustomerAutocompleteInput
+                customers={suppliers}
+                selectedCustomerId={supplierId}
+                value={supplierName}
+                onChange={({ customerId, customerName }) => {
+                  setSupplierId(customerId);
+                  setSupplierName(customerName);
+                }}
+                entityLabel="supplier"
+                placeholder="Type initials or supplier name..."
+                className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-xs focus:border-teal-600 focus:outline-none"
+              />
+            </div>
 
             <label className="block space-y-1.5">
               <span className="text-xs font-semibold text-slate-700">Date *</span>
@@ -542,6 +562,107 @@ function PurchasesContent({ canCreate }: { canCreate: boolean }) {
                   </div>
                 </button>
               </div>
+            </div>
+
+            <div className="sm:col-span-2 lg:col-span-3 rounded-xl border border-slate-200 bg-slate-50/70 p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-slate-700">
+                  Payment Status
+                </span>
+                <span className="text-[11px] text-slate-500">
+                  Updates Purchase Payments &amp; Supplier Ledger automatically
+                </span>
+              </div>
+
+              <div className="grid grid-cols-3 gap-2">
+                {(
+                  [
+                    { id: "CREDIT", label: "Credit (Due)" },
+                    { id: "FULL", label: "Full Paid" },
+                    { id: "PARTIAL", label: "Part Payment" },
+                  ] as const
+                ).map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => setPaymentType(opt.id)}
+                    className={`rounded-lg border px-3 py-2 text-xs font-semibold transition ${
+                      paymentType === opt.id
+                        ? "border-teal-700 bg-teal-700 text-white"
+                        : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+
+              {paymentType !== "CREDIT" && (
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 pt-1">
+                  <div>
+                    <label className="block text-[11px] font-medium text-slate-600">
+                      Paid Via *
+                    </label>
+                    <select
+                      value={paymentMethod}
+                      onChange={(e) =>
+                        setPaymentMethod(
+                          e.target.value as
+                            | "CASH"
+                            | "UPI"
+                            | "BANK_TRANSFER"
+                            | "CHEQUE"
+                        )
+                      }
+                      className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
+                    >
+                      <option value="CASH">Cash</option>
+                      <option value="UPI">UPI</option>
+                      <option value="BANK_TRANSFER">Bank Transfer</option>
+                      <option value="CHEQUE">Cheque</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-medium text-slate-600">
+                      {paymentType === "FULL"
+                        ? "Paid Amount (Auto)"
+                        : "Paid Amount (₹) *"}
+                    </label>
+                    {paymentType === "FULL" ? (
+                      <div className="mt-1 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-bold text-emerald-800">
+                        ₹
+                        {Number(computedTotal || 0).toLocaleString("en-IN")}
+                      </div>
+                    ) : (
+                      <input
+                        type="number"
+                        step="any"
+                        min="0"
+                        value={paidAmount}
+                        onChange={(e) => setPaidAmount(e.target.value)}
+                        placeholder="e.g. 5000"
+                        className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold"
+                      />
+                    )}
+                  </div>
+
+                  {paymentMethod !== "CASH" && (
+                    <div>
+                      <label className="block text-[11px] font-medium text-slate-600">
+                        UTR / Ref No.
+                      </label>
+                      <input
+                        type="text"
+                        value={paymentRef}
+                        onChange={(e) => setPaymentRef(e.target.value)}
+                        placeholder="Optional Ref No."
+                        className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
+                      />
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
           </div>
 

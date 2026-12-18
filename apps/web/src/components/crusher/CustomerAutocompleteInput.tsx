@@ -21,6 +21,7 @@ export function CustomerAutocompleteInput({
   value,
   onChange,
   placeholder = "Type customer initials or name...",
+  entityLabel = "customer",
   className = "",
 }: {
   customers: CustomerOption[];
@@ -28,6 +29,7 @@ export function CustomerAutocompleteInput({
   value: string;
   onChange: (next: { customerId: string; customerName: string }) => void;
   placeholder?: string;
+  entityLabel?: string;
   className?: string;
 }) {
   const [open, setOpen] = useState(false);
@@ -135,7 +137,7 @@ export function CustomerAutocompleteInput({
       {showNewCustomerHint && (
         <div className="mt-1 inline-flex items-center gap-1 text-[11px] font-medium text-emerald-700">
           <UserPlus className="h-3 w-3" />
-          New customer &ldquo;{value.trim()}&rdquo; will be saved automatically
+          New {entityLabel} &ldquo;{value.trim()}&rdquo; will be saved automatically
         </div>
       )}
 
@@ -175,7 +177,7 @@ export function CustomerAutocompleteInput({
               className="flex w-full items-center gap-1.5 border-t border-slate-100 bg-emerald-50/60 px-3 py-2 text-left text-xs font-medium text-emerald-800 hover:bg-emerald-50"
             >
               <UserPlus className="h-3.5 w-3.5" />
-              Use &ldquo;{value.trim()}&rdquo; (auto-adds as customer)
+              Use &ldquo;{value.trim()}&rdquo; (auto-adds as {entityLabel})
             </button>
           )}
         </div>

@@ -66,6 +66,7 @@ function SalaryContent({ canCreate }: { canCreate: boolean }) {
   const [amountOverrides, setAmountOverrides] = useState<Record<string, string>>(
     {}
   );
+  const [deductAdvMap, setDeductAdvMap] = useState<Record<string, boolean>>({});
   const [partPayTarget, setPartPayTarget] = useState<{
     employeeId: string;
     salaryId?: string;
@@ -158,11 +159,13 @@ function SalaryContent({ canCreate }: { canCreate: boolean }) {
       employeeId,
       daysPresent,
       basicSalary,
+      advanceAdjusted,
       paidAmount,
     }: {
       employeeId: string;
       daysPresent: number;
       basicSalary: string;
+      advanceAdjusted?: string;
       paidAmount: string;
     }) =>
       apiFetch("/api/v1/crusher/admin/salary", {
@@ -172,6 +175,7 @@ function SalaryContent({ canCreate }: { canCreate: boolean }) {
           salaryMonth: selectedMonth,
           daysPresent: String(daysPresent),
           basicSalary,
+          advanceAdjusted: advanceAdjusted || "0",
           paidAmount,
           paymentMethod,
           paymentDate: new Date().toISOString().slice(0, 10),
@@ -400,6 +404,12 @@ function SalaryContent({ canCreate }: { canCreate: boolean }) {
                   const openAdv = openAdvanceByEmployee.get(emp.id) ?? 0;
                   const suggested = getSuggestedBasic(emp);
                   const draftAmt = amountOverrides[emp.id] ?? String(suggested);
+                  const grossNum = Number(draftAmt || 0);
+                  const deductEnabled = Boolean(deductAdvMap[emp.id]) && openAdv > 0 && !existingRec;
+                  const advToDeduct = deductEnabled
+                    ? Math.min(openAdv, Math.max(0, grossNum))
+                    : 0;
+                  const netPayableNum = Math.max(0, grossNum - advToDeduct);
 
                   const isBusy =
                     recordSalaryMut.isPending || payExistingMut.isPending;
@@ -419,8 +429,31 @@ function SalaryContent({ canCreate }: { canCreate: boolean }) {
                           {Number(emp.salaryRate).toLocaleString("en-IN")}
                         </div>
                         {openAdv > 0 && (
-                          <div className="mt-0.5 text-[11px] font-medium text-amber-700">
-                            Open Advance: ₹{openAdv.toLocaleString("en-IN")}
+                          <div className="mt-0.5 space-y-1">
+                            <div className="text-[11px] font-medium text-amber-700">
+                              Open Advance: ₹{openAdv.toLocaleString("en-IN")}
+                            </div>
+                            {!existingRec && (
+                              <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-700 cursor-pointer">
+                                <input
+                                  type="checkbox"
+                                  checked={Boolean(deductAdvMap[emp.id])}
+                                  onChange={(e) =>
+                                    setDeductAdvMap((prev) => ({
+                                      ...prev,
+                                      [emp.id]: e.target.checked,
+                                    }))
+                                  }
+                                  className="rounded border-slate-300 text-amber-600"
+                                />
+                                Deduct advance (₹
+                                {Math.min(
+                                  openAdv,
+                                  Math.max(0, grossNum)
+                                ).toLocaleString("en-IN")}
+                                )
+                              </label>
+                            )}
                           </div>
                         )}
                       </td>
@@ -464,20 +497,28 @@ function SalaryContent({ canCreate }: { canCreate: boolean }) {
                             )}
                           </div>
                         ) : (
-                          <input
-                            type="number"
-                            min="0"
-                            step="any"
-                            value={draftAmt}
-                            onChange={(e) =>
-                              setAmountOverrides({
-                                ...amountOverrides,
-                                [emp.id]: e.target.value,
-                              })
-                            }
-                            placeholder="Enter salary ₹"
-                            className="w-32 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono text-sm font-semibold"
-                          />
+                          <div className="space-y-1">
+                            <input
+                              type="number"
+                              min="0"
+                              step="any"
+                              value={draftAmt}
+                              onChange={(e) =>
+                                setAmountOverrides({
+                                  ...amountOverrides,
+                                  [emp.id]: e.target.value,
+                                })
+                              }
+                              placeholder="Enter salary ₹"
+                              className="w-32 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono text-sm font-semibold"
+                            />
+                            {advToDeduct > 0 && (
+                              <div className="text-[11px] font-medium text-emerald-700">
+                                Net after adv: ₹
+                                {netPayableNum.toLocaleString("en-IN")}
+                              </div>
+                            )}
+                          </div>
                         )}
                       </td>
 
@@ -513,15 +554,12 @@ function SalaryContent({ canCreate }: { canCreate: boolean }) {
                                           salaryId: existingRec.id,
                                         });
                                       } else {
-                                        const amt =
-                                          Number(draftAmt) > 0
-                                            ? draftAmt
-                                            : "0";
                                         recordSalaryMut.mutate({
                                           employeeId: emp.id,
                                           daysPresent: stats.effectiveDays,
-                                          basicSalary: amt,
-                                          paidAmount: amt,
+                                          basicSalary: String(Math.max(0, grossNum)),
+                                          advanceAdjusted: String(advToDeduct),
+                                          paidAmount: String(netPayableNum),
                                         });
                                       }
                                     }}
@@ -538,7 +576,7 @@ function SalaryContent({ canCreate }: { canCreate: boolean }) {
                                       const maxPay = existingRec
                                         ? Number(existingRec.netSalary) -
                                           Number(existingRec.paidAmount)
-                                        : Number(draftAmt || 0);
+                                        : netPayableNum;
                                       setPartPayTarget({
                                         employeeId: emp.id,
                                         salaryId: existingRec?.id,
@@ -559,10 +597,8 @@ function SalaryContent({ canCreate }: { canCreate: boolean }) {
                                         recordSalaryMut.mutate({
                                           employeeId: emp.id,
                                           daysPresent: stats.effectiveDays,
-                                          basicSalary:
-                                            Number(draftAmt) > 0
-                                              ? draftAmt
-                                              : "0",
+                                          basicSalary: String(Math.max(0, grossNum)),
+                                          advanceAdjusted: String(advToDeduct),
                                           paidAmount: "0",
                                         })
                                       }
@@ -607,8 +643,8 @@ function SalaryContent({ canCreate }: { canCreate: boolean }) {
                                       recordSalaryMut.mutate({
                                         employeeId: emp.id,
                                         daysPresent: stats.effectiveDays,
-                                        basicSalary:
-                                          Number(draftAmt) > 0 ? draftAmt : "0",
+                                        basicSalary: String(Math.max(0, grossNum)),
+                                        advanceAdjusted: String(advToDeduct),
                                         paidAmount: partPayTarget.amount,
                                       });
                                     }

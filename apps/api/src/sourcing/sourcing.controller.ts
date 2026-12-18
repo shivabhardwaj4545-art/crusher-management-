@@ -86,6 +86,10 @@ class CreateSourcingDto {
   supplierId?: string;
 
   @IsOptional()
+  @IsString()
+  supplierName?: string;
+
+  @IsOptional()
   @IsUUID()
   sourceId?: string;
 
@@ -239,6 +243,22 @@ class CreateSourcingDto {
   @IsOptional()
   @IsString()
   supplierInvoiceNo?: string;
+
+  @IsOptional()
+  @IsIn(["CREDIT", "FULL", "PARTIAL"])
+  paymentType?: "CREDIT" | "FULL" | "PARTIAL";
+
+  @IsOptional()
+  @IsIn(["CASH", "UPI", "BANK_TRANSFER", "CHEQUE"])
+  paymentMethod?: "CASH" | "UPI" | "BANK_TRANSFER" | "CHEQUE";
+
+  @IsOptional()
+  @IsNumberString()
+  paidAmount?: string;
+
+  @IsOptional()
+  @IsString()
+  paymentRef?: string;
 
   @IsOptional()
   @IsString()

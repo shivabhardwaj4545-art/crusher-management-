@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowLeft,
@@ -119,6 +119,20 @@ interface MaterialOption {
   unit: { code: string };
 }
 
+interface HrAttendanceOverview {
+  employees: Array<{
+    id: string;
+    fullName: string;
+    roleTitle: string;
+  }>;
+  attendance: Array<{
+    employeeId: string;
+    workDate: string;
+    status: string;
+    employee: { fullName: string; roleTitle: string };
+  }>;
+}
+
 function ProductionContent({
   canCreate,
   canManage,
@@ -139,7 +153,9 @@ function ProductionContent({
   );
   const [runningHours, setRunningHours] = useState("");
   const [supervisorName, setSupervisorName] = useState("");
+  const [supervisorManual, setSupervisorManual] = useState(false);
   const [labourCount, setLabourCount] = useState("");
+  const [labourManual, setLabourManual] = useState(false);
   const [dieselUsed, setDieselUsed] = useState("");
   const [dailyNote, setDailyNote] = useState("");
   const [postImmediately, setPostImmediately] = useState(true);
@@ -168,6 +184,48 @@ function ProductionContent({
     queryKey: ["crusher-materials-list"],
     queryFn: () => apiFetch<MaterialOption[]>("/api/v1/crusher-master/materials"),
   });
+  const hrQ = useQuery({
+    queryKey: ["crusher-hr"],
+    queryFn: () => apiFetch<HrAttendanceOverview>("/api/v1/crusher/admin/hr"),
+  });
+
+  const attendanceForDay = useMemo(() => {
+    const presentRows = (hrQ.data?.attendance ?? []).filter(
+      (a) =>
+        a.workDate.slice(0, 10) === productionDate &&
+        ["PRESENT", "LATE", "HALF_DAY", "OVERTIME"].includes(a.status)
+    );
+    const supervisors = presentRows
+      .filter((a) =>
+        /supervisor|manager/i.test(a.employee?.roleTitle || "")
+      )
+      .map((a) => a.employee.fullName);
+    const allSupervisors = (hrQ.data?.employees ?? [])
+      .filter((e) => /supervisor|manager/i.test(e.roleTitle || ""))
+      .map((e) => e.fullName);
+    return {
+      presentCount: presentRows.length,
+      supervisorSuggestions: Array.from(
+        new Set([...supervisors, ...allSupervisors])
+      ),
+      presentSupervisors: supervisors,
+    };
+  }, [hrQ.data, productionDate]);
+
+  useEffect(() => {
+    if (!labourManual && attendanceForDay.presentCount > 0) {
+      setLabourCount(String(attendanceForDay.presentCount));
+    }
+  }, [attendanceForDay.presentCount, labourManual]);
+
+  useEffect(() => {
+    if (
+      !supervisorManual &&
+      attendanceForDay.presentSupervisors.length === 1
+    ) {
+      setSupervisorName(attendanceForDay.presentSupervisors[0]);
+    }
+  }, [attendanceForDay.presentSupervisors, supervisorManual]);
 
   const rawMaterials = useMemo(
     () =>
@@ -322,7 +380,9 @@ function ProductionContent({
           : `Production ${res.batchNumber} submitted for approval.`
       );
       setRunningHours("");
+      setSupervisorManual(false);
       setSupervisorName("");
+      setLabourManual(false);
       setLabourCount("");
       setDieselUsed("");
       setDailyNote("");
@@ -330,6 +390,8 @@ function ProductionContent({
       setOutputs([{ materialId: "", qty: "" }]);
       qc.invalidateQueries({ queryKey: ["crusher-production"] });
       qc.invalidateQueries({ queryKey: ["crusher-inv"] });
+      qc.invalidateQueries({ queryKey: ["fuel"] });
+      qc.invalidateQueries({ queryKey: ["crusher-fleet"] });
       qc.invalidateQueries({ queryKey: ["crusher-executive-dash"] });
     },
     onError: (e: Error) => {
@@ -465,7 +527,11 @@ function ProductionContent({
                 type="date"
                 required
                 value={productionDate}
-                onChange={(e) => setProductionDate(e.target.value)}
+                onChange={(e) => {
+                  setProductionDate(e.target.value);
+                  setLabourManual(false);
+                  setSupervisorManual(false);
+                }}
                 className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
               />
             </label>
@@ -491,11 +557,20 @@ function ProductionContent({
               </span>
               <input
                 type="text"
+                list="production-supervisor-list"
                 placeholder="e.g. Rajesh Kumar"
                 value={supervisorName}
-                onChange={(e) => setSupervisorName(e.target.value)}
+                onChange={(e) => {
+                  setSupervisorManual(true);
+                  setSupervisorName(e.target.value);
+                }}
                 className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
               />
+              <datalist id="production-supervisor-list">
+                {attendanceForDay.supervisorSuggestions.map((name) => (
+                  <option key={name} value={name} />
+                ))}
+              </datalist>
             </label>
 
             <label className="block space-y-1.5">
@@ -507,9 +582,17 @@ function ProductionContent({
                 min="0"
                 placeholder="e.g. 10 labours"
                 value={labourCount}
-                onChange={(e) => setLabourCount(e.target.value)}
+                onChange={(e) => {
+                  setLabourManual(true);
+                  setLabourCount(e.target.value);
+                }}
                 className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
               />
+              {attendanceForDay.presentCount > 0 && (
+                <span className="block text-[10px] text-emerald-700">
+                  From attendance: {attendanceForDay.presentCount} present
+                </span>
+              )}
             </label>
 
             <label className="block space-y-1.5">
