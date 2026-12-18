@@ -39,7 +39,7 @@ export default function LoginPage() {
     try {
       const res = await apiFetch<{
         mfaRequired: boolean;
-        user?: { isSiteEmployee?: boolean };
+        user?: { isSiteEmployee?: boolean; roles?: string[] };
       }>("/api/v1/auth/login", {
         method: "POST",
         body: JSON.stringify({
@@ -54,10 +54,15 @@ export default function LoginPage() {
         return;
       }
 
+      const roles = res.user?.roles ?? [];
       if (res.user?.isSiteEmployee) {
         router.push("/site");
-      } else {
+      } else if (
+        roles.some((r) => ["OWNER", "ADMIN", "VIEWER"].includes(r))
+      ) {
         router.push("/dashboard");
+      } else {
+        router.push("/crusher");
       }
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "Invalid login ID or password");

@@ -5,6 +5,7 @@ import {
   NotFoundException,
 } from "@nestjs/common";
 import { Prisma } from "@prisma/client";
+import { CRUSHER_ROLE_DEFINITIONS } from "../crusher-config/crusher-rbac.constants";
 import { computeComplianceDocStatus } from "../crusher-hr-compliance/crusher-hr-compliance.service";
 import { computeDocExpiryStatus } from "../crusher-fleet/crusher-fleet.service";
 import { InventoryService } from "../inventory/inventory.service";
@@ -59,6 +60,8 @@ export class CrusherHubService {
         ? { crusherPlantId: filters.crusherPlantId }
         : {};
 
+      const crusherRoleCodes = CRUSHER_ROLE_DEFINITIONS.map((r) => r.code);
+
       const [
         sourcing,
         purchaseInvoices,
@@ -82,14 +85,24 @@ export class CrusherHubService {
         attendance,
         rateApprovals,
         gpsDevices,
+        employeeAdvances,
+        salaryRecords,
+        staffLoginsCount,
+        salesReturns,
+        customerOpeningRows,
       ] = await Promise.all([
         tx.sourcingRecord.findMany({
           where: { organizationId, status: { not: "CANCELLED" }, ...plantFilter },
-          include: { items: true },
+          include: {
+            items: true,
+            supplier: { select: { name: true } },
+            source: { select: { name: true } },
+          },
+          orderBy: { purchaseDate: "desc" },
         }),
         tx.purchaseInvoice.findMany({
-          where: { organizationId },
-          select: { totalAmount: true, paidAmount: true },
+          where: { organizationId, status: { not: "CANCELLED" } },
+          select: { totalAmount: true, paidAmount: true, creditedAmount: true },
         }),
         tx.supplierPayment.findMany({
           where: { organizationId },
@@ -100,6 +113,7 @@ export class CrusherHubService {
           include: {
             outputs: { include: { material: { select: { code: true, name: true } } } },
           },
+          orderBy: { productionDate: "desc" },
         }),
         tx.inventoryBalance.findMany({
           where: { organizationId },
@@ -112,11 +126,18 @@ export class CrusherHubService {
         tx.salesDispatch.findMany({
           where: { organizationId, status: { not: "CANCELLED" }, ...plantFilter },
           include: {
+            customer: { select: { name: true } },
             items: { include: { material: { select: { code: true, name: true } } } },
           },
+          orderBy: { dispatchDate: "desc" },
         }),
         tx.invoice.findMany({
-          where: { organizationId, status: { not: "CANCELLED" }, ...plantFilter },
+          where: {
+            organizationId,
+            status: { not: "CANCELLED" },
+            customerId: { not: null },
+            ...plantFilter,
+          },
           select: {
             subtotal: true,
             transportCharges: true,
@@ -128,11 +149,18 @@ export class CrusherHubService {
         }),
         tx.customerPayment.findMany({
           where: { organizationId, status: "POSTED" },
-          select: { paymentDate: true, amountReceived: true, paymentMethod: true },
+          select: {
+            paymentDate: true,
+            amountReceived: true,
+            paymentMethod: true,
+            customer: { select: { name: true } },
+          },
+          orderBy: { paymentDate: "desc" },
         }),
         tx.expense.findMany({
           where: { organizationId, approvalStatus: "APPROVED", ...plantFilter },
-          select: { category: true, categoryCode: true, amount: true, expenseDate: true },
+          select: { category: true, categoryCode: true, amount: true, expenseDate: true, description: true },
+          orderBy: { expenseDate: "desc" },
         }),
         tx.vehicle.findMany({
           where: { organizationId, ...plantFilter },
@@ -155,6 +183,7 @@ export class CrusherHubService {
         tx.fuelIssue.findMany({
           where: { organizationId },
           select: { issuedAt: true, quantityLitres: true, estimatedCost: true, abnormalFlag: true },
+          orderBy: { issuedAt: "desc" },
         }),
         tx.machinery.findMany({
           where: { organizationId, ...plantFilter },
@@ -182,45 +211,95 @@ export class CrusherHubService {
           where: { organizationId },
           select: { connectivityStatus: true },
         }),
+        tx.employeeAdvance?.findMany
+          ? tx.employeeAdvance.findMany({
+              where: { organizationId },
+              select: { amount: true, recoveredAmount: true, status: true },
+            })
+          : Promise.resolve([]),
+        tx.salaryRecord?.findMany
+          ? tx.salaryRecord.findMany({
+              where: { organizationId },
+              select: {
+                salaryMonth: true,
+                netSalary: true,
+                paidAmount: true,
+                paymentStatus: true,
+              },
+            })
+          : Promise.resolve([]),
+        tx.user?.count
+          ? tx.user.count({
+              where: {
+                organizationId,
+                isActive: true,
+                roleAssignments: {
+                  some: {
+                    OR: [
+                      { role: { code: { in: crusherRoleCodes } } },
+                      {
+                        role: { code: "SITE_EMPLOYEE" },
+                        department: { code: "CRUSHER" },
+                      },
+                    ],
+                  },
+                },
+              },
+            })
+          : Promise.resolve(0),
+        tx.salesReturn?.findMany
+          ? tx.salesReturn.findMany({
+              where: { organizationId },
+              select: { totalCreditAmount: true },
+            })
+          : Promise.resolve([]),
+        tx.businessParty?.findMany
+          ? tx.businessParty.findMany({
+              where: { organizationId, isCustomer: true, isActive: true },
+              select: { openingBalance: true },
+            })
+          : Promise.resolve([]),
       ]);
 
-      // Date window filter helper
+      // Date window filter helper (defaults to todayStr for "Today" KPIs unless user picks date range)
+      const hasDateFilter = Boolean(filters?.dateFrom || filters?.dateTo);
       const inRange = (d: Date) => {
         const s = d.toISOString().slice(0, 10);
         if (filters?.dateFrom && s < filters.dateFrom) return false;
         if (filters?.dateTo && s > filters.dateTo) return false;
         return true;
       };
+      const inPeriod = (d: Date) =>
+        hasDateFilter ? inRange(d) : d.toISOString().slice(0, 10) === todayStr;
 
-      const todayDispatches = dispatches.filter(
-        (d) => d.dispatchDate.toISOString().slice(0, 10) === todayStr
-      );
+      const todayDispatches = dispatches.filter((d) => inPeriod(d.dispatchDate));
       const todaySalesRs = todayDispatches.reduce(
         (sum, d) =>
           sum
             .plus(d.items.reduce((ls, i) => ls.plus(i.totalLineAmount), new Prisma.Decimal(0)))
-            .plus(d.transportCharges),
+            .plus(d.transportCharges)
+            .plus(d.royaltyCharges ?? 0),
         new Prisma.Decimal(0)
       );
 
       const todayCollectionsRs = customerPayments
-        .filter((p) => p.paymentDate.toISOString().slice(0, 10) === todayStr)
+        .filter((p) => inPeriod(p.paymentDate))
         .reduce((s, p) => s.plus(p.amountReceived), new Prisma.Decimal(0));
 
       const cashCollectionsRs = customerPayments
-        .filter((p) => p.paymentMethod === "CASH")
+        .filter((p) => p.paymentMethod === "CASH" && inRange(p.paymentDate))
         .reduce((s, p) => s.plus(p.amountReceived), new Prisma.Decimal(0));
       const bankCollectionsRs = customerPayments
-        .filter((p) => p.paymentMethod !== "CASH")
+        .filter((p) => p.paymentMethod !== "CASH" && inRange(p.paymentDate))
         .reduce((s, p) => s.plus(p.amountReceived), new Prisma.Decimal(0));
 
       const todayPurchasesRs = sourcing
-        .filter((r) => r.purchaseDate.toISOString().slice(0, 10) === todayStr)
+        .filter((r) => inPeriod(r.purchaseDate))
         .reduce((s, r) => s.plus(r.totalAcquisitionCost), new Prisma.Decimal(0));
 
       const nonFuelExpenses = expenses.filter((e) => e.categoryCode !== "FUEL_CHARGES");
       const todayExpensesRs = nonFuelExpenses
-        .filter((e) => e.expenseDate.toISOString().slice(0, 10) === todayStr)
+        .filter((e) => inPeriod(e.expenseDate))
         .reduce((s, e) => s.plus(e.amount), new Prisma.Decimal(0));
 
       const monthlySalesRs = invoices
@@ -233,27 +312,36 @@ export class CrusherHubService {
         .filter((e) => e.expenseDate.toISOString().slice(0, 7) === monthPrefix)
         .reduce((s, e) => s.plus(e.amount), new Prisma.Decimal(0));
 
-      const outstandingCustomerRs = invoices.reduce(
-        (s, i) => s.plus(new Prisma.Decimal(i.totalAmount).minus(i.paidAmount)),
+      const customerOpeningTotal = customerOpeningRows.reduce(
+        (s, c) => s.plus(c.openingBalance),
         new Prisma.Decimal(0)
       );
-      const totalBilledSup = purchaseInvoices.reduce(
-        (s, p) => s.plus(p.totalAmount),
+      const totalCustomerInvoiced = invoices.reduce(
+        (s, i) => s.plus(i.totalAmount),
         new Prisma.Decimal(0)
       );
-      const totalPaidSup = supplierPayments.reduce(
-        (s, p) => s.plus(p.amount),
+      const totalCustomerPayments = customerPayments.reduce(
+        (s, p) => s.plus(p.amountReceived),
         new Prisma.Decimal(0)
       );
-      const outstandingSupplierRs = Prisma.Decimal.max(
-        new Prisma.Decimal(0),
-        totalBilledSup.minus(totalPaidSup)
+      const totalSalesReturns = salesReturns.reduce(
+        (s, r) => s.plus(r.totalCreditAmount),
+        new Prisma.Decimal(0)
       );
+      const outstandingCustomerRs = customerOpeningTotal
+        .plus(totalCustomerInvoiced)
+        .minus(totalCustomerPayments)
+        .minus(totalSalesReturns);
+
+      const outstandingSupplierRs = purchaseInvoices.reduce((s, p) => {
+        const due = new Prisma.Decimal(p.totalAmount)
+          .minus(p.paidAmount)
+          .minus(p.creditedAmount ?? 0);
+        return due.gt(0) ? s.plus(due) : s;
+      }, new Prisma.Decimal(0));
 
       // Operational KPIs
-      const todaySourcing = sourcing.filter(
-        (r) => r.purchaseDate.toISOString().slice(0, 10) === todayStr
-      );
+      const todaySourcing = sourcing.filter((r) => inPeriod(r.purchaseDate));
       const rawReceivedTodayQty = todaySourcing.reduce(
         (s, r) =>
           s.plus(r.items.reduce((is, it) => is.plus(it.receivedQty), new Prisma.Decimal(0))),
@@ -268,7 +356,7 @@ export class CrusherHubService {
         );
 
       const productionTodayQty = productionBatches
-        .filter((b) => b.productionDate.toISOString().slice(0, 10) === todayStr)
+        .filter((b) => inPeriod(b.productionDate))
         .reduce(
           (s, b) =>
             s.plus(
@@ -283,6 +371,13 @@ export class CrusherHubService {
         new Prisma.Decimal(0)
       );
 
+      const rawStockQty = balances
+        .filter((b) => b.material.classification === "RAW_MATERIAL")
+        .reduce((s, b) => s.plus(b.quantityOnHand), new Prisma.Decimal(0));
+      const finishedStockQty = balances
+        .filter((b) => b.material.classification === "FINISHED_GOOD")
+        .reduce((s, b) => s.plus(b.quantityOnHand), new Prisma.Decimal(0));
+
       const uniqueTrucksDispatchedToday = new Set(
         todayDispatches.map((d) => d.vehicleNumber)
       ).size;
@@ -293,10 +388,10 @@ export class CrusherHubService {
       );
 
       const dieselPurchasedTodayL = fuelPurchases
-        .filter((f) => f.purchaseDate.toISOString().slice(0, 10) === todayStr)
+        .filter((f) => inPeriod(f.purchaseDate))
         .reduce((s, f) => s.plus(f.quantityLitres), new Prisma.Decimal(0));
       const dieselIssuedTodayL = fuelIssues
-        .filter((f) => f.issuedAt.toISOString().slice(0, 10) === todayStr)
+        .filter((f) => inPeriod(f.issuedAt))
         .reduce((s, f) => s.plus(f.quantityLitres), new Prisma.Decimal(0));
       const availableDieselL = fuelTanks.reduce(
         (s, t) => s.plus(t.currentBalance),
@@ -309,12 +404,47 @@ export class CrusherHubService {
       const excavatorRunningHours = machineryLogs
         .filter((l) => l.machinery.category === "EXCAVATOR" && inRange(l.logDate))
         .reduce((s, l) => s.plus(l.totalRunningHours), new Prisma.Decimal(0));
+      const crusherLogHours = machineryLogs
+        .filter((l) => l.machinery.category === "CRUSHER" && inRange(l.logDate))
+        .reduce((s, l) => s.plus(l.totalRunningHours), new Prisma.Decimal(0));
+      const crusherBatchHours = productionBatches
+        .filter((b) => inRange(b.productionDate))
+        .reduce((s, b) => s.plus(b.crusherRunningHours ?? 0), new Prisma.Decimal(0));
+      const crusherRunningHours = crusherLogHours.gt(0) ? crusherLogHours : crusherBatchHours;
 
       const employeesPresentToday = attendance.filter(
         (a) =>
           a.workDate.toISOString().slice(0, 10) === todayStr &&
-          ["PRESENT", "HALF_DAY", "OVERTIME"].includes(a.status)
+          ["PRESENT", "HALF_DAY", "OVERTIME", "LATE"].includes(a.status)
       ).length;
+
+      const openAdvancesRs = employeeAdvances
+        .filter((a) => a.status !== "RECOVERED")
+        .reduce(
+          (s, a) =>
+            s.plus(
+              Prisma.Decimal.max(
+                new Prisma.Decimal(0),
+                new Prisma.Decimal(a.amount).minus(a.recoveredAmount)
+              )
+            ),
+          new Prisma.Decimal(0)
+        );
+      const unpaidSalaryRs = salaryRecords
+        .filter((s) => s.paymentStatus !== "PAID")
+        .reduce(
+          (sum, r) =>
+            sum.plus(
+              Prisma.Decimal.max(
+                new Prisma.Decimal(0),
+                new Prisma.Decimal(r.netSalary).minus(r.paidAmount)
+              )
+            ),
+          new Prisma.Decimal(0)
+        );
+      const paidSalaryMonthRs = salaryRecords
+        .filter((s) => s.salaryMonth === monthPrefix)
+        .reduce((sum, r) => sum.plus(r.paidAmount), new Prisma.Decimal(0));
 
       // Charts aggregations
       const salesTrendMap = new Map<string, { date: string; sales: number; collections: number }>();
@@ -414,8 +544,11 @@ export class CrusherHubService {
       ).length;
 
       const alerts = [
-        ...(rateApprovals.length > 0
-          ? [{ severity: "warning", title: `${rateApprovals.length} pending customer rate approval(s)`, href: "/crusher/rate-approvals" }]
+        ...(unpaidSalaryRs.gt(0)
+          ? [{ severity: "warning", title: `₹${unpaidSalaryRs.toFixed(0)} staff salary pending`, href: "/crusher/salary" }]
+          : []),
+        ...(outstandingSupplierRs.gt(0)
+          ? [{ severity: "info", title: `₹${outstandingSupplierRs.toFixed(0)} supplier payable(s) pending`, href: "/crusher/purchase-payments" }]
           : []),
         ...(lowRawCount > 0
           ? [{ severity: "warning", title: `${lowRawCount} raw material SKU(s) below minimum stock`, href: "/crusher/raw-inventory" }]
@@ -443,6 +576,60 @@ export class CrusherHubService {
           : []),
       ];
 
+      const recentActivity = [
+        ...dispatches.slice(0, 4).map((d) => {
+          const qty = d.items.reduce((s, i) => s + Number(i.dispatchedQty), 0);
+          const amt =
+            d.items.reduce((s, i) => s + Number(i.totalLineAmount), 0) +
+            Number(d.transportCharges);
+          return {
+            type: "SALES",
+            department: "Sales & Billing",
+            title: `Slip #${d.serialNo ?? d.dispatchNumber} • ${d.customer?.name ?? "Customer"}`,
+            detail: `${d.vehicleNumber} • ${qty.toFixed(1)} qty`,
+            amountRs: amt.toFixed(2),
+            date: d.dispatchDate.toISOString().slice(0, 10),
+            href: "/crusher/dispatches",
+          };
+        }),
+        ...productionBatches.slice(0, 4).map((b) => {
+          const outQty = b.outputs.reduce((s, o) => s + Number(o.quantityProduced), 0);
+          return {
+            type: "PRODUCTION",
+            department: "Production",
+            title: `${b.batchNumber} (${b.shift})`,
+            detail: `${outQty.toFixed(1)} produced • ${Number(b.crusherRunningHours ?? 0)} hrs • ${b.labourCount} labour`,
+            amountRs: Number(b.totalBatchCost ?? 0).toFixed(2),
+            date: b.productionDate.toISOString().slice(0, 10),
+            href: "/crusher/production",
+          };
+        }),
+        ...sourcing.slice(0, 4).map((r) => {
+          const recQty = r.items.reduce((s, i) => s + Number(i.receivedQty), 0);
+          const srcName = r.supplier?.name ?? r.source?.name ?? r.sourcingMode;
+          return {
+            type: "PROCUREMENT",
+            department: "Procurement & Sourcing",
+            title: `${r.sourcingMode === "OWN_SOURCE" ? "Own Source" : "Purchase"} • ${srcName}`,
+            detail: `${recQty.toFixed(1)} qty received`,
+            amountRs: Number(r.totalAcquisitionCost).toFixed(2),
+            date: r.purchaseDate.toISOString().slice(0, 10),
+            href: "/crusher/purchases",
+          };
+        }),
+        ...customerPayments.slice(0, 3).map((p) => ({
+          type: "COLLECTION",
+          department: "Finance & Accounts",
+          title: `Payment • ${p.customer?.name ?? "Customer"}`,
+          detail: p.paymentMethod,
+          amountRs: Number(p.amountReceived).toFixed(2),
+          date: p.paymentDate.toISOString().slice(0, 10),
+          href: "/crusher/payments",
+        })),
+      ]
+        .sort((a, b) => b.date.localeCompare(a.date))
+        .slice(0, 10);
+
       return {
         financial: {
           todaySalesRs: todaySalesRs.toFixed(2),
@@ -456,12 +643,17 @@ export class CrusherHubService {
           estimatedOperatingProfitRs: monthlySalesRs.minus(monthlyExpensesRs).toFixed(2),
           cashCollectionsRs: cashCollectionsRs.toFixed(2),
           bankCollectionsRs: bankCollectionsRs.toFixed(2),
+          openAdvancesRs: openAdvancesRs.toFixed(2),
+          unpaidSalaryRs: unpaidSalaryRs.toFixed(2),
+          paidSalaryMonthRs: paidSalaryMonthRs.toFixed(2),
         },
         operational: {
           rawReceivedTodayQty: rawReceivedTodayQty.toFixed(2),
           ownSourceReceivedTodayQty: ownSourceReceivedTodayQty.toFixed(2),
           productionTodayQty: productionTodayQty.toFixed(2),
           finishedSoldTodayQty: finishedSoldTodayQty.toFixed(2),
+          rawStockQty: rawStockQty.toFixed(2),
+          finishedStockQty: finishedStockQty.toFixed(2),
           dispatchTripsToday: todayDispatches.length,
           uniqueTrucksDispatchedToday,
           activeVehiclesCount: vehicles.length,
@@ -470,10 +662,12 @@ export class CrusherHubService {
           dieselPurchasedTodayL: dieselPurchasedTodayL.toFixed(2),
           dieselIssuedTodayL: dieselIssuedTodayL.toFixed(2),
           availableDieselL: availableDieselL.toFixed(2),
+          crusherRunningHours: crusherRunningHours.toFixed(2),
           dgRunningHours: dgRunningHours.toFixed(2),
           excavatorRunningHours: excavatorRunningHours.toFixed(2),
           employeesTotal: employees.length,
           employeesPresentToday,
+          staffLoginsCount,
           pendingRateApprovals: rateApprovals.length,
         },
         charts: {
@@ -486,6 +680,7 @@ export class CrusherHubService {
           expenseCategoryDistribution: Array.from(expCatMap.values()),
         },
         alerts,
+        recentActivity,
       };
     });
   }

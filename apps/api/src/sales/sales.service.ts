@@ -1708,7 +1708,15 @@ export class SalesService {
   async getSalesRegisterOverview(organizationId: string) {
     return this.prisma.runInTenantTransaction(organizationId, async (tx) => {
       const todayStr = new Date().toISOString().slice(0, 10);
-      const [dispatches, invoices, returns, totalDispatchCount] = await Promise.all([
+      const [
+        dispatches,
+        invoices,
+        returns,
+        totalDispatchCount,
+        allCustomerPayments,
+        allCustomerReturns,
+        customers,
+      ] = await Promise.all([
         tx.salesDispatch.findMany({
           where: { organizationId },
           include: {
@@ -1725,14 +1733,13 @@ export class SalesService {
           take: 150,
         }),
         tx.invoice.findMany({
-          where: { organizationId },
+          where: { organizationId, customerId: { not: null } },
           include: {
             taxConfig: { select: { code: true, name: true, ratePercent: true } },
             customer: { select: { code: true, name: true, gstin: true } },
             items: true,
           },
           orderBy: { createdAt: "desc" },
-          take: 100,
         }),
         tx.salesReturn.findMany({
           where: { organizationId },
@@ -1744,6 +1751,18 @@ export class SalesService {
           take: 50,
         }),
         tx.salesDispatch.count({ where: { organizationId } }),
+        tx.customerPayment.findMany({
+          where: { organizationId, status: "POSTED" },
+          select: { amountReceived: true },
+        }),
+        tx.salesReturn.findMany({
+          where: { organizationId },
+          select: { totalCreditAmount: true },
+        }),
+        tx.businessParty.findMany({
+          where: { organizationId, isCustomer: true, isActive: true },
+          select: { openingBalance: true },
+        }),
       ]);
 
       const activeDispatches = dispatches.filter((d) => d.status !== "CANCELLED");
@@ -1766,8 +1785,16 @@ export class SalesService {
         (s, i) => s.plus(i.totalAmount),
         new Prisma.Decimal(0)
       );
-      const totalCollectedRs = activeInvoices.reduce(
-        (s, i) => s.plus(i.paidAmount),
+      const totalCollectedRs = allCustomerPayments.reduce(
+        (s, p) => s.plus(p.amountReceived),
+        new Prisma.Decimal(0)
+      );
+      const totalReturnsCreditRs = allCustomerReturns.reduce(
+        (s, r) => s.plus(r.totalCreditAmount),
+        new Prisma.Decimal(0)
+      );
+      const totalCustomerOpeningRs = customers.reduce(
+        (s, c) => s.plus(c.openingBalance),
         new Prisma.Decimal(0)
       );
 
@@ -1802,7 +1829,11 @@ export class SalesService {
           totalInvoicesIssued: activeInvoices.length,
           totalInvoicedRs: totalInvoicedRs.toFixed(2),
           totalCollectedRs: totalCollectedRs.toFixed(2),
-          totalOutstandingRs: totalInvoicedRs.minus(totalCollectedRs).toFixed(2),
+          totalOutstandingRs: totalCustomerOpeningRs
+            .plus(totalInvoicedRs)
+            .minus(totalCollectedRs)
+            .minus(totalReturnsCreditRs)
+            .toFixed(2),
           nextSerialNo: String(301 + totalDispatchCount),
         },
         materialBreakdown: Array.from(matSalesMap.values()).map((m) => ({

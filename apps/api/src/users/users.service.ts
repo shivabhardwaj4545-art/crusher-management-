@@ -5,8 +5,12 @@ import {
   NotFoundException,
 } from "@nestjs/common";
 import * as argon2 from "argon2";
+import { Prisma } from "@prisma/client";
+import { CRUSHER_ROLE_DEFINITIONS } from "../crusher-config/crusher-rbac.constants";
 import { PrismaService } from "../prisma/prisma.service";
 import { RedisService } from "../redis/redis.service";
+
+const DEPARTMENT_ROLE_CODES = CRUSHER_ROLE_DEFINITIONS.map((r) => r.code);
 
 @Injectable()
 export class UsersService {
@@ -353,6 +357,334 @@ export class UsersService {
       loginId: updated.email,
       fullName: updated.fullName,
       isActive: updated.isActive,
+    };
+  }
+
+  private async upsertCrusherRoleInTx(
+    tx: Prisma.TransactionClient,
+    organizationId: string,
+    roleCode: string
+  ) {
+    const def = CRUSHER_ROLE_DEFINITIONS.find((r) => r.code === roleCode);
+    if (!def) {
+      throw new BadRequestException(`Invalid Crusher department role: ${roleCode}`);
+    }
+
+    const roleRow = await tx.role.upsert({
+      where: { organizationId_code: { organizationId, code: def.code } },
+      update: { name: def.name, requiresMfa: def.requiresMfa },
+      create: {
+        organizationId,
+        code: def.code,
+        name: def.name,
+        isSystem: true,
+        requiresMfa: def.requiresMfa,
+      },
+    });
+
+    for (const perm of def.permissions) {
+      await tx.rolePermission.upsert({
+        where: {
+          roleId_resource_action: {
+            roleId: roleRow.id,
+            resource: perm.resource,
+            action: perm.action,
+          },
+        },
+        update: {},
+        create: {
+          organizationId,
+          roleId: roleRow.id,
+          resource: perm.resource,
+          action: perm.action,
+        },
+      });
+    }
+
+    return { roleRow, def };
+  }
+
+  async listCrusherDepartmentLogins(organizationId: string) {
+    return this.prisma.runInTenantTransaction(organizationId, async (tx) => {
+      const users = await tx.user.findMany({
+        where: {
+          organizationId,
+          roleAssignments: {
+            some: { role: { code: { in: DEPARTMENT_ROLE_CODES } } },
+          },
+        },
+        select: {
+          id: true,
+          email: true,
+          fullName: true,
+          isActive: true,
+          createdAt: true,
+          roleAssignments: {
+            select: {
+              role: { select: { code: true, name: true } },
+            },
+          },
+        },
+        orderBy: { createdAt: "desc" },
+        take: 200,
+      });
+
+      const roles = CRUSHER_ROLE_DEFINITIONS.filter((r) => r.code !== "AUDITOR").map(
+        (r) => ({
+          code: r.code,
+          name: r.name,
+          description: r.description ?? "",
+          homePath: r.homePath ?? "/crusher",
+        })
+      );
+
+      return {
+        roles,
+        users: users
+          .filter(
+            (u) => !u.roleAssignments.some((ra) => ra.role.code === "OWNER")
+          )
+          .map((u) => {
+            const deptRole = u.roleAssignments.find((ra) =>
+              DEPARTMENT_ROLE_CODES.includes(ra.role.code)
+            )?.role;
+            return {
+              id: u.id,
+              loginId: u.email,
+              fullName: u.fullName,
+              isActive: u.isActive,
+              createdAt: u.createdAt,
+              roleCode: deptRole?.code ?? "",
+              roleName: deptRole?.name ?? "",
+            };
+          }),
+      };
+    });
+  }
+
+  async createCrusherDepartmentLogin(
+    organizationId: string,
+    actorId: string,
+    input: {
+      loginId: string;
+      fullName: string;
+      password: string;
+      roleCode: string;
+    }
+  ) {
+    const normalizedLoginId = input.loginId.trim().toLowerCase();
+    if (normalizedLoginId.length < 3) {
+      throw new BadRequestException("Login ID must be at least 3 characters");
+    }
+
+    const passwordHash = await argon2.hash(input.password, {
+      type: argon2.argon2id,
+    });
+
+    return this.prisma.runInTenantTransaction(organizationId, async (tx) => {
+      const existing = await tx.user.findFirst({
+        where: { email: normalizedLoginId },
+        select: { id: true },
+      });
+      if (existing) {
+        throw new ConflictException(
+          `Login ID "${normalizedLoginId}" is already in use`
+        );
+      }
+
+      const { roleRow, def } = await this.upsertCrusherRoleInTx(
+        tx,
+        organizationId,
+        input.roleCode.trim().toUpperCase()
+      );
+
+      const crusherDept = await tx.department.findFirst({
+        where: { organizationId, code: "CRUSHER" },
+        select: { id: true },
+      });
+
+      const createdUser = await tx.user.create({
+        data: {
+          organizationId,
+          email: normalizedLoginId,
+          fullName: input.fullName.trim(),
+          passwordHash,
+          isActive: true,
+        },
+      });
+
+      await tx.userRoleAssignment.create({
+        data: {
+          organizationId,
+          userId: createdUser.id,
+          roleId: roleRow.id,
+          departmentId: crusherDept?.id ?? null,
+        },
+      });
+
+      await tx.auditLog.create({
+        data: {
+          organizationId,
+          actorId,
+          action: "user.crusher_login.created",
+          resource: "users",
+          resourceId: createdUser.id,
+          metadata: {
+            loginId: normalizedLoginId,
+            roleCode: def.code,
+          },
+        },
+      });
+
+      return {
+        id: createdUser.id,
+        loginId: createdUser.email,
+        fullName: createdUser.fullName,
+        isActive: createdUser.isActive,
+        roleCode: def.code,
+        roleName: def.name,
+      };
+    });
+  }
+
+  async updateCrusherDepartmentLogin(
+    organizationId: string,
+    actorId: string,
+    userId: string,
+    input: {
+      fullName?: string;
+      password?: string;
+      roleCode?: string;
+      isActive?: boolean;
+    }
+  ) {
+    const newPasswordHash = input.password
+      ? await argon2.hash(input.password, { type: argon2.argon2id })
+      : undefined;
+
+    const { updated, revokedJtis } = await this.prisma.runInTenantTransaction(
+      organizationId,
+      async (tx) => {
+        const target = await tx.user.findFirst({
+          where: { id: userId, organizationId },
+          include: {
+            roleAssignments: { include: { role: true } },
+          },
+        });
+        if (!target) {
+          throw new NotFoundException("Department login not found");
+        }
+        if (target.roleAssignments.some((ra) => ra.role.code === "OWNER")) {
+          throw new BadRequestException("Owner account cannot be modified here");
+        }
+
+        const user = await tx.user.update({
+          where: { id: target.id },
+          data: {
+            ...(input.fullName !== undefined
+              ? { fullName: input.fullName.trim() }
+              : {}),
+            ...(newPasswordHash !== undefined
+              ? { passwordHash: newPasswordHash }
+              : {}),
+            ...(input.isActive !== undefined
+              ? { isActive: input.isActive }
+              : {}),
+          },
+          select: {
+            id: true,
+            email: true,
+            fullName: true,
+            isActive: true,
+          },
+        });
+
+        let assignedRoleCode = target.roleAssignments[0]?.role.code ?? "";
+        let assignedRoleName = target.roleAssignments[0]?.role.name ?? "";
+
+        if (input.roleCode) {
+          const { roleRow, def } = await this.upsertCrusherRoleInTx(
+            tx,
+            organizationId,
+            input.roleCode.trim().toUpperCase()
+          );
+          const crusherDept = await tx.department.findFirst({
+            where: { organizationId, code: "CRUSHER" },
+            select: { id: true },
+          });
+          await tx.userRoleAssignment.deleteMany({
+            where: { organizationId, userId: target.id },
+          });
+          await tx.userRoleAssignment.create({
+            data: {
+              organizationId,
+              userId: target.id,
+              roleId: roleRow.id,
+              departmentId: crusherDept?.id ?? null,
+            },
+          });
+          assignedRoleCode = def.code;
+          assignedRoleName = def.name;
+        }
+
+        let jtis: string[] = [];
+        if (
+          input.isActive === false ||
+          newPasswordHash !== undefined ||
+          input.roleCode !== undefined
+        ) {
+          const activeSessions = await tx.userSession.findMany({
+            where: { organizationId, userId: target.id, revokedAt: null },
+            select: { jti: true },
+          });
+          jtis = activeSessions.map((s) => s.jti);
+          if (jtis.length > 0) {
+            await tx.userSession.updateMany({
+              where: { organizationId, userId: target.id, revokedAt: null },
+              data: { revokedAt: new Date() },
+            });
+          }
+        }
+
+        await tx.auditLog.create({
+          data: {
+            organizationId,
+            actorId,
+            action: "user.crusher_login.updated",
+            resource: "users",
+            resourceId: target.id,
+            metadata: {
+              roleCode: assignedRoleCode,
+              isActive: input.isActive,
+              passwordReset: Boolean(newPasswordHash),
+            },
+          },
+        });
+
+        return {
+          updated: {
+            ...user,
+            roleCode: assignedRoleCode,
+            roleName: assignedRoleName,
+          },
+          revokedJtis: jtis,
+        };
+      }
+    );
+
+    await Promise.all(
+      revokedJtis.map((jti) =>
+        this.redis.set(RedisService.revokedSessionKey(jti), "1", 15 * 60)
+      )
+    );
+
+    return {
+      id: updated.id,
+      loginId: updated.email,
+      fullName: updated.fullName,
+      isActive: updated.isActive,
+      roleCode: updated.roleCode,
+      roleName: updated.roleName,
     };
   }
 }

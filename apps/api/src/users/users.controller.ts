@@ -73,6 +73,43 @@ class UpdateEmployeeLoginDto {
   projectIds?: string[];
 }
 
+class CreateCrusherLoginDto {
+  @IsString()
+  @MinLength(3)
+  loginId!: string;
+
+  @IsString()
+  @MinLength(2)
+  fullName!: string;
+
+  @IsString()
+  @MinLength(6)
+  password!: string;
+
+  @IsString()
+  roleCode!: string;
+}
+
+class UpdateCrusherLoginDto {
+  @IsOptional()
+  @IsString()
+  @MinLength(2)
+  fullName?: string;
+
+  @IsOptional()
+  @IsString()
+  @MinLength(6)
+  password?: string;
+
+  @IsOptional()
+  @IsString()
+  roleCode?: string;
+
+  @IsOptional()
+  @IsBoolean()
+  isActive?: boolean;
+}
+
 @Controller("api/v1/users")
 @UseGuards(AuthGuard, PermissionsGuard)
 export class UsersController {
@@ -116,6 +153,45 @@ export class UsersController {
     @Body() dto: UpdateEmployeeLoginDto
   ) {
     return this.usersService.updateEmployeeLogin(
+      req.user.organizationId,
+      req.user.userId,
+      id,
+      dto
+    );
+  }
+
+  @Get("crusher-logins")
+  @RequirePermission("users", "manage")
+  @Header("Cache-Control", "private, no-store")
+  listCrusherLogins(@Req() req: Request & { user: AuthenticatedUser }) {
+    return this.usersService.listCrusherDepartmentLogins(req.user.organizationId);
+  }
+
+  @Post("crusher-logins")
+  @UseGuards(CsrfGuard)
+  @RequirePermission("users", "manage")
+  @Header("Cache-Control", "private, no-store")
+  createCrusherLogin(
+    @Req() req: Request & { user: AuthenticatedUser },
+    @Body() dto: CreateCrusherLoginDto
+  ) {
+    return this.usersService.createCrusherDepartmentLogin(
+      req.user.organizationId,
+      req.user.userId,
+      dto
+    );
+  }
+
+  @Patch("crusher-logins/:id")
+  @UseGuards(CsrfGuard)
+  @RequirePermission("users", "manage")
+  @Header("Cache-Control", "private, no-store")
+  updateCrusherLogin(
+    @Req() req: Request & { user: AuthenticatedUser },
+    @Param("id") id: string,
+    @Body() dto: UpdateCrusherLoginDto
+  ) {
+    return this.usersService.updateCrusherDepartmentLogin(
       req.user.organizationId,
       req.user.userId,
       id,

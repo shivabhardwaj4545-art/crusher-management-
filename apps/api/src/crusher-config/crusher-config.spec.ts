@@ -171,5 +171,22 @@ describe("Crusher Phase 1: Foundation, Master Data & Role Matrix", () => {
         (p) => p.resource === "billing" && p.action === "*"
       )
     ).toBe(false);
+
+    const purchaseOp = CRUSHER_ROLE_DEFINITIONS.find(
+      (r) => r.code === "PURCHASE_OPERATOR"
+    );
+    expect(
+      purchaseOp?.permissions.some((p) => p.resource === "sources" && p.action === "manage")
+    ).toBe(true);
+
+    const prodSup = CRUSHER_ROLE_DEFINITIONS.find(
+      (r) => r.code === "PRODUCTION_SUPERVISOR"
+    );
+    expect(
+      prodSup?.permissions.some((p) => p.resource === "production" && p.action === "manage")
+    ).toBe(true);
+    expect(
+      prodSup?.permissions.some((p) => p.resource === "hr" && p.action === "read")
+    ).toBe(true);
   });
 });

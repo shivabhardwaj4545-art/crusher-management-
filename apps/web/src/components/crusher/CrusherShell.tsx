@@ -16,6 +16,7 @@ import {
   FileSpreadsheet,
   Fuel,
   History,
+  KeyRound,
   Layers,
   LayoutDashboard,
   LogOut,
@@ -282,10 +283,16 @@ const CRUSHER_NAV_GROUPS: CrusherNavGroup[] = [
         requiredPerm: { resource: "audit", action: "read" },
       },
       {
+        label: "Staff Logins & Access",
+        href: "/crusher/access",
+        icon: KeyRound,
+        requiredPerm: { resource: "users", action: "manage" },
+      },
+      {
         label: "Plant Config & Roles",
         href: "/crusher/settings",
         icon: Settings,
-        requiredPerm: { resource: "crusher", action: "read" },
+        requiredPerm: { resource: "crusher", action: "manage" },
       },
     ],
   },
@@ -362,6 +369,12 @@ export function CrusherShell({
 
   const visibleGroups = CRUSHER_ROLE_FILTER(CRUSHER_NAV_GROUPS, user.permissions);
 
+  const isAdminPanelUser =
+    hasCrusherPermission(user.permissions, "users", "manage") ||
+    Boolean(
+      user.roles?.some((r) => ["OWNER", "ADMIN", "VIEWER"].includes(r))
+    );
+
   const SidebarBody = (
     <div className="flex h-full flex-col border-r border-slate-200 bg-white text-slate-800">
       <div
@@ -393,15 +406,17 @@ export function CrusherShell({
         </button>
       </div>
 
-      <div className="px-2.5 pt-3">
-        <Link
-          href="/dashboard"
-          className="flex items-center justify-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100"
-        >
-          <ArrowLeft className="h-3.5 w-3.5 shrink-0" />
-          {!collapsed && <span>Central ERP</span>}
-        </Link>
-      </div>
+      {isAdminPanelUser && (
+        <div className="px-2.5 pt-3">
+          <Link
+            href="/dashboard"
+            className="flex items-center justify-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+          >
+            <ArrowLeft className="h-3.5 w-3.5 shrink-0" />
+            {!collapsed && <span>Central ERP</span>}
+          </Link>
+        </div>
+      )}
 
       <nav className="flex-1 space-y-2 overflow-y-auto px-2.5 py-3">
         {visibleGroups.map((group) => {

@@ -1,8 +1,9 @@
 "use client";
 
 import React, { useState } from "react";
+import Link from "next/link";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Factory, Plus, Shield } from "lucide-react";
+import { Factory, KeyRound, Plus, Shield } from "lucide-react";
 import {
   CrusherShell,
   hasCrusherPermission,
@@ -275,17 +276,26 @@ function SettingsContent({ canManage }: { canManage: boolean }) {
 
       {/* Role & Permission Matrix */}
       <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs space-y-4">
-        <div className="flex items-center gap-2.5">
-          <Shield className="h-5 w-5 text-teal-700" />
-          <div>
-            <h2 className="text-sm font-bold text-slate-900">
-              Configured Roles &amp; Permissions Matrix ({roles.length})
-            </h2>
-            <p className="text-xs text-slate-500">
-              Backend-enforced RBAC across Crusher, Finance, Inventory, Compliance, and
-              Site Employee isolation.
-            </p>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <Shield className="h-5 w-5 text-teal-700" />
+            <div>
+              <h2 className="text-sm font-bold text-slate-900">
+                Configured Roles &amp; Permissions Matrix ({roles.length})
+              </h2>
+              <p className="text-xs text-slate-500">
+                Backend-enforced RBAC across Crusher, Finance, Inventory, Compliance, and
+                Site Employee isolation.
+              </p>
+            </div>
           </div>
+          <Link
+            href="/crusher/access"
+            className="inline-flex items-center gap-1.5 rounded-xl bg-amber-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-amber-700"
+          >
+            <KeyRound className="h-3.5 w-3.5" />
+            Create / Manage Staff Logins
+          </Link>
         </div>
 
         <div className="grid gap-3 md:grid-cols-2">

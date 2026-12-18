@@ -769,7 +769,11 @@ export class CrusherFinanceService {
           },
         }),
         tx.invoice.findMany({
-          where: { organizationId, status: { not: "CANCELLED" } },
+          where: {
+            organizationId,
+            status: { not: "CANCELLED" },
+            customerId: { not: null },
+          },
           select: { subtotal: true, transportCharges: true, royaltyCharges: true, totalAmount: true, paidAmount: true },
         }),
         tx.salesReturn.findMany({

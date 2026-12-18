@@ -22,7 +22,11 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
-import { CrusherShell } from "@/components/crusher/CrusherShell";
+import {
+  CrusherShell,
+  hasCrusherPermission,
+  type CrusherMeUser,
+} from "@/components/crusher/CrusherShell";
 import { apiFetch } from "@/lib/api";
 
 interface ExecutiveDashboardData {
@@ -38,12 +42,17 @@ interface ExecutiveDashboardData {
     estimatedOperatingProfitRs: string;
     cashCollectionsRs: string;
     bankCollectionsRs: string;
+    openAdvancesRs?: string;
+    unpaidSalaryRs?: string;
+    paidSalaryMonthRs?: string;
   };
   operational: {
     rawReceivedTodayQty: string;
     ownSourceReceivedTodayQty: string;
     productionTodayQty: string;
     finishedSoldTodayQty: string;
+    rawStockQty?: string;
+    finishedStockQty?: string;
     dispatchTripsToday: number;
     uniqueTrucksDispatchedToday: number;
     activeVehiclesCount: number;
@@ -52,10 +61,12 @@ interface ExecutiveDashboardData {
     dieselPurchasedTodayL: string;
     dieselIssuedTodayL: string;
     availableDieselL: string;
+    crusherRunningHours?: string;
     dgRunningHours: string;
     excavatorRunningHours: string;
     employeesTotal: number;
     employeesPresentToday: number;
+    staffLoginsCount?: number;
     pendingRateApprovals: number;
   };
   charts: {
@@ -66,6 +77,15 @@ interface ExecutiveDashboardData {
     expenseCategoryDistribution: Array<{ category: string; amount: number }>;
   };
   alerts: Array<{ severity: string; title: string; href: string }>;
+  recentActivity?: Array<{
+    type: string;
+    department: string;
+    title: string;
+    detail: string;
+    amountRs: string;
+    date: string;
+    href: string;
+  }>;
 }
 
 interface PlantOption {
@@ -102,6 +122,7 @@ function DashboardInner() {
   const o = dashQ.data?.operational;
   const charts = dashQ.data?.charts;
   const alerts = dashQ.data?.alerts ?? [];
+  const recentActivity = dashQ.data?.recentActivity ?? [];
 
   return (
     <div className="space-y-6">
@@ -147,6 +168,12 @@ function DashboardInner() {
             <RefreshCw className="h-3.5 w-3.5" />
             Refresh
           </button>
+          <Link
+            href="/crusher/access"
+            className="inline-flex items-center gap-1 rounded-lg border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-medium text-amber-800 hover:bg-amber-100"
+          >
+            Staff Logins ({o?.staffLoginsCount ?? 0})
+          </Link>
           <Link
             href="/crusher/settings"
             className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
@@ -208,15 +235,15 @@ function DashboardInner() {
         <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500 mb-2.5">
           Financial Overview (Sales vs Actual Collections)
         </h2>
-        <div className="grid grid-cols-2 gap-3 md:grid-cols-5">
+        <div className="grid grid-cols-2 gap-3 md:grid-cols-3 lg:grid-cols-6">
           <Link href="/crusher/sales" className="rounded-xl border border-slate-200 bg-white p-3.5 hover:border-amber-400">
-            <div className="text-xs text-slate-500">Today Sales (Dispatched)</div>
+            <div className="text-xs text-slate-500">Sales (Dispatched)</div>
             <div className="mt-1 text-xl font-bold text-slate-900">
               ₹{Number(f?.todaySalesRs ?? 0).toLocaleString("en-IN")}
             </div>
           </Link>
           <Link href="/crusher/payments" className="rounded-xl border border-slate-200 bg-white p-3.5 hover:border-amber-400">
-            <div className="text-xs text-slate-500">Today Collections</div>
+            <div className="text-xs text-slate-500">Collections</div>
             <div className="mt-1 text-xl font-bold text-emerald-700">
               ₹{Number(f?.todayCollectionsRs ?? 0).toLocaleString("en-IN")}
             </div>
@@ -226,15 +253,24 @@ function DashboardInner() {
             </div>
           </Link>
           <Link href="/crusher/purchases" className="rounded-xl border border-slate-200 bg-white p-3.5 hover:border-amber-400">
-            <div className="text-xs text-slate-500">Today Sourcing / Purchases</div>
+            <div className="text-xs text-slate-500">Sourcing / Purchases</div>
             <div className="mt-1 text-xl font-bold text-slate-900">
               ₹{Number(f?.todayPurchasesRs ?? 0).toLocaleString("en-IN")}
             </div>
           </Link>
           <Link href="/crusher/customer-ledger" className="rounded-xl border border-slate-200 bg-white p-3.5 hover:border-amber-400">
-            <div className="text-xs text-slate-500">Customer Outstanding</div>
+            <div className="text-xs text-slate-500">Customer Udhari</div>
             <div className="mt-1 text-xl font-bold text-red-700">
               ₹{Number(f?.outstandingCustomerRs ?? 0).toLocaleString("en-IN")}
+            </div>
+          </Link>
+          <Link href="/crusher/purchase-payments" className="rounded-xl border border-slate-200 bg-white p-3.5 hover:border-amber-400">
+            <div className="text-xs text-slate-500">Supplier Payables</div>
+            <div className="mt-1 text-xl font-bold text-amber-700">
+              ₹{Number(f?.outstandingSupplierRs ?? 0).toLocaleString("en-IN")}
+            </div>
+            <div className="text-[11px] text-slate-500">
+              Salary Due: ₹{Number(f?.unpaidSalaryRs ?? 0).toLocaleString("en-IN")}
             </div>
           </Link>
           <Link href="/crusher/profitability" className="rounded-xl border border-slate-200 bg-white p-3.5 hover:border-amber-400">
@@ -255,9 +291,9 @@ function DashboardInner() {
         <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500 mb-2.5">
           Operational Pulse Today
         </h2>
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-6">
-          <Link href="/crusher/purchases" className="rounded-xl border border-slate-200 bg-white p-3.5">
-            <div className="text-xs text-slate-500">Raw Received Today</div>
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-7">
+          <Link href="/crusher/purchases" className="rounded-xl border border-slate-200 bg-white p-3.5 hover:border-amber-400">
+            <div className="text-xs text-slate-500">Raw Received</div>
             <div className="mt-1 text-lg font-bold text-slate-900">
               {o?.rawReceivedTodayQty ?? "0"}
             </div>
@@ -265,14 +301,21 @@ function DashboardInner() {
               Own Source: {o?.ownSourceReceivedTodayQty ?? "0"}
             </div>
           </Link>
-          <Link href="/crusher/production" className="rounded-xl border border-slate-200 bg-white p-3.5">
-            <div className="text-xs text-slate-500">Production Today</div>
+          <Link href="/crusher/production" className="rounded-xl border border-slate-200 bg-white p-3.5 hover:border-amber-400">
+            <div className="text-xs text-slate-500">Production Output</div>
             <div className="mt-1 text-lg font-bold text-emerald-700">
               {o?.productionTodayQty ?? "0"}
             </div>
           </Link>
-          <Link href="/crusher/sales" className="rounded-xl border border-slate-200 bg-white p-3.5">
-            <div className="text-xs text-slate-500">Trucks / Trips Today</div>
+          <Link href="/crusher/finished-inventory" className="rounded-xl border border-slate-200 bg-white p-3.5 hover:border-amber-400">
+            <div className="text-xs text-slate-500">Yard Stock (Raw / Ready)</div>
+            <div className="mt-1 text-lg font-bold text-slate-900">
+              {Number(o?.rawStockQty ?? 0).toFixed(0)} / {Number(o?.finishedStockQty ?? 0).toFixed(0)}
+            </div>
+            <div className="text-[11px] text-slate-500">Live inventory balance</div>
+          </Link>
+          <Link href="/crusher/sales" className="rounded-xl border border-slate-200 bg-white p-3.5 hover:border-amber-400">
+            <div className="text-xs text-slate-500">Trucks / Trips</div>
             <div className="mt-1 text-lg font-bold text-slate-900">
               {o?.uniqueTrucksDispatchedToday ?? 0} trucks / {o?.dispatchTripsToday ?? 0} trips
             </div>
@@ -280,28 +323,28 @@ function DashboardInner() {
               Qty Sold: {o?.finishedSoldTodayQty ?? "0"}
             </div>
           </Link>
-          <Link href="/crusher/fuel" className="rounded-xl border border-slate-200 bg-white p-3.5">
+          <Link href="/crusher/fuel" className="rounded-xl border border-slate-200 bg-white p-3.5 hover:border-amber-400">
             <div className="text-xs text-slate-500">Diesel Available</div>
             <div className="mt-1 text-lg font-bold text-amber-700">
               {o?.availableDieselL ?? "0"} L
             </div>
             <div className="text-[11px] text-slate-500">
-              Issued Today: {o?.dieselIssuedTodayL ?? "0"} L
+              Issued: {o?.dieselIssuedTodayL ?? "0"} L
             </div>
           </Link>
-          <Link href="/crusher/machinery" className="rounded-xl border border-slate-200 bg-white p-3.5">
-            <div className="text-xs text-slate-500">Excavator / DG Hours</div>
+          <Link href="/crusher/machinery" className="rounded-xl border border-slate-200 bg-white p-3.5 hover:border-amber-400">
+            <div className="text-xs text-slate-500">Plant / Exc / DG Hrs</div>
             <div className="mt-1 text-lg font-bold text-slate-900">
-              {o?.excavatorRunningHours ?? "0"} / {o?.dgRunningHours ?? "0"} h
+              {o?.crusherRunningHours ?? "0"} / {o?.excavatorRunningHours ?? "0"} / {o?.dgRunningHours ?? "0"}h
             </div>
           </Link>
-          <Link href="/crusher/employees" className="rounded-xl border border-slate-200 bg-white p-3.5">
-            <div className="text-xs text-slate-500">Staff Present / Approvals</div>
+          <Link href="/crusher/employees" className="rounded-xl border border-slate-200 bg-white p-3.5 hover:border-amber-400">
+            <div className="text-xs text-slate-500">Staff Present Today</div>
             <div className="mt-1 text-lg font-bold text-slate-900">
               {o?.employeesPresentToday ?? 0} / {o?.employeesTotal ?? 0}
             </div>
             <div className="text-[11px] text-amber-700">
-              Pending Rates: {o?.pendingRateApprovals ?? 0}
+              Advances: ₹{Number(f?.openAdvancesRs ?? 0).toLocaleString("en-IN")}
             </div>
           </Link>
         </div>
@@ -344,14 +387,279 @@ function DashboardInner() {
           </div>
         </div>
       </div>
+      {/* 4.4 Live Sub-Department Activity Feed */}
+      <div className="rounded-xl border border-slate-200 bg-white p-4">
+        <div className="mb-3 flex items-center justify-between">
+          <div>
+            <h3 className="text-sm font-semibold text-slate-800">
+              Live Sub-Department Activity
+            </h3>
+            <p className="text-xs text-slate-500">
+              Latest entries updated by Procurement, Production, Sales & Accounts staff.
+            </p>
+          </div>
+          <Link href="/crusher/reports" className="text-xs font-semibold text-amber-700 hover:underline">
+            View Reports →
+          </Link>
+        </div>
+        {recentActivity.length === 0 ? (
+          <p className="text-xs text-slate-500 py-4 text-center">
+            No crusher department activity recorded yet.
+          </p>
+        ) : (
+          <div className="divide-y divide-slate-100">
+            {recentActivity.map((item, idx) => (
+              <Link
+                key={`${item.type}-${idx}`}
+                href={item.href}
+                className="flex items-center justify-between gap-3 py-2.5 px-2 rounded-lg hover:bg-slate-50"
+              >
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-700">
+                      {item.department}
+                    </span>
+                    <span className="truncate text-xs font-semibold text-slate-900">
+                      {item.title}
+                    </span>
+                  </div>
+                  <div className="mt-0.5 text-[11px] text-slate-500">
+                    {item.detail} • {item.date}
+                  </div>
+                </div>
+                <div className="shrink-0 text-right">
+                  <div className="text-xs font-bold text-slate-900">
+                    ₹{Number(item.amountRs).toLocaleString("en-IN")}
+                  </div>
+                </div>
+              </Link>
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+interface QuickPortalCard {
+  title: string;
+  subtitle: string;
+  href: string;
+  resource: string;
+  action: string;
+}
+
+const SUB_DEPT_CARDS: QuickPortalCard[] = [
+  {
+    title: "Purchases & Sourcing",
+    subtitle: "Record boulder/soling purchases & supplier shipments",
+    href: "/crusher/purchases",
+    resource: "sourcing",
+    action: "read",
+  },
+  {
+    title: "Own Source Master",
+    subtitle: "Log material extracted from owned/leased quarries",
+    href: "/crusher/sources",
+    resource: "sources",
+    action: "read",
+  },
+  {
+    title: "Supplier Master",
+    subtitle: "View & update raw material suppliers",
+    href: "/crusher/suppliers",
+    resource: "parties",
+    action: "read",
+  },
+  {
+    title: "Purchase Payments & Ledger",
+    subtitle: "Check supplier bills & record payments",
+    href: "/crusher/purchase-payments",
+    resource: "sourcing",
+    action: "read",
+  },
+  {
+    title: "Crusher Production",
+    subtitle: "Enter daily raw material used, aggregates produced & diesel",
+    href: "/crusher/production",
+    resource: "production",
+    action: "read",
+  },
+  {
+    title: "Raw Material Inventory",
+    subtitle: "View live raw material & boulder yard stock",
+    href: "/crusher/raw-inventory",
+    resource: "inventory",
+    action: "read",
+  },
+  {
+    title: "Finished Goods Inventory",
+    subtitle: "Check 6mm, 10mm, 20mm & dust ready stock",
+    href: "/crusher/finished-inventory",
+    resource: "inventory",
+    action: "read",
+  },
+  {
+    title: "Stock Adjustments",
+    subtitle: "Update physical yard stock corrections",
+    href: "/crusher/stock-adjustments",
+    resource: "inventory",
+    action: "manage",
+  },
+  {
+    title: "Loading & Dispatch (Sales Slip)",
+    subtitle: "Create & print customer sales slips",
+    href: "/crusher/dispatch",
+    resource: "dispatches",
+    action: "read",
+  },
+  {
+    title: "Sales Register",
+    subtitle: "View all past slips & dispatch history",
+    href: "/crusher/sales",
+    resource: "dispatches",
+    action: "read",
+  },
+  {
+    title: "Customer Master",
+    subtitle: "View & update customer details",
+    href: "/crusher/customers",
+    resource: "parties",
+    action: "read",
+  },
+  {
+    title: "Vehicles & Trips",
+    subtitle: "Manage trucks, drivers & transport trips",
+    href: "/crusher/vehicles",
+    resource: "fleet",
+    action: "read",
+  },
+  {
+    title: "Machinery & Running Logs",
+    subtitle: "Log excavator, DG set & crusher hours",
+    href: "/crusher/machinery",
+    resource: "machinery",
+    action: "read",
+  },
+  {
+    title: "Repairs & Maintenance",
+    subtitle: "Record repairs, oil changes & service costs",
+    href: "/crusher/maintenance",
+    resource: "fleet",
+    action: "read",
+  },
+  {
+    title: "Fuel Management",
+    subtitle: "Track diesel tank stock, purchases & fuel issues",
+    href: "/crusher/fuel",
+    resource: "fuel",
+    action: "read",
+  },
+  {
+    title: "Payment Collection",
+    subtitle: "Record cash / UPI / bank receipts from customers",
+    href: "/crusher/payments",
+    resource: "finance",
+    action: "create",
+  },
+  {
+    title: "Customer Ledger & Ageing",
+    subtitle: "Check pending udhari balances per customer",
+    href: "/crusher/customer-ledger",
+    resource: "finance",
+    action: "read",
+  },
+  {
+    title: "Overhead Expenses",
+    subtitle: "Log electricity, royalty & plant expenses",
+    href: "/crusher/expenses",
+    resource: "expenses",
+    action: "read",
+  },
+  {
+    title: "Employees & Attendance",
+    subtitle: "Tick Present, Late or Absent & add staff",
+    href: "/crusher/employees",
+    resource: "hr",
+    action: "read",
+  },
+  {
+    title: "Salary & Advances",
+    subtitle: "Process monthly salaries & staff advances",
+    href: "/crusher/salary",
+    resource: "hr",
+    action: "create",
+  },
+  {
+    title: "Compliance & Licenses",
+    subtitle: "Manage quarry permits, PCB NOC & renewals",
+    href: "/crusher/compliance",
+    resource: "compliance",
+    action: "read",
+  },
+];
+
+function DepartmentQuickHome({ user }: { user: CrusherMeUser }) {
+  const allowedCards = SUB_DEPT_CARDS.filter((c) =>
+    hasCrusherPermission(user.permissions, c.resource, c.action)
+  );
+  const roleLabel = (user.roles ?? []).join(", ").replace(/_/g, " ") || "Staff";
+
+  return (
+    <div className="space-y-6">
+      <div className="rounded-2xl border border-teal-200 bg-gradient-to-r from-teal-900 to-teal-700 p-6 text-white shadow-sm">
+        <p className="text-xs font-semibold uppercase tracking-wider text-teal-200">
+          {roleLabel} Workspace
+        </p>
+        <h1 className="mt-1 text-2xl font-bold">
+          Welcome, {user.fullName || user.email}
+        </h1>
+        <p className="mt-1 text-sm text-teal-100">
+          Select an option below to enter or update your department records.
+        </p>
+      </div>
+
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        {allowedCards.map((card) => (
+          <Link
+            key={card.href}
+            href={card.href}
+            className="group flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-5 shadow-xs transition hover:border-amber-400 hover:shadow-md"
+          >
+            <div>
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="text-base font-bold text-slate-900 group-hover:text-amber-700">
+                  {card.title}
+                </h2>
+                <ArrowRight className="h-4 w-4 text-slate-400 group-hover:translate-x-0.5 group-hover:text-amber-600 transition" />
+              </div>
+              <p className="mt-1.5 text-xs text-slate-500">{card.subtitle}</p>
+            </div>
+            <div className="mt-4 text-xs font-semibold text-amber-700">
+              Open →
+            </div>
+          </Link>
+        ))}
+      </div>
     </div>
   );
 }
 
 export default function CrusherExecutiveDashboardPage() {
   return (
-    <CrusherShell title="Executive Dashboard">
-      {() => <DashboardInner />}
+    <CrusherShell title="Workspace">
+      {(user) => {
+        const isAdminOrExec = Boolean(
+          user.roles?.some((r) =>
+            ["OWNER", "ADMIN", "CRUSHER_MANAGER", "AUDITOR"].includes(r)
+          )
+        );
+        return isAdminOrExec ? (
+          <DashboardInner />
+        ) : (
+          <DepartmentQuickHome user={user} />
+        );
+      }}
     </CrusherShell>
   );
 }
