@@ -16,6 +16,7 @@ import {
   FileSpreadsheet,
   Fuel,
   History,
+  Home,
   KeyRound,
   Layers,
   LayoutDashboard,
@@ -475,7 +476,7 @@ export function CrusherShell({
   const wsStatus = useRealtimeSocket(Boolean(user));
 
   const handleLogout = async () => {
-    await apiFetch("/api/v1/auth/logout", { method: "POST" }).catch(() => {});
+    await apiFetch("/api/v1/auth/logout", { method: "POST" }).catch(() => { });
     router.replace("/login");
   };
 
@@ -496,22 +497,22 @@ export function CrusherShell({
     );
 
   const SidebarBody = (
-    <div className="flex h-full flex-col border-r border-slate-200 bg-white text-slate-800">
+    <div className="flex h-full flex-col bg-[#081A28] text-slate-200 border-r border-white/10">
       <div
-        className={`flex h-14 items-center border-b border-slate-100 ${
-          collapsed ? "justify-center px-2" : "justify-between px-3.5"
+        className={`flex h-14 items-center border-b border-white/10 ${
+          collapsed ? "justify-center px-2" : "justify-between px-4"
         }`}
       >
-        <div className="flex items-center gap-2.5 overflow-hidden">
-          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-[#F58E26]/60 bg-white p-0.5 shadow-xs">
+        <div className="flex items-center gap-3 overflow-hidden">
+          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border-2 border-[#F58E26] bg-white p-0.5 shadow-sm">
             <CrusherLogo className="h-full w-full" />
           </div>
           {!collapsed && (
             <div className="truncate">
-              <p className="text-xs font-bold tracking-tight text-[#094B66]">
+              <p className="text-sm font-bold tracking-tight text-white">
                 JB Crusher ERP
               </p>
-              <p className="text-[10px] font-medium text-[#D97214]">
+              <p className="text-[10px] font-medium text-sky-300/75">
                 Jadumoni Stone Crusher
               </p>
             </div>
@@ -522,29 +523,29 @@ export function CrusherShell({
           type="button"
           onClick={() => setMobileOpen(false)}
           aria-label="Close menu"
-          className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 lg:hidden"
+          className="rounded-lg p-1 text-slate-300 hover:bg-white/10 lg:hidden"
         >
           <X className="h-4 w-4" />
         </button>
       </div>
 
       {isAdminPanelUser && (
-        <div className="px-2.5 pt-3">
+        <div className="px-3 pt-3">
           <Link
             href="/dashboard"
-            className="flex items-center justify-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+            className="flex items-center justify-center gap-2 rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-xs font-semibold text-slate-200 transition hover:bg-white/10"
           >
-            <ArrowLeft className="h-3.5 w-3.5 shrink-0" />
+            <ArrowLeft className="h-3.5 w-3.5 shrink-0 text-[#F58E26]" />
             {!collapsed && <span>Central ERP</span>}
           </Link>
         </div>
       )}
 
-      <nav className="flex-1 space-y-2 overflow-y-auto px-2.5 py-3">
+      <nav className="no-scrollbar flex-1 space-y-3 overflow-y-auto px-3 py-3.5">
         {visibleGroups.map((group) => {
           const isOpen = openGroups[group.id] ?? true;
           return (
-            <div key={group.id} className="space-y-0.5">
+            <div key={group.id} className="space-y-1">
               {!collapsed && (
                 <button
                   type="button"
@@ -554,7 +555,7 @@ export function CrusherShell({
                       [group.id]: !isOpen,
                     }))
                   }
-                  className="flex w-full items-center justify-between px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400 hover:text-slate-600"
+                  className="flex w-full items-center justify-between px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400/70 hover:text-slate-200"
                 >
                   <span>{group.title}</span>
                   {isOpen ? (
@@ -574,17 +575,17 @@ export function CrusherShell({
                       key={item.href}
                       href={item.href}
                       onClick={() => setMobileOpen(false)}
-                      className={`flex items-center rounded-xl py-2 text-xs font-semibold transition-colors ${
+                      className={`flex items-center rounded-lg py-2 text-xs font-medium transition-all duration-150 ${
                         collapsed ? "justify-center px-0" : "gap-2.5 px-3"
                       } ${
                         active
-                          ? "bg-[#0F7097]/10 text-[#094B66] border-l-[3px] border-[#F58E26]"
-                          : "text-slate-600 hover:bg-slate-100 hover:text-slate-900"
-                      }`}
+                          ? "bg-[#F58E26] font-semibold text-white shadow-sm"
+                          : "text-slate-300 hover:bg-white/8 hover:text-white"
+                        }`}
                     >
                       <Icon
                         className={`h-4 w-4 shrink-0 ${
-                          active ? "text-[#0F7097]" : "text-slate-400"
+                          active ? "text-white" : "text-slate-400"
                         }`}
                       />
                       {!collapsed && <span className="truncate">{item.label}</span>}
@@ -596,11 +597,11 @@ export function CrusherShell({
         })}
       </nav>
 
-      <div className="border-t border-slate-100 p-3">
+      <div className="border-t border-white/10 p-3">
         <button
           type="button"
           onClick={handleLogout}
-          className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium text-slate-600 hover:bg-slate-100 hover:text-slate-900"
+          className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-xs font-medium text-slate-300 transition hover:bg-white/8 hover:text-white"
         >
           <LogOut className="h-4 w-4 shrink-0 text-slate-400" />
           {!collapsed && <span>Sign out</span>}
@@ -613,9 +614,9 @@ export function CrusherShell({
   const roleLabel = user.roles?.[0] ?? "USER";
 
   return (
-    <div className="flex min-h-screen w-full overflow-x-clip bg-slate-50 text-slate-900">
+    <div className="flex min-h-screen w-full overflow-x-clip bg-[#ECF1F6] text-slate-900">
       <aside
-        className={`hidden shrink-0 transition-[width] duration-200 lg:block ${
+        className={`hidden shrink-0 transition-[width] duration-200 lg:block print:hidden ${
           collapsed ? "w-[68px]" : "w-64"
         }`}
       >
@@ -623,10 +624,10 @@ export function CrusherShell({
       </aside>
 
       {mobileOpen && (
-        <div className="fixed inset-0 z-50 flex lg:hidden">
+        <div className="fixed inset-0 z-50 flex lg:hidden print:hidden">
           <div
             onClick={() => setMobileOpen(false)}
-            className="fixed inset-0 bg-slate-950/40"
+            className="fixed inset-0 bg-slate-950/50 backdrop-blur-xs"
           />
           <aside className="relative z-10 h-full w-64 shadow-2xl">
             {SidebarBody}
@@ -634,14 +635,14 @@ export function CrusherShell({
         </div>
       )}
 
-      <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-30 flex h-14 items-center justify-between border-b border-slate-200 bg-white px-4 sm:px-6">
-          <div className="flex items-center gap-2.5 text-xs">
+      <div className="flex min-w-0 flex-1 flex-col bg-[#ECF1F6]">
+        <header className="sticky top-0 z-30 flex h-14 items-center justify-between border-b border-slate-200/90 bg-white/95 px-4 backdrop-blur-md sm:px-6 print:hidden">
+          <div className="flex items-center gap-2.5 text-sm">
             <button
               type="button"
               onClick={() => setMobileOpen(true)}
               aria-label="Open menu"
-              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50 lg:hidden"
+              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 lg:hidden"
             >
               <Menu className="h-4 w-4" />
             </button>
@@ -649,7 +650,7 @@ export function CrusherShell({
               type="button"
               onClick={() => setCollapsed((c) => !c)}
               aria-label="Toggle sidebar"
-              className="hidden h-8 w-8 items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50 lg:inline-flex"
+              className="hidden h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 lg:inline-flex"
             >
               {collapsed ? (
                 <PanelLeftOpen className="h-4 w-4" />
@@ -657,25 +658,33 @@ export function CrusherShell({
                 <PanelLeftClose className="h-4 w-4" />
               )}
             </button>
-            <CrusherLogo className="h-5 w-5" />
-            <span className="font-semibold text-[#094B66]">JB Crusher</span>
-            <span className="text-slate-300">/</span>
-            <span className="font-medium text-slate-600">{title}</span>
+            <span className="font-bold tracking-tight text-slate-900">
+              {title === "Workspace" ? "Executive Operations Dashboard" : title}
+            </span>
           </div>
 
-          <div className="flex items-center gap-3">
-            <span className="hidden rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-medium capitalize text-slate-600 sm:inline-block">
+          <div className="flex items-center gap-2.5">
+            <span className="hidden items-center gap-1.5 rounded-full border border-slate-200 bg-slate-50 px-3 py-1 text-[11px] font-medium text-slate-600 md:inline-flex">
+              {new Date().toLocaleDateString("en-IN", {
+                weekday: "short",
+                day: "2-digit",
+                month: "short",
+                year: "numeric",
+              })}
+            </span>
+            <span className="hidden items-center gap-1.5 rounded-full border border-[#0F7097]/25 bg-[#0F7097]/8 px-2.5 py-1 text-[11px] font-semibold capitalize text-[#0F7097] sm:inline-flex">
+              <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
               {wsStatus}
             </span>
             {!isSubDeptScopedUser(user) && <NotificationBell />}
             <div className="flex items-center gap-2 border-l border-slate-200 pl-3">
-              <div className="flex h-7 w-7 items-center justify-center rounded-full bg-[#0F7097] text-[11px] font-bold text-white ring-2 ring-[#F58E26]/40">
-                {displayName.slice(0, 2).toUpperCase()}
+              <div className="flex h-8 w-8 items-center justify-center rounded-full bg-[#F58E26] text-[11px] font-bold text-white shadow-xs">
+                {displayName.slice(0, 1).toUpperCase()}
               </div>
               <div className="hidden text-left sm:block">
-                <p className="text-xs font-semibold text-slate-800">{displayName}</p>
-                <p className="inline-flex items-center gap-1 text-[10px] font-medium text-slate-400">
-                  <Shield className="h-2.5 w-2.5" />
+                <p className="text-xs font-bold leading-tight text-slate-800">{displayName}</p>
+                <p className="inline-flex items-center gap-1 text-[10px] font-medium text-slate-500">
+                  <Shield className="h-2.5 w-2.5 text-[#0F7097]" />
                   {roleLabel}
                 </p>
               </div>
@@ -683,7 +692,19 @@ export function CrusherShell({
           </div>
         </header>
 
-        <main className="w-full flex-1 p-4 sm:p-6">{children(user)}</main>
+        <div className="flex items-center gap-1.5 border-b border-slate-200/70 bg-white/60 px-4 py-1.5 text-[11px] text-slate-500 sm:px-6 print:hidden">
+          <Link href="/crusher" className="inline-flex items-center gap-1 hover:text-[#0F7097]">
+            <Home className="h-3 w-3" />
+          </Link>
+          <span>&rsaquo;</span>
+          <span className="font-semibold text-slate-700">
+            {title === "Workspace" ? "Dashboard" : title}
+          </span>
+        </div>
+
+        <main className="mx-auto w-full max-w-[1600px] flex-1 p-4 sm:p-5 print:p-0">
+          {children(user)}
+        </main>
       </div>
     </div>
   );

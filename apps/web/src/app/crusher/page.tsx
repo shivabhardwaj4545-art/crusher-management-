@@ -100,10 +100,36 @@ interface PlantOption {
   name: string;
 }
 
-function DashboardInner() {
+function DashboardInner({ user }: { user: CrusherMeUser }) {
   const [plantId, setPlantId] = useState("");
+  const [datePreset, setDatePreset] = useState<"TODAY" | "WEEK" | "MONTH" | "ALL" | "CUSTOM">("TODAY");
   const [dateFrom, setDateFrom] = useState("");
   const [dateTo, setDateTo] = useState("");
+
+  const applyPreset = (preset: "TODAY" | "WEEK" | "MONTH" | "ALL") => {
+    setDatePreset(preset);
+    const now = new Date();
+    const todayIso = now.toISOString().slice(0, 10);
+    if (preset === "TODAY") {
+      setDateFrom(todayIso);
+      setDateTo(todayIso);
+    } else if (preset === "WEEK") {
+      const start = new Date(now);
+      start.setDate(now.getDate() - 6);
+      setDateFrom(start.toISOString().slice(0, 10));
+      setDateTo(todayIso);
+    } else if (preset === "MONTH") {
+      setDateFrom(new Date(now.getFullYear(), now.getMonth(), 1).toISOString().slice(0, 10));
+      setDateTo(todayIso);
+    } else {
+      setDateFrom("");
+      setDateTo("");
+    }
+  };
+
+  const hour = new Date().getHours();
+  const greeting =
+    hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening";
 
   const plantsQ = useQuery({
     queryKey: ["crusher-plants"],
@@ -152,22 +178,98 @@ function DashboardInner() {
   const recentActivity = dashQ.data?.recentActivity ?? [];
 
   return (
-    <div className="space-y-6">
-      {/* Header & Filters */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight text-slate-900">
-            Crusher Department — Executive Operations Dashboard
-          </h1>
-          <p className="text-xs text-slate-500">
-            Real-time financial, sourcing, production, dispatch, fleet, fuel, machinery & compliance control tower.
-          </p>
+    <div className="space-y-5">
+      {/* Dark Command Centre Banner */}
+      <div className="relative overflow-hidden rounded-2xl border border-[#0F7097]/30 bg-gradient-to-r from-[#071928] via-[#0B263B] to-[#08384E] px-6 py-5 text-white shadow-md">
+        <div className="pointer-events-none absolute -top-20 -right-12 h-56 w-56 rounded-full bg-[#F58E26]/15 blur-3xl" />
+        <div className="relative flex flex-wrap items-center justify-between gap-4">
+          <div className="space-y-1">
+            <div className="inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-widest text-[#F58E26]">
+              <span className="h-1.5 w-1.5 rounded-full bg-[#F58E26]" />
+              OPERATIONS COMMAND CENTRE
+            </div>
+            <h1 className="text-xl font-extrabold tracking-tight text-white sm:text-2xl">
+              {greeting}, {user.fullName || user.email || "Administrator"}.
+            </h1>
+            <p className="text-xs text-slate-300">
+              Production, dispatch, customer ledger, GST, sourcing, fuel &amp; compliance brought together for Jadumoni Stone Crusher.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2.5">
+            <div className="rounded-xl border border-white/15 bg-white/5 px-4 py-2 text-left backdrop-blur-xs">
+              <div className="text-[10px] text-slate-400">Status</div>
+              <div className="flex items-center gap-1.5 text-xs font-semibold text-emerald-300">
+                <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                Live • real-time sync
+              </div>
+            </div>
+            <Link
+              href="/crusher/access"
+              className="rounded-xl bg-[#F58E26] px-3.5 py-2 text-xs font-bold text-white shadow-xs transition hover:bg-[#e07d1b]"
+            >
+              Staff Logins ({o?.staffLoginsCount ?? 0})
+            </Link>
+            <Link
+              href="/crusher/settings"
+              className="inline-flex items-center gap-1 rounded-xl border border-white/15 bg-white/10 px-3 py-2 text-xs font-semibold text-white transition hover:bg-white/20"
+            >
+              <Settings className="h-3.5 w-3.5" />
+              Config
+            </Link>
+          </div>
         </div>
+      </div>
+
+      {/* Date Range Pill Tabs + Filter Strip */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-1.5">
+          {(
+            [
+              { id: "TODAY", label: "Today" },
+              { id: "WEEK", label: "This week" },
+              { id: "MONTH", label: "This month" },
+              { id: "ALL", label: "All time" },
+            ] as const
+          ).map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => applyPreset(tab.id)}
+              className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                datePreset === tab.id
+                  ? "bg-[#F58E26] text-white shadow-xs"
+                  : "text-slate-600 hover:bg-white hover:text-slate-900"
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+
         <div className="flex flex-wrap items-center gap-2">
+          <input
+            type="date"
+            value={dateFrom}
+            onChange={(e) => {
+              setDatePreset("CUSTOM");
+              setDateFrom(e.target.value);
+            }}
+            className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-700"
+          />
+          <span className="text-xs text-slate-400">to</span>
+          <input
+            type="date"
+            value={dateTo}
+            onChange={(e) => {
+              setDatePreset("CUSTOM");
+              setDateTo(e.target.value);
+            }}
+            className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-700"
+          />
           <select
             value={plantId}
             onChange={(e) => setPlantId(e.target.value)}
-            className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+            className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700"
           >
             <option value="">All Crusher Plants</option>
             {(plantsQ.data ?? []).map((p) => (
@@ -176,18 +278,6 @@ function DashboardInner() {
               </option>
             ))}
           </select>
-          <input
-            type="date"
-            value={dateFrom}
-            onChange={(e) => setDateFrom(e.target.value)}
-            className="rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs"
-          />
-          <input
-            type="date"
-            value={dateTo}
-            onChange={(e) => setDateTo(e.target.value)}
-            className="rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs"
-          />
           <button
             onClick={() => dashQ.refetch()}
             className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
@@ -195,20 +285,107 @@ function DashboardInner() {
             <RefreshCw className="h-3.5 w-3.5" />
             Refresh
           </button>
-          <Link
-            href="/crusher/access"
-            className="inline-flex items-center gap-1 rounded-lg border border-[#F58E26]/50 bg-[#FFF4E8] px-3 py-1.5 text-xs font-medium text-[#B8590B] hover:bg-[#FFE8CE]"
-          >
-            Staff Logins ({o?.staffLoginsCount ?? 0})
-          </Link>
-          <Link
-            href="/crusher/settings"
-            className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
-          >
-            <Settings className="h-3.5 w-3.5" />
-            Config
-          </Link>
         </div>
+      </div>
+
+      {/* 6 Dark Navy Metric Cards (Reference Layout + JB Saffron Orange Numbers) */}
+      <div className="grid grid-cols-2 gap-3 md:grid-cols-3 lg:grid-cols-6">
+        <Link
+          href="/crusher/sales"
+          className="group rounded-xl border border-[#0F7097]/35 bg-[#091D2E] p-4 text-white shadow-xs transition hover:-translate-y-0.5 hover:border-[#F58E26]"
+        >
+          <div className="flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-slate-400">
+            <span>Sales Dispatched</span>
+            <Truck className="h-3.5 w-3.5 text-[#0F7097] group-hover:text-[#F58E26]" />
+          </div>
+          <div className="mt-2 text-2xl font-extrabold text-[#F58E26] tabular-nums">
+            ₹{Number(f?.todaySalesRs ?? 0).toLocaleString("en-IN")}
+          </div>
+          <div className="mt-1 text-[11px] text-slate-400">
+            {o?.dispatchTripsToday ?? 0} trips • {o?.finishedSoldTodayQty ?? "0"} sold
+          </div>
+        </Link>
+
+        <Link
+          href="/crusher/payments"
+          className="group rounded-xl border border-[#0F7097]/35 bg-[#091D2E] p-4 text-white shadow-xs transition hover:-translate-y-0.5 hover:border-[#F58E26]"
+        >
+          <div className="flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-slate-400">
+            <span>Collections</span>
+            <Wallet className="h-3.5 w-3.5 text-[#0F7097] group-hover:text-[#F58E26]" />
+          </div>
+          <div className="mt-2 text-2xl font-extrabold text-[#F58E26] tabular-nums">
+            ₹{Number(f?.todayCollectionsRs ?? 0).toLocaleString("en-IN")}
+          </div>
+          <div className="mt-1 text-[11px] text-slate-400">
+            Cash ₹{Number(f?.cashCollectionsRs ?? 0).toLocaleString("en-IN")} · Bank ₹
+            {Number(f?.bankCollectionsRs ?? 0).toLocaleString("en-IN")}
+          </div>
+        </Link>
+
+        <Link
+          href="/crusher/customer-ledger?filter=DUE"
+          className="group rounded-xl border border-[#0F7097]/35 bg-[#091D2E] p-4 text-white shadow-xs transition hover:-translate-y-0.5 hover:border-[#F58E26]"
+        >
+          <div className="flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-slate-400">
+            <span>Receivables Due</span>
+            <BookOpen className="h-3.5 w-3.5 text-[#F58E26]" />
+          </div>
+          <div className="mt-2 text-2xl font-extrabold text-[#F58E26] tabular-nums">
+            ₹{Number(f?.outstandingCustomerRs ?? 0).toLocaleString("en-IN")}
+          </div>
+          <div className="mt-1 text-[11px] text-slate-400">
+            {dueCustomers.length} customer(s) due
+          </div>
+        </Link>
+
+        <Link
+          href="/crusher/production"
+          className="group rounded-xl border border-[#0F7097]/35 bg-[#091D2E] p-4 text-white shadow-xs transition hover:-translate-y-0.5 hover:border-[#F58E26]"
+        >
+          <div className="flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-slate-400">
+            <span>Production Output</span>
+            <Factory className="h-3.5 w-3.5 text-[#0F7097] group-hover:text-[#F58E26]" />
+          </div>
+          <div className="mt-2 text-2xl font-extrabold text-[#F58E26] tabular-nums">
+            {o?.productionTodayQty ?? "0"}
+          </div>
+          <div className="mt-1 text-[11px] text-slate-400">
+            Raw in: {o?.rawReceivedTodayQty ?? "0"}
+          </div>
+        </Link>
+
+        <Link
+          href="/crusher/finished-inventory"
+          className="group rounded-xl border border-[#0F7097]/35 bg-[#091D2E] p-4 text-white shadow-xs transition hover:-translate-y-0.5 hover:border-[#F58E26]"
+        >
+          <div className="flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-slate-400">
+            <span>Finished Stock</span>
+            <FileSpreadsheet className="h-3.5 w-3.5 text-[#0F7097] group-hover:text-[#F58E26]" />
+          </div>
+          <div className="mt-2 text-2xl font-extrabold text-[#F58E26] tabular-nums">
+            {Number(o?.finishedStockQty ?? 0).toFixed(0)}
+          </div>
+          <div className="mt-1 text-[11px] text-slate-400">
+            Raw yard: {Number(o?.rawStockQty ?? 0).toFixed(0)}
+          </div>
+        </Link>
+
+        <Link
+          href="/crusher/fuel"
+          className="group rounded-xl border border-[#0F7097]/35 bg-[#091D2E] p-4 text-white shadow-xs transition hover:-translate-y-0.5 hover:border-[#F58E26]"
+        >
+          <div className="flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-slate-400">
+            <span>Diesel &amp; Staff</span>
+            <Fuel className="h-3.5 w-3.5 text-[#0F7097] group-hover:text-[#F58E26]" />
+          </div>
+          <div className="mt-2 text-2xl font-extrabold text-[#F58E26] tabular-nums">
+            {o?.availableDieselL ?? "0"} L
+          </div>
+          <div className="mt-1 text-[11px] text-slate-400">
+            Staff: {o?.employeesPresentToday ?? 0}/{o?.employeesTotal ?? 0} present
+          </div>
+        </Link>
       </div>
 
       {/* Big Dedicated Quick-Access Buttons */}
@@ -399,158 +576,23 @@ function DashboardInner() {
         </div>
       )}
 
-      {/* Actionable Alerts */}
-      {alerts.length > 0 && (
-        <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-4 space-y-2">
-          <div className="flex items-center gap-2 text-xs font-bold uppercase text-amber-900">
-            <AlertTriangle className="h-4 w-4 text-amber-600" />
-            Actionable Alerts ({alerts.length})
+      {/* 4.3 Live Chart + Attention Queue (Side-by-Side like Reference UI) */}
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
+        <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs lg:col-span-8">
+          <div className="mb-4 flex items-center justify-between">
+            <div>
+              <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                FLOW OF REVENUE &amp; COLLECTIONS
+              </p>
+              <h3 className="text-base font-bold text-slate-900">
+                Daily Sales vs Collections Trend
+              </h3>
+            </div>
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-[#0F7097]/10 px-2.5 py-0.5 text-[11px] font-semibold text-[#0F7097]">
+              <span className="h-1.5 w-1.5 rounded-full bg-[#0F7097]" />
+              {(charts?.dailySalesTrend ?? []).length} active days
+            </span>
           </div>
-          <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-            {alerts.map((a, idx) => (
-              <Link
-                key={idx}
-                href={a.href}
-                className={`flex items-center justify-between rounded-lg border px-3 py-2 text-xs font-medium transition ${
-                  a.severity === "critical"
-                    ? "border-red-200 bg-red-50 text-red-800 hover:bg-red-100"
-                    : "border-amber-200 bg-white text-amber-900 hover:bg-amber-100/60"
-                }`}
-              >
-                <span>{a.title}</span>
-                <ArrowRight className="h-3.5 w-3.5 shrink-0" />
-              </Link>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {/* 4.1 Financial KPIs */}
-      <div>
-        <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500 mb-2.5">
-          Financial Overview (Sales vs Actual Collections)
-        </h2>
-        <div className="grid grid-cols-2 gap-3 md:grid-cols-3 lg:grid-cols-6">
-          <Link href="/crusher/sales" className="rounded-xl border border-slate-200 bg-white p-3.5 hover:border-amber-400">
-            <div className="text-xs text-slate-500">Sales (Dispatched)</div>
-            <div className="mt-1 text-xl font-bold text-slate-900">
-              ₹{Number(f?.todaySalesRs ?? 0).toLocaleString("en-IN")}
-            </div>
-          </Link>
-          <Link href="/crusher/payments" className="rounded-xl border border-slate-200 bg-white p-3.5 hover:border-amber-400">
-            <div className="text-xs text-slate-500">Collections</div>
-            <div className="mt-1 text-xl font-bold text-emerald-700">
-              ₹{Number(f?.todayCollectionsRs ?? 0).toLocaleString("en-IN")}
-            </div>
-            <div className="text-[11px] text-slate-400">
-              Cash ₹{Number(f?.cashCollectionsRs ?? 0).toLocaleString("en-IN")} · Bank/UPI ₹
-              {Number(f?.bankCollectionsRs ?? 0).toLocaleString("en-IN")}
-            </div>
-          </Link>
-          <Link href="/crusher/purchases" className="rounded-xl border border-slate-200 bg-white p-3.5 hover:border-amber-400">
-            <div className="text-xs text-slate-500">Sourcing / Purchases</div>
-            <div className="mt-1 text-xl font-bold text-slate-900">
-              ₹{Number(f?.todayPurchasesRs ?? 0).toLocaleString("en-IN")}
-            </div>
-          </Link>
-          <Link href="/crusher/customer-ledger" className="rounded-xl border border-slate-200 bg-white p-3.5 hover:border-amber-400">
-            <div className="text-xs text-slate-500">Customer Udhari</div>
-            <div className="mt-1 text-xl font-bold text-red-700">
-              ₹{Number(f?.outstandingCustomerRs ?? 0).toLocaleString("en-IN")}
-            </div>
-          </Link>
-          <Link href="/crusher/purchase-payments" className="rounded-xl border border-slate-200 bg-white p-3.5 hover:border-amber-400">
-            <div className="text-xs text-slate-500">Supplier Payables</div>
-            <div className="mt-1 text-xl font-bold text-amber-700">
-              ₹{Number(f?.outstandingSupplierRs ?? 0).toLocaleString("en-IN")}
-            </div>
-            <div className="text-[11px] text-slate-500">
-              Salary Due: ₹{Number(f?.unpaidSalaryRs ?? 0).toLocaleString("en-IN")}
-            </div>
-          </Link>
-          <Link href="/crusher/profitability" className="rounded-xl border border-slate-200 bg-white p-3.5 hover:border-amber-400">
-            <div className="text-xs text-slate-500">Monthly Revenue / Margin</div>
-            <div className="mt-1 text-xl font-bold text-slate-900">
-              ₹{Number(f?.monthlySalesRs ?? 0).toLocaleString("en-IN")}
-            </div>
-            <div className="text-[11px] text-slate-500">
-              Est. Op Margin: ₹
-              {Number(f?.estimatedOperatingProfitRs ?? 0).toLocaleString("en-IN")}
-            </div>
-          </Link>
-        </div>
-      </div>
-
-      {/* 4.2 Operational KPIs */}
-      <div>
-        <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500 mb-2.5">
-          Operational Pulse Today
-        </h2>
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-7">
-          <Link href="/crusher/purchases" className="rounded-xl border border-slate-200 bg-white p-3.5 hover:border-amber-400">
-            <div className="text-xs text-slate-500">Raw Received</div>
-            <div className="mt-1 text-lg font-bold text-slate-900">
-              {o?.rawReceivedTodayQty ?? "0"}
-            </div>
-            <div className="text-[11px] text-slate-500">
-              Own Source: {o?.ownSourceReceivedTodayQty ?? "0"}
-            </div>
-          </Link>
-          <Link href="/crusher/production" className="rounded-xl border border-slate-200 bg-white p-3.5 hover:border-amber-400">
-            <div className="text-xs text-slate-500">Production Output</div>
-            <div className="mt-1 text-lg font-bold text-emerald-700">
-              {o?.productionTodayQty ?? "0"}
-            </div>
-          </Link>
-          <Link href="/crusher/finished-inventory" className="rounded-xl border border-slate-200 bg-white p-3.5 hover:border-amber-400">
-            <div className="text-xs text-slate-500">Yard Stock (Raw / Ready)</div>
-            <div className="mt-1 text-lg font-bold text-slate-900">
-              {Number(o?.rawStockQty ?? 0).toFixed(0)} / {Number(o?.finishedStockQty ?? 0).toFixed(0)}
-            </div>
-            <div className="text-[11px] text-slate-500">Live inventory balance</div>
-          </Link>
-          <Link href="/crusher/sales" className="rounded-xl border border-slate-200 bg-white p-3.5 hover:border-amber-400">
-            <div className="text-xs text-slate-500">Trucks / Trips</div>
-            <div className="mt-1 text-lg font-bold text-slate-900">
-              {o?.uniqueTrucksDispatchedToday ?? 0} trucks / {o?.dispatchTripsToday ?? 0} trips
-            </div>
-            <div className="text-[11px] text-slate-500">
-              Qty Sold: {o?.finishedSoldTodayQty ?? "0"}
-            </div>
-          </Link>
-          <Link href="/crusher/fuel" className="rounded-xl border border-slate-200 bg-white p-3.5 hover:border-amber-400">
-            <div className="text-xs text-slate-500">Diesel Available</div>
-            <div className="mt-1 text-lg font-bold text-amber-700">
-              {o?.availableDieselL ?? "0"} L
-            </div>
-            <div className="text-[11px] text-slate-500">
-              Issued: {o?.dieselIssuedTodayL ?? "0"} L
-            </div>
-          </Link>
-          <Link href="/crusher/machinery" className="rounded-xl border border-slate-200 bg-white p-3.5 hover:border-amber-400">
-            <div className="text-xs text-slate-500">Plant / Exc / DG Hrs</div>
-            <div className="mt-1 text-lg font-bold text-slate-900">
-              {o?.crusherRunningHours ?? "0"} / {o?.excavatorRunningHours ?? "0"} / {o?.dgRunningHours ?? "0"}h
-            </div>
-          </Link>
-          <Link href="/crusher/employees" className="rounded-xl border border-slate-200 bg-white p-3.5 hover:border-amber-400">
-            <div className="text-xs text-slate-500">Staff Present Today</div>
-            <div className="mt-1 text-lg font-bold text-slate-900">
-              {o?.employeesPresentToday ?? 0} / {o?.employeesTotal ?? 0}
-            </div>
-            <div className="text-[11px] text-amber-700">
-              Advances: ₹{Number(f?.openAdvancesRs ?? 0).toLocaleString("en-IN")}
-            </div>
-          </Link>
-        </div>
-      </div>
-
-      {/* 4.3 Live Charts */}
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-        <div className="rounded-xl border border-slate-200 bg-white p-4">
-          <h3 className="text-sm font-semibold text-slate-800 mb-3">
-            Daily Sales vs Collections Trend (₹)
-          </h3>
           <div className="h-64 w-full">
             <ResponsiveContainer width="100%" height="100%">
               <BarChart data={charts?.dailySalesTrend ?? []}>
@@ -558,28 +600,120 @@ function DashboardInner() {
                 <XAxis dataKey="date" tick={{ fontSize: 11 }} />
                 <YAxis tick={{ fontSize: 11 }} />
                 <Tooltip />
-                <Bar dataKey="sales" name="Dispatched Sales ₹" fill="#d97706" />
-                <Bar dataKey="collections" name="Collections ₹" fill="#059669" />
+                <Bar dataKey="sales" name="Dispatched Sales ₹" fill="#F58E26" radius={[4, 4, 0, 0]} />
+                <Bar dataKey="collections" name="Collections ₹" fill="#0F7097" radius={[4, 4, 0, 0]} />
               </BarChart>
             </ResponsiveContainer>
           </div>
         </div>
 
-        <div className="rounded-xl border border-slate-200 bg-white p-4">
-          <h3 className="text-sm font-semibold text-slate-800 mb-3">
+        <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs lg:col-span-4 space-y-3">
+          <div className="flex items-center justify-between">
+            <div>
+              <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                ATTENTION QUEUE
+              </p>
+              <h3 className="text-base font-bold text-slate-900">
+                Alerts &amp; Exceptions ({alerts.length})
+              </h3>
+            </div>
+            <AlertTriangle className="h-4 w-4 text-[#F58E26]" />
+          </div>
+          {alerts.length === 0 ? (
+            <div className="rounded-xl border border-emerald-200 bg-emerald-50/60 p-4 text-xs font-medium text-emerald-800">
+              All operational &amp; compliance checks clear.
+            </div>
+          ) : (
+            <div className="space-y-2.5 max-h-60 overflow-y-auto pr-1">
+              {alerts.map((a, idx) => (
+                <Link
+                  key={idx}
+                  href={a.href}
+                  className={`block rounded-xl border p-3 transition ${
+                    a.severity === "critical"
+                      ? "border-rose-200 bg-rose-50/70 hover:bg-rose-100/70"
+                      : "border-amber-200/80 bg-[#FBF9EE] hover:bg-amber-50"
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2 text-xs font-bold text-slate-900">
+                    <span>{a.title}</span>
+                    <ArrowRight className="h-3.5 w-3.5 shrink-0 text-[#B8590B]" />
+                  </div>
+                </Link>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Production Chart & Bottom 4 Summary Cards */}
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
+        <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs lg:col-span-6">
+          <h3 className="text-sm font-bold text-slate-900 mb-3">
             Material-wise Production Output
           </h3>
-          <div className="h-64 w-full">
+          <div className="h-56 w-full">
             <ResponsiveContainer width="100%" height="100%">
               <BarChart data={charts?.materialWiseProduction ?? []}>
                 <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
                 <XAxis dataKey="name" tick={{ fontSize: 11 }} />
                 <YAxis tick={{ fontSize: 11 }} />
                 <Tooltip />
-                <Bar dataKey="qty" name="Produced Qty" fill="#0f766e" />
+                <Bar dataKey="qty" name="Produced Qty" fill="#0F7097" radius={[4, 4, 0, 0]} />
               </BarChart>
             </ResponsiveContainer>
           </div>
+        </div>
+
+        <div className="grid grid-cols-2 gap-3 lg:col-span-6">
+          <Link href="/crusher/purchases" className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs transition hover:border-[#0F7097]">
+            <div className="flex items-center justify-between text-xs font-semibold text-slate-600">
+              <span>Sourcing &amp; Quarry</span>
+              <ArrowRight className="h-3.5 w-3.5 text-slate-400" />
+            </div>
+            <div className="mt-2 text-xl font-extrabold text-slate-900 tabular-nums">
+              ₹{Number(f?.todayPurchasesRs ?? 0).toLocaleString("en-IN")}
+            </div>
+            <div className="mt-1 text-[11px] text-slate-500">
+              Own Source: {o?.ownSourceReceivedTodayQty ?? "0"} · Payables: ₹{Number(f?.outstandingSupplierRs ?? 0).toLocaleString("en-IN")}
+            </div>
+          </Link>
+          <Link href="/crusher/machinery" className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs transition hover:border-[#0F7097]">
+            <div className="flex items-center justify-between text-xs font-semibold text-slate-600">
+              <span>Crusher Plant</span>
+              <ArrowRight className="h-3.5 w-3.5 text-slate-400" />
+            </div>
+            <div className="mt-2 text-xl font-extrabold text-slate-900 tabular-nums">
+              {o?.crusherRunningHours ?? "0"} hrs running
+            </div>
+            <div className="mt-1 text-[11px] text-slate-500">
+              Exc: {o?.excavatorRunningHours ?? "0"}h · DG: {o?.dgRunningHours ?? "0"}h
+            </div>
+          </Link>
+          <Link href="/crusher/sales" className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs transition hover:border-[#0F7097]">
+            <div className="flex items-center justify-between text-xs font-semibold text-slate-600">
+              <span>Sales &amp; Dispatch</span>
+              <ArrowRight className="h-3.5 w-3.5 text-slate-400" />
+            </div>
+            <div className="mt-2 text-xl font-extrabold text-slate-900 tabular-nums">
+              {o?.dispatchTripsToday ?? 0} loads ({o?.uniqueTrucksDispatchedToday ?? 0} trucks)
+            </div>
+            <div className="mt-1 text-[11px] text-slate-500">
+              Monthly Sales: ₹{Number(f?.monthlySalesRs ?? 0).toLocaleString("en-IN")}
+            </div>
+          </Link>
+          <Link href="/crusher/employees" className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs transition hover:border-[#0F7097]">
+            <div className="flex items-center justify-between text-xs font-semibold text-slate-600">
+              <span>People &amp; Salary</span>
+              <ArrowRight className="h-3.5 w-3.5 text-slate-400" />
+            </div>
+            <div className="mt-2 text-xl font-extrabold text-slate-900 tabular-nums">
+              {o?.employeesPresentToday ?? 0} present
+            </div>
+            <div className="mt-1 text-[11px] text-slate-500">
+              Salary Due: ₹{Number(f?.unpaidSalaryRs ?? 0).toLocaleString("en-IN")} · Adv: ₹{Number(f?.openAdvancesRs ?? 0).toLocaleString("en-IN")}
+            </div>
+          </Link>
         </div>
       </div>
       {/* 4.4 Live Sub-Department Activity Feed */}
@@ -853,14 +987,16 @@ function DepartmentQuickHome({ user }: { user: CrusherMeUser }) {
 
   return (
     <div className="space-y-6">
-      <div className="rounded-2xl border border-[#0F7097]/20 bg-gradient-to-r from-[#073D54] via-[#0F7097] to-[#1684AE] p-6 text-white shadow-sm">
-        <p className="text-xs font-semibold uppercase tracking-wider text-[#FFD09B]">
+      <div className="relative overflow-hidden rounded-2xl border border-[#0F7097]/30 bg-gradient-to-r from-[#071928] via-[#0B263B] to-[#08384E] p-6 text-white shadow-md">
+        <div className="pointer-events-none absolute -top-20 -right-12 h-56 w-56 rounded-full bg-[#F58E26]/15 blur-3xl" />
+        <p className="inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-widest text-[#F58E26]">
+          <span className="h-1.5 w-1.5 rounded-full bg-[#F58E26]" />
           {roleLabel} Workspace
         </p>
-        <h1 className="mt-1 text-2xl font-bold">
+        <h1 className="mt-1 text-2xl font-extrabold text-white">
           Welcome, {user.fullName || user.email}
         </h1>
-        <p className="mt-1 text-sm text-sky-100">
+        <p className="mt-1 text-xs text-slate-300">
           Select an option below to enter or update your department records.
         </p>
       </div>
@@ -901,7 +1037,7 @@ export default function CrusherExecutiveDashboardPage() {
           )
         );
         return isAdminOrExec ? (
-          <DashboardInner />
+          <DashboardInner user={user} />
         ) : (
           <DepartmentQuickHome user={user} />
         );
