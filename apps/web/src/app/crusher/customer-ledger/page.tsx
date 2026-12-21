@@ -149,9 +149,14 @@ function getCurrentFyDates() {
 function LedgerInner() {
   const searchParams = useSearchParams();
   const initialCustomerId = searchParams.get("customerId") || "";
+  const initialFilter = (searchParams.get("filter") || "").toUpperCase();
 
   const [search, setSearch] = useState("");
-  const [filterMode, setFilterMode] = useState<"ALL" | "DUE" | "GST" | "OVERDUE">("ALL");
+  const [filterMode, setFilterMode] = useState<"ALL" | "DUE" | "GST" | "OVERDUE">(
+    initialFilter === "DUE" || initialFilter === "GST" || initialFilter === "OVERDUE"
+      ? initialFilter
+      : "ALL"
+  );
   const [selectedCustomerId, setSelectedCustomerId] = useState<string>(initialCustomerId);
   const [dateFrom, setDateFrom] = useState("");
   const [dateTo, setDateTo] = useState("");
@@ -161,6 +166,12 @@ function LedgerInner() {
       setSelectedCustomerId(initialCustomerId);
     }
   }, [initialCustomerId]);
+
+  useEffect(() => {
+    if (initialFilter === "DUE" || initialFilter === "GST" || initialFilter === "OVERDUE") {
+      setFilterMode(initialFilter);
+    }
+  }, [initialFilter]);
 
   const ledgerQ = useQuery({
     queryKey: ["crusher-customer-ledger"],
@@ -183,6 +194,14 @@ function LedgerInner() {
       );
     },
   });
+
+  const dueLedgers = useMemo(
+    () =>
+      (ledgerQ.data?.ledgers ?? [])
+        .filter((row) => Number(row.outstandingBalance) > 0)
+        .sort((a, b) => Number(b.outstandingBalance) - Number(a.outstandingBalance)),
+    [ledgerQ.data?.ledgers]
+  );
 
   const filteredLedgers = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -278,13 +297,25 @@ function LedgerInner() {
       <div className="flex flex-wrap items-center justify-between gap-3 print:hidden">
         <div>
           <h1 className="text-2xl font-bold text-[#094B66]">
-            Customer Ledger, GST &amp; Cash History
+            Customer-wise Ledger &amp; Past Data
           </h1>
           <p className="text-sm text-slate-500">
-            Complete customer-wise past sales, GST breakdown, cash &amp; bank receipts, and printable Ledger Account statements.
+            All past transactions per customer — Opening Balance, Credit Balance (Due), Cash Paid, Bank/UPI Paid &amp; full Ledger Account statements.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          <Link
+            href="/crusher/customer-history"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[#0F7097]/30 bg-white px-3 py-2 text-xs font-semibold text-[#0F7097] hover:bg-[#0F7097]/5"
+          >
+            Customer History (PDF) →
+          </Link>
+          <Link
+            href="/crusher/customer-gst"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[#F58E26]/50 bg-[#FFF4E8] px-3 py-2 text-xs font-semibold text-[#B8590B] hover:bg-[#FFE8CE]"
+          >
+            Customer-wise GST →
+          </Link>
           <Link
             href="/crusher/dispatch"
             className="inline-flex items-center gap-1.5 rounded-lg border border-[#0F7097]/30 bg-white px-3 py-2 text-xs font-semibold text-[#0F7097] hover:bg-[#0F7097]/5"
@@ -705,6 +736,75 @@ function LedgerInner() {
               )}
             </div>
           )}
+        </div>
+      )}
+
+      {/* Customers With Pending Balance Due List */}
+      {dueLedgers.length > 0 && (
+        <div className="rounded-xl border border-red-200 bg-red-50/50 p-4 space-y-3 print:hidden">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-sm font-bold text-red-800">
+                Customers With Balance to be Paid ({dueLedgers.length})
+              </h2>
+              <p className="text-xs text-red-700/80">
+                Listed highest pending balance first — only customers who owe a balance appear here.
+              </p>
+            </div>
+            <span className="rounded-full bg-red-600 px-3 py-1 text-xs font-bold text-white">
+              Total Due: ₹{Number(t?.totalOutstandingRs ?? 0).toLocaleString("en-IN")}
+            </span>
+          </div>
+          <div className="overflow-x-auto rounded-lg border border-red-200 bg-white">
+            <table className="w-full text-left text-xs">
+              <thead className="bg-red-50 text-[11px] font-semibold uppercase text-red-800 border-b border-red-200">
+                <tr>
+                  <th className="px-3 py-2">Customer</th>
+                  <th className="px-3 py-2 text-right">Cash Paid</th>
+                  <th className="px-3 py-2 text-right">Bank / UPI Paid</th>
+                  <th className="px-3 py-2 text-right">Pending Balance</th>
+                  <th className="px-3 py-2 text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-red-100">
+                {dueLedgers.map((d) => (
+                  <tr key={d.customerId} className="hover:bg-red-50/40">
+                    <td className="px-3 py-2">
+                      <div className="font-semibold text-slate-900">{d.name}</div>
+                      <div className="text-[11px] text-slate-500">
+                        {d.code}
+                        {d.phone ? ` · ${d.phone}` : ""}
+                      </div>
+                    </td>
+                    <td className="px-3 py-2 text-right font-mono text-emerald-700">
+                      ₹{Number(d.cashPaid).toLocaleString("en-IN")}
+                    </td>
+                    <td className="px-3 py-2 text-right font-mono text-[#0F7097]">
+                      ₹{Number(d.bankPaid).toLocaleString("en-IN")}
+                    </td>
+                    <td className="px-3 py-2 text-right font-mono font-bold text-red-700">
+                      ₹{Number(d.outstandingBalance).toLocaleString("en-IN")}
+                    </td>
+                    <td className="px-3 py-2 text-right space-x-1.5 whitespace-nowrap">
+                      <button
+                        type="button"
+                        onClick={() => setSelectedCustomerId(d.customerId)}
+                        className="rounded border border-red-300 bg-red-50 px-2.5 py-1 text-[11px] font-semibold text-red-800 hover:bg-red-100"
+                      >
+                        Full Ledger
+                      </button>
+                      <Link
+                        href={`/crusher/payments?customerId=${d.customerId}`}
+                        className="inline-block rounded bg-[#0F7097] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#0B5675]"
+                      >
+                        Collect
+                      </Link>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </div>
       )}
 

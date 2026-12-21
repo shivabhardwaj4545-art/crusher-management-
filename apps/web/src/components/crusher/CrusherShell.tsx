@@ -181,9 +181,21 @@ const CRUSHER_NAV_GROUPS: CrusherNavGroup[] = [
         requiredPerm: { resource: "finance", action: "read" },
       },
       {
-        label: "Customer Ledger & GST",
+        label: "Customer-wise Ledger",
         href: "/crusher/customer-ledger",
         icon: BookOpen,
+        requiredPerm: { resource: "finance", action: "read" },
+      },
+      {
+        label: "Customer-wise GST",
+        href: "/crusher/customer-gst",
+        icon: BarChart3,
+        requiredPerm: { resource: "finance", action: "read" },
+      },
+      {
+        label: "Customer History (PDF)",
+        href: "/crusher/customer-history",
+        icon: Receipt,
         requiredPerm: { resource: "finance", action: "read" },
       },
       {
@@ -335,6 +347,8 @@ const SUB_DEPT_ALLOWED_PATHS: Record<string, string[]> = {
     "/crusher/sales",
     "/crusher/customers",
     "/crusher/customer-ledger",
+    "/crusher/customer-gst",
+    "/crusher/customer-history",
   ],
   VEHICLE_MANAGER: [
     "/crusher",
@@ -349,6 +363,8 @@ const SUB_DEPT_ALLOWED_PATHS: Record<string, string[]> = {
     "/crusher",
     "/crusher/payments",
     "/crusher/customer-ledger",
+    "/crusher/customer-gst",
+    "/crusher/customer-history",
     "/crusher/expenses",
     "/crusher/profitability",
     "/crusher/purchase-payments",

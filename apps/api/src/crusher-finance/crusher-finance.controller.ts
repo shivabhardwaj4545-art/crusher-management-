@@ -218,6 +218,31 @@ export class CrusherFinanceController {
     });
   }
 
+  @Get("customer-history/search")
+  @RequirePermission("finance", "read")
+  @Header("Cache-Control", "private, no-store")
+  searchCustomerHistory(
+    @Req() req: Request & { user: AuthenticatedUser },
+    @Query("q") q?: string
+  ) {
+    return this.svc.searchCustomerHistoryTargets(req.user.organizationId, q);
+  }
+
+  @Get("customer-history/:customerId")
+  @RequirePermission("finance", "read")
+  @Header("Cache-Control", "private, no-store")
+  customerFullHistory(
+    @Req() req: Request & { user: AuthenticatedUser },
+    @Param("customerId") customerId: string,
+    @Query("dateFrom") dateFrom?: string,
+    @Query("dateTo") dateTo?: string
+  ) {
+    return this.svc.getFullCustomerHistory(req.user.organizationId, customerId, {
+      dateFrom,
+      dateTo,
+    });
+  }
+
   @Get("expenses")
   @RequirePermission("expenses", "read")
   @Header("Cache-Control", "private, no-store")

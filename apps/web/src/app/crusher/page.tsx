@@ -10,6 +10,7 @@ import {
   Factory,
   FileSpreadsheet,
   Fuel,
+  Percent,
   PlusCircle,
   RefreshCw,
   Settings,
@@ -123,6 +124,27 @@ function DashboardInner() {
     },
   });
 
+  const ledgerQ = useQuery({
+    queryKey: ["crusher-customer-ledger"],
+    queryFn: () =>
+      apiFetch<{
+        totals: { totalOutstandingRs: string };
+        ledgers: Array<{
+          customerId: string;
+          code: string;
+          name: string;
+          phone: string | null;
+          cashPaid: string;
+          bankPaid: string;
+          outstandingBalance: string;
+        }>;
+      }>("/api/v1/crusher/finance/customer-ledger"),
+  });
+
+  const dueCustomers = (ledgerQ.data?.ledgers ?? [])
+    .filter((l) => Number(l.outstandingBalance) > 0)
+    .sort((a, b) => Number(b.outstandingBalance) - Number(a.outstandingBalance));
+
   const f = dashQ.data?.financial;
   const o = dashQ.data?.operational;
   const charts = dashQ.data?.charts;
@@ -206,34 +228,34 @@ function DashboardInner() {
             </div>
             <div className="mt-3">
               <div className="flex items-center justify-between gap-2 text-base font-bold">
-                <span>Customer Ledger &amp; Tally Statement</span>
+                <span>1. Customer-wise Ledger</span>
                 <ArrowRight className="h-4 w-4 shrink-0 transition group-hover:translate-x-0.5" />
               </div>
               <p className="mt-1 text-xs text-sky-100">
-                Full past data, Cash vs Bank paid, GST summary &amp; printable Tally Account
+                All past data, Credit Balance, Cash Paid, Bank/UPI Paid &amp; full statement
               </p>
             </div>
           </Link>
 
           <Link
-            href="/crusher/customers"
-            className="group flex flex-col justify-between rounded-2xl border-2 border-[#F58E26]/60 bg-[#FFF8F1] p-4 shadow-xs transition hover:border-[#F58E26] hover:bg-[#FFEEDF]"
+            href="/crusher/customer-gst"
+            className="group flex flex-col justify-between rounded-2xl border-2 border-[#F58E26] bg-[#FFF8F1] p-4 shadow-xs transition hover:bg-[#FFEEDF] hover:shadow-md"
           >
             <div className="flex items-start justify-between gap-2">
-              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#F58E26]/15 text-[#B8590B]">
-                <Users className="h-5 w-5" />
+              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#F58E26] text-white">
+                <Percent className="h-5 w-5" />
               </div>
               <span className="rounded-full bg-white px-2.5 py-0.5 text-[11px] font-bold text-[#B8590B] border border-[#F58E26]/40">
-                GST Rates
+                Tally Format
               </span>
             </div>
             <div className="mt-3">
               <div className="flex items-center justify-between gap-2 text-base font-bold text-slate-900 group-hover:text-[#094B66]">
-                <span>Customer Master &amp; GST %</span>
+                <span>2. Customer-wise GST</span>
                 <ArrowRight className="h-4 w-4 shrink-0 text-[#B8590B] transition group-hover:translate-x-0.5" />
               </div>
               <p className="mt-1 text-xs text-slate-600">
-                Manage customers, GSTIN, credit limits &amp; default GST % (0%–28%)
+                Customer GST % (0%–28%), CGST/SGST &amp; Tally GST Ledger Account print
               </p>
             </div>
           </Link>
@@ -287,12 +309,12 @@ function DashboardInner() {
 
         <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-6">
           {[
+            { label: "Customer History (PDF)", href: "/crusher/customer-history", icon: FileSpreadsheet },
+            { label: "Customer Master", href: "/crusher/customers", icon: Users },
             { label: "Sales Register", href: "/crusher/sales", icon: FileSpreadsheet },
             { label: "New Purchase / Sourcing", href: "/crusher/purchases", icon: PlusCircle },
-            { label: "Purchase Ledger", href: "/crusher/purchase-payments", icon: BookOpen },
             { label: "Record Production", href: "/crusher/production", icon: Factory },
             { label: "Issue Diesel / Fuel", href: "/crusher/fuel", icon: Fuel },
-            { label: "Staff & Salary", href: "/crusher/employees", icon: Users },
           ].map((q) => (
             <Link
               key={q.href}
@@ -305,6 +327,77 @@ function DashboardInner() {
           ))}
         </div>
       </div>
+
+      {/* Customers With Pending Balance to be Paid */}
+      {dueCustomers.length > 0 && (
+        <div className="rounded-2xl border border-red-200 bg-white p-4 shadow-xs space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-sm font-bold text-red-800">
+                Customers With Pending Balance to be Paid ({dueCustomers.length})
+              </h2>
+              <p className="text-xs text-slate-500">
+                Customers who currently have pending balance due (sorted highest first).
+              </p>
+            </div>
+            <Link
+              href="/crusher/customer-ledger?filter=DUE"
+              className="rounded-lg bg-red-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-red-700"
+            >
+              Open Due Ledger ({dueCustomers.length}) →
+            </Link>
+          </div>
+          <div className="overflow-x-auto rounded-xl border border-red-100">
+            <table className="w-full text-left text-xs">
+              <thead className="bg-red-50/70 text-[11px] font-semibold uppercase text-red-900 border-b border-red-100">
+                <tr>
+                  <th className="px-3 py-2">Customer</th>
+                  <th className="px-3 py-2 text-right">Cash Paid</th>
+                  <th className="px-3 py-2 text-right">Bank / UPI Paid</th>
+                  <th className="px-3 py-2 text-right">Balance to be Paid</th>
+                  <th className="px-3 py-2 text-right">Quick Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {dueCustomers.slice(0, 8).map((c) => (
+                  <tr key={c.customerId} className="hover:bg-red-50/30">
+                    <td className="px-3 py-2">
+                      <div className="font-semibold text-slate-900">{c.name}</div>
+                      <div className="text-[11px] text-slate-500">
+                        {c.code}
+                        {c.phone ? ` · ${c.phone}` : ""}
+                      </div>
+                    </td>
+                    <td className="px-3 py-2 text-right font-mono text-emerald-700">
+                      ₹{Number(c.cashPaid).toLocaleString("en-IN")}
+                    </td>
+                    <td className="px-3 py-2 text-right font-mono text-[#0F7097]">
+                      ₹{Number(c.bankPaid).toLocaleString("en-IN")}
+                    </td>
+                    <td className="px-3 py-2 text-right font-mono font-bold text-red-700">
+                      ₹{Number(c.outstandingBalance).toLocaleString("en-IN")}
+                    </td>
+                    <td className="px-3 py-2 text-right space-x-1.5 whitespace-nowrap">
+                      <Link
+                        href={`/crusher/customer-ledger?customerId=${c.customerId}`}
+                        className="inline-block rounded border border-red-200 bg-red-50 px-2.5 py-1 text-[11px] font-semibold text-red-800 hover:bg-red-100"
+                      >
+                        Ledger
+                      </Link>
+                      <Link
+                        href={`/crusher/payments?customerId=${c.customerId}`}
+                        className="inline-block rounded bg-[#0F7097] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#0B5675]"
+                      >
+                        Collect
+                      </Link>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
 
       {/* Actionable Alerts */}
       {alerts.length > 0 && (
@@ -679,9 +772,23 @@ const SUB_DEPT_CARDS: QuickPortalCard[] = [
     action: "create",
   },
   {
-    title: "Customer Ledger, GST & Tally Statement",
-    subtitle: "Full past data, Cash vs Bank paid, GST breakdown & printable Tally Account",
+    title: "Customer-wise Ledger",
+    subtitle: "All past data, Credit Balance, Cash Paid, Bank/UPI Paid & statements",
     href: "/crusher/customer-ledger",
+    resource: "finance",
+    action: "read",
+  },
+  {
+    title: "Customer-wise GST",
+    subtitle: "Customer GST % (0%–28%), CGST/SGST & Tally GST Ledger Account print",
+    href: "/crusher/customer-gst",
+    resource: "finance",
+    action: "read",
+  },
+  {
+    title: "Customer History & PDF",
+    subtitle: "Search by customer name or slip # and download complete PDF history",
+    href: "/crusher/customer-history",
     resource: "finance",
     action: "read",
   },

@@ -1,7 +1,8 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { Suspense, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { BookOpen, Plus, RefreshCw, RotateCcw } from "lucide-react";
 import {
@@ -59,13 +60,15 @@ function PaymentsContent({
   canManage: boolean;
 }) {
   const qc = useQueryClient();
-  const [showModal, setShowModal] = useState(false);
+  const searchParams = useSearchParams();
+  const initialCustomerId = searchParams.get("customerId") || "";
+  const [showModal, setShowModal] = useState(Boolean(initialCustomerId) && canCreate);
   const [reverseId, setReverseId] = useState<string | null>(null);
   const [reverseReason, setReverseReason] = useState("");
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const [form, setForm] = useState({
-    customerId: "",
+    customerId: initialCustomerId,
     paymentDate: new Date().toISOString().slice(0, 10),
     amountReceived: "",
     paymentMethod: "UPI",
@@ -75,6 +78,13 @@ function PaymentsContent({
     remarks: "",
   });
   const [allocMap, setAllocMap] = useState<Record<string, string>>({});
+
+  useEffect(() => {
+    if (initialCustomerId) {
+      setForm((prev) => ({ ...prev, customerId: initialCustomerId }));
+      if (canCreate) setShowModal(true);
+    }
+  }, [initialCustomerId, canCreate]);
 
   const payQ = useQuery({
     queryKey: ["crusher-payments"],
@@ -468,10 +478,18 @@ export default function CrusherPaymentsPage() {
   return (
     <CrusherShell title="Customer Payment Collection">
       {(user) => (
-        <PaymentsContent
-          canCreate={hasCrusherPermission(user.permissions, "finance", "create")}
-          canManage={hasCrusherPermission(user.permissions, "finance", "manage")}
-        />
+        <Suspense
+          fallback={
+            <div className="py-12 text-center text-sm text-slate-500">
+              Loading Payment Collection...
+            </div>
+          }
+        >
+          <PaymentsContent
+            canCreate={hasCrusherPermission(user.permissions, "finance", "create")}
+            canManage={hasCrusherPermission(user.permissions, "finance", "manage")}
+          />
+        </Suspense>
       )}
     </CrusherShell>
   );

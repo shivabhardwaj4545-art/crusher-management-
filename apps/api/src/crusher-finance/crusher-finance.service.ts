@@ -879,6 +879,212 @@ export class CrusherFinanceService {
     });
   }
 
+  async searchCustomerHistoryTargets(organizationId: string, query?: string) {
+    const q = (query ?? "").trim();
+    const { ledgers } = await this.getCustomerLedgerAndAgeing(organizationId);
+    const ledgerMap = new Map(ledgers.map((l) => [l.customerId, l]));
+
+    if (!q) {
+      return {
+        matches: ledgers.slice(0, 30).map((l) => ({
+          customerId: l.customerId,
+          code: l.code,
+          name: l.name,
+          businessName: l.businessName,
+          phone: l.phone,
+          gstin: l.gstin,
+          defaultTaxPercent: l.defaultTaxPercent,
+          cashPaid: l.cashPaid,
+          bankPaid: l.bankPaid,
+          totalInvoiced: l.totalInvoiced,
+          outstandingBalance: l.outstandingBalance,
+          matchedBy: Number(l.outstandingBalance) > 0 ? "Pending Balance" : "Customer",
+          matchedRef: l.code,
+        })),
+      };
+    }
+
+    return this.prisma.runInTenantTransaction(organizationId, async (tx) => {
+      const [dispatches, invoices] = await Promise.all([
+        tx.salesDispatch.findMany({
+          where: {
+            organizationId,
+            OR: [
+              { serialNo: { contains: q, mode: "insensitive" } },
+              { dispatchNumber: { contains: q, mode: "insensitive" } },
+              { challanNumber: { contains: q, mode: "insensitive" } },
+              { supplyChallanNo: { contains: q, mode: "insensitive" } },
+              { vehicleNumber: { contains: q, mode: "insensitive" } },
+            ],
+          },
+          select: {
+            customerId: true,
+            serialNo: true,
+            dispatchNumber: true,
+            supplyChallanNo: true,
+            challanNumber: true,
+            vehicleNumber: true,
+          },
+          take: 40,
+          orderBy: { dispatchDate: "desc" },
+        }),
+        tx.invoice.findMany({
+          where: {
+            organizationId,
+            customerId: { not: null },
+            invoiceNumber: { contains: q, mode: "insensitive" },
+          },
+          select: { customerId: true, invoiceNumber: true },
+          take: 40,
+          orderBy: { createdAt: "desc" },
+        }),
+      ]);
+
+      const matchMap = new Map<
+        string,
+        { matchedBy: string; matchedRef: string }
+      >();
+      const qLower = q.toLowerCase();
+
+      for (const l of ledgers) {
+        if (
+          l.name.toLowerCase().includes(qLower) ||
+          (l.businessName ?? "").toLowerCase().includes(qLower) ||
+          l.code.toLowerCase().includes(qLower) ||
+          (l.phone ?? "").toLowerCase().includes(qLower) ||
+          (l.gstin ?? "").toLowerCase().includes(qLower)
+        ) {
+          matchMap.set(l.customerId, {
+            matchedBy: "Customer Name / Code",
+            matchedRef: l.name,
+          });
+        }
+      }
+
+      for (const d of dispatches) {
+        if (!d.customerId || matchMap.has(d.customerId)) continue;
+        const slipRef = d.serialNo
+          ? `Sl.No ${d.serialNo}`
+          : d.supplyChallanNo || d.dispatchNumber;
+        matchMap.set(d.customerId, {
+          matchedBy: "Sales Slip / Dispatch #",
+          matchedRef: `${slipRef} (${d.vehicleNumber})`,
+        });
+      }
+
+      for (const inv of invoices) {
+        if (!inv.customerId || matchMap.has(inv.customerId)) continue;
+        matchMap.set(inv.customerId, {
+          matchedBy: "Invoice #",
+          matchedRef: inv.invoiceNumber,
+        });
+      }
+
+      const matches = Array.from(matchMap.entries())
+        .map(([custId, reason]) => {
+          const l = ledgerMap.get(custId);
+          if (!l) return null;
+          return {
+            customerId: l.customerId,
+            code: l.code,
+            name: l.name,
+            businessName: l.businessName,
+            phone: l.phone,
+            gstin: l.gstin,
+            defaultTaxPercent: l.defaultTaxPercent,
+            cashPaid: l.cashPaid,
+            bankPaid: l.bankPaid,
+            totalInvoiced: l.totalInvoiced,
+            outstandingBalance: l.outstandingBalance,
+            matchedBy: reason.matchedBy,
+            matchedRef: reason.matchedRef,
+          };
+        })
+        .filter((x): x is NonNullable<typeof x> => Boolean(x));
+
+      return { matches };
+    });
+  }
+
+  async getFullCustomerHistory(
+    organizationId: string,
+    customerId: string,
+    filters?: { dateFrom?: string; dateTo?: string }
+  ) {
+    const statement = await this.getCustomerStatement(organizationId, customerId, filters);
+    const dateFrom = filters?.dateFrom?.trim() || "";
+    const dateTo = filters?.dateTo?.trim() || "";
+
+    const extra = await this.prisma.runInTenantTransaction(organizationId, async (tx) => {
+      const dateWhereDispatch =
+        dateFrom || dateTo
+          ? {
+              dispatchDate: {
+                ...(dateFrom ? { gte: new Date(`${dateFrom}T00:00:00.000Z`) } : {}),
+                ...(dateTo ? { lte: new Date(`${dateTo}T23:59:59.999Z`) } : {}),
+              },
+            }
+          : {};
+      const dateWherePayment =
+        dateFrom || dateTo
+          ? {
+              paymentDate: {
+                ...(dateFrom ? { gte: new Date(`${dateFrom}T00:00:00.000Z`) } : {}),
+                ...(dateTo ? { lte: new Date(`${dateTo}T23:59:59.999Z`) } : {}),
+              },
+            }
+          : {};
+
+      const [dispatches, payments, returns] = await Promise.all([
+        tx.salesDispatch.findMany({
+          where: {
+            organizationId,
+            customerId,
+            ...dateWhereDispatch,
+          },
+          include: {
+            customer: { select: { id: true, code: true, name: true } },
+            items: {
+              include: {
+                material: { select: { code: true, name: true } },
+              },
+            },
+          },
+          orderBy: [{ dispatchDate: "desc" }, { createdAt: "desc" }],
+        }),
+        tx.customerPayment.findMany({
+          where: {
+            organizationId,
+            customerId,
+            ...dateWherePayment,
+          },
+          include: {
+            allocations: {
+              include: {
+                invoice: { select: { invoiceNumber: true, totalAmount: true } },
+              },
+            },
+          },
+          orderBy: [{ paymentDate: "desc" }, { createdAt: "desc" }],
+        }),
+        tx.salesReturn.findMany({
+          where: { organizationId, customerId },
+          include: {
+            material: { select: { code: true, name: true } },
+          },
+          orderBy: { createdAt: "desc" },
+        }),
+      ]);
+
+      return { dispatches, payments, returns };
+    });
+
+    return {
+      ...statement,
+      ...extra,
+    };
+  }
+
   async listExpensesOverview(organizationId: string) {
     return this.prisma.runInTenantTransaction(organizationId, async (tx) => {
       const [customCats, expenses] = await Promise.all([

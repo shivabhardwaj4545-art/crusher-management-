@@ -229,12 +229,20 @@ export function CrusherPartiesView({
               Supplier Ledger →
             </Link>
           ) : (
-            <Link
-              href="/crusher/customer-ledger"
-              className="rounded-xl border border-[#0F7097]/30 bg-[#0F7097]/5 px-3.5 py-2 text-xs font-semibold text-[#0F7097] hover:bg-[#0F7097]/10"
-            >
-              Customer Ledger &amp; GST →
-            </Link>
+            <div className="flex items-center gap-2">
+              <Link
+                href="/crusher/customer-ledger"
+                className="rounded-xl border border-[#0F7097]/30 bg-[#0F7097]/5 px-3 py-2 text-xs font-semibold text-[#0F7097] hover:bg-[#0F7097]/10"
+              >
+                Customer-wise Ledger →
+              </Link>
+              <Link
+                href="/crusher/customer-gst"
+                className="rounded-xl border border-[#F58E26]/40 bg-[#FFF4E8] px-3 py-2 text-xs font-semibold text-[#B8590B] hover:bg-[#FFE8CE]"
+              >
+                Customer-wise GST →
+              </Link>
+            </div>
           )}
           {canManage && (
             <button

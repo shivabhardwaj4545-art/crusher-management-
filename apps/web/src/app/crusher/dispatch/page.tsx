@@ -175,6 +175,8 @@ function DispatchContent({ canCreate }: { canCreate: boolean }) {
       apiFetch<{
         ledgers: Array<{
           customerId: string;
+          name: string;
+          code: string;
           outstandingBalance: string;
           defaultTaxPercent?: string;
         }>;
@@ -282,6 +284,28 @@ function DispatchContent({ canCreate }: { canCreate: boolean }) {
     );
     return row ? Number(row.outstandingBalance) : null;
   }, [customerId, ledgerQ.data?.ledgers]);
+
+  const hasPendingBalance =
+    selectedCustomerBalance !== null && selectedCustomerBalance > 0;
+
+  const customersWithBalance = useMemo(() => {
+    const balMap = new Map<string, number>();
+    for (const l of ledgerQ.data?.ledgers ?? []) {
+      balMap.set(l.customerId, Number(l.outstandingBalance));
+    }
+    return (partyQ.data ?? []).map((p) => ({
+      ...p,
+      outstandingBalance: balMap.get(p.id) ?? 0,
+    }));
+  }, [partyQ.data, ledgerQ.data?.ledgers]);
+
+  const dueCustomers = useMemo(
+    () =>
+      (ledgerQ.data?.ledgers ?? [])
+        .filter((l) => Number(l.outstandingBalance) > 0)
+        .sort((a, b) => Number(b.outstandingBalance) - Number(a.outstandingBalance)),
+    [ledgerQ.data?.ledgers]
+  );
 
   const taxableSlipAmount = useMemo(
     () =>
@@ -480,6 +504,12 @@ function DispatchContent({ canCreate }: { canCreate: boolean }) {
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          <Link
+            href="/crusher/customer-history"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[#F58E26]/50 bg-[#FFF4E8] px-3.5 py-2 text-sm font-semibold text-[#B8590B] hover:bg-[#FFE8CE]"
+          >
+            Customer History (PDF)
+          </Link>
           <button
             type="button"
             onClick={() =>
@@ -618,7 +648,7 @@ function DispatchContent({ canCreate }: { canCreate: boolean }) {
               </label>
               <div className="mt-1">
                 <CustomerAutocompleteInput
-                  customers={partyQ.data ?? []}
+                  customers={customersWithBalance}
                   selectedCustomerId={customerId}
                   value={customerName}
                   onChange={({ customerId: nextId, customerName: nextName }) => {
@@ -637,23 +667,27 @@ function DispatchContent({ canCreate }: { canCreate: boolean }) {
                     }
                   }}
                   placeholder="Type initials or party name..."
-                  className="w-full rounded-lg border border-indigo-900/25 bg-white px-3 py-2 text-sm focus:border-[#F58E26] focus:outline-none"
+                  className={
+                    hasPendingBalance
+                      ? "w-full rounded-lg border-2 border-red-500 bg-red-50 px-3 py-2 text-sm font-bold text-red-900 focus:border-red-600 focus:outline-none"
+                      : "w-full rounded-lg border border-indigo-900/25 bg-white px-3 py-2 text-sm focus:border-[#F58E26] focus:outline-none"
+                  }
                 />
-                {customerId && (
-                  <div className="mt-1 flex items-center justify-between text-[11px]">
-                    {selectedCustomerBalance !== null && (
-                      <span
-                        className={`font-semibold ${
-                          selectedCustomerBalance > 0
-                            ? "text-red-700"
-                            : "text-emerald-700"
-                        }`}
-                      >
-                        {selectedCustomerBalance > 0
-                          ? `Pending Udhari: ₹${selectedCustomerBalance.toLocaleString("en-IN")}`
-                          : "No pending balance"}
-                      </span>
-                    )}
+                {hasPendingBalance && (
+                  <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-lg border-2 border-red-500 bg-red-50 px-3 py-2 text-xs text-red-800 shadow-xs">
+                    <span className="font-bold">
+                      ⚠ ₹{selectedCustomerBalance!.toLocaleString("en-IN")} already in balance (Pending to be paid)
+                    </span>
+                    <Link
+                      href={`/crusher/customer-ledger?customerId=${customerId}`}
+                      className="font-bold text-red-900 underline hover:text-red-700"
+                    >
+                      View Ledger →
+                    </Link>
+                  </div>
+                )}
+                {customerId && !hasPendingBalance && (
+                  <div className="mt-1 flex justify-end text-[11px]">
                     <Link
                       href={`/crusher/customer-ledger?customerId=${customerId}`}
                       className="font-semibold text-[#0F7097] hover:underline"
@@ -1041,6 +1075,53 @@ function DispatchContent({ canCreate }: { canCreate: boolean }) {
                 <Printer className="h-4 w-4" />
                 {dispatchMut.isPending ? "Saving..." : "Save & Print Slip"}
               </button>
+            </div>
+          )}
+
+          {dueCustomers.length > 0 && (
+            <div className="rounded-xl border border-red-200 bg-red-50/70 p-4 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="text-xs font-bold uppercase tracking-wide text-red-800">
+                  Customers With Pending Balance to be Paid ({dueCustomers.length})
+                </div>
+                <Link
+                  href="/crusher/customer-ledger?filter=DUE"
+                  className="text-[11px] font-semibold text-red-800 underline hover:text-red-900"
+                >
+                  View All Due Customers →
+                </Link>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {dueCustomers.slice(0, 12).map((c) => {
+                  const isCurrent = customerId === c.customerId;
+                  return (
+                    <button
+                      key={c.customerId}
+                      type="button"
+                      onClick={() => {
+                        setCustomerId(c.customerId);
+                        setCustomerName(c.name);
+                        const partyMatch = (partyQ.data ?? []).find((p) => p.id === c.customerId);
+                        setGstPercent(partyMatch?.defaultTaxPercent ?? c.defaultTaxPercent ?? "0");
+                      }}
+                      className={`inline-flex items-center gap-2 rounded-lg border px-3 py-1.5 text-xs font-semibold transition ${
+                        isCurrent
+                          ? "border-red-700 bg-red-600 text-white shadow-xs"
+                          : "border-red-300 bg-white text-red-900 hover:bg-red-100"
+                      }`}
+                    >
+                      <span>{c.name}</span>
+                      <span
+                        className={`rounded-full px-1.5 py-0.5 font-mono text-[11px] font-bold ${
+                          isCurrent ? "bg-white/20 text-white" : "bg-red-100 text-red-700"
+                        }`}
+                      >
+                        ₹{Number(c.outstandingBalance).toLocaleString("en-IN")}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           )}
         </div>
