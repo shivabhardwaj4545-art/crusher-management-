@@ -181,7 +181,7 @@ const CRUSHER_NAV_GROUPS: CrusherNavGroup[] = [
         requiredPerm: { resource: "finance", action: "read" },
       },
       {
-        label: "Customer Ledger & Ageing",
+        label: "Customer Ledger & GST",
         href: "/crusher/customer-ledger",
         icon: BookOpen,
         requiredPerm: { resource: "finance", action: "read" },
@@ -334,6 +334,7 @@ const SUB_DEPT_ALLOWED_PATHS: Record<string, string[]> = {
     "/crusher/dispatch",
     "/crusher/sales",
     "/crusher/customers",
+    "/crusher/customer-ledger",
   ],
   VEHICLE_MANAGER: [
     "/crusher",
@@ -486,15 +487,17 @@ export function CrusherShell({
         }`}
       >
         <div className="flex items-center gap-2.5 overflow-hidden">
-          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-teal-950 text-teal-300">
-            <CrusherLogo className="h-5 w-5" />
+          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-[#F58E26]/60 bg-white p-0.5 shadow-xs">
+            <CrusherLogo className="h-full w-full" />
           </div>
           {!collapsed && (
             <div className="truncate">
-              <p className="text-xs font-bold tracking-tight text-slate-900">
-                Crusher ERP
+              <p className="text-xs font-bold tracking-tight text-[#094B66]">
+                JB Crusher ERP
               </p>
-              <p className="text-[10px] text-slate-500">aiKODX Operations</p>
+              <p className="text-[10px] font-medium text-[#D97214]">
+                Jadumoni Stone Crusher
+              </p>
             </div>
           )}
         </div>
@@ -559,13 +562,13 @@ export function CrusherShell({
                         collapsed ? "justify-center px-0" : "gap-2.5 px-3"
                       } ${
                         active
-                          ? "bg-teal-50 text-teal-800"
+                          ? "bg-[#0F7097]/10 text-[#094B66] border-l-[3px] border-[#F58E26]"
                           : "text-slate-600 hover:bg-slate-100 hover:text-slate-900"
                       }`}
                     >
                       <Icon
                         className={`h-4 w-4 shrink-0 ${
-                          active ? "text-teal-700" : "text-slate-400"
+                          active ? "text-[#0F7097]" : "text-slate-400"
                         }`}
                       />
                       {!collapsed && <span className="truncate">{item.label}</span>}
@@ -638,8 +641,8 @@ export function CrusherShell({
                 <PanelLeftClose className="h-4 w-4" />
               )}
             </button>
-            <Factory className="h-4 w-4 text-teal-700" />
-            <span className="font-semibold text-slate-900">Crusher Department</span>
+            <CrusherLogo className="h-5 w-5" />
+            <span className="font-semibold text-[#094B66]">JB Crusher</span>
             <span className="text-slate-300">/</span>
             <span className="font-medium text-slate-600">{title}</span>
           </div>
@@ -650,7 +653,7 @@ export function CrusherShell({
             </span>
             {!isSubDeptScopedUser(user) && <NotificationBell />}
             <div className="flex items-center gap-2 border-l border-slate-200 pl-3">
-              <div className="flex h-7 w-7 items-center justify-center rounded-full bg-teal-700 text-[11px] font-bold text-white">
+              <div className="flex h-7 w-7 items-center justify-center rounded-full bg-[#0F7097] text-[11px] font-bold text-white ring-2 ring-[#F58E26]/40">
                 {displayName.slice(0, 2).toUpperCase()}
               </div>
               <div className="hidden text-left sm:block">

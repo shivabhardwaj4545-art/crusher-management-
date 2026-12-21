@@ -1,15 +1,16 @@
 @import "tailwindcss";
 
 :root {
-  --bg-canvas: #f4f6f9;
+  --bg-canvas: #f4f7fa;
   --bg-surface: #ffffff;
-  --bg-navy: #0b1426;
-  --bg-navy-soft: #13223f;
+  --bg-navy: #073d54;
+  --bg-navy-soft: #0f7097;
   --text-primary: #0f172a;
   --text-muted: #64748b;
   --border-subtle: #e2e8f0;
-  --accent: #0ea5e9;
-  --accent-soft: rgba(14, 165, 233, 0.14);
+  --accent: #0f7097;
+  --accent-soft: rgba(15, 112, 151, 0.14);
+  --brand-orange: #f58e26;
 }
 
 @media (prefers-color-scheme: dark) {

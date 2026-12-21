@@ -84,16 +84,16 @@ export function ErpShell({
         }`}
       >
         <div className="flex items-center gap-2.5 overflow-hidden">
-          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-teal-950 text-teal-300">
-            <CrusherLogo className="h-5 w-5" />
+          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-[#F58E26]/60 bg-white p-0.5 shadow-xs">
+            <CrusherLogo className="h-full w-full" />
           </div>
           {!collapsed && (
             <div className="truncate">
-              <p className="text-xs font-bold tracking-tight text-slate-900">
-                aiKODX Admin
+              <p className="text-xs font-bold tracking-tight text-[#094B66]">
+                JB • aiKODX Admin
               </p>
-              <p className="text-[10px] text-slate-500">
-                Civil · Electrical · Crusher
+              <p className="text-[10px] text-[#D97214]">
+                Operations Control
               </p>
             </div>
           )}

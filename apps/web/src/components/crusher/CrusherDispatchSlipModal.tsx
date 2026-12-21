@@ -16,6 +16,7 @@ export interface DispatchSlipData {
   vehicleNumber: string;
   transitDocNo?: string | null;
   transportCharges?: string | number;
+  royaltyCharges?: string | number;
   driverName?: string | null;
   dispatchOperatorName?: string | null;
   customer: { name: string };
@@ -23,6 +24,8 @@ export interface DispatchSlipData {
     dispatchedQty: string;
     unitCode: string;
     approvedRate: string;
+    taxPercent?: string;
+    taxAmount?: string;
     totalLineAmount: string;
     material: { name: string; code: string };
   }>;
@@ -75,9 +78,12 @@ export function CrusherDispatchSlipModal({
   const qtySummary = slip.items
     .map((i) => `${Number(i.dispatchedQty)} ${i.unitCode}`)
     .join(" + ");
+  const totalTax = slip.items.reduce((s, i) => s + Number(i.taxAmount ?? 0), 0);
+  const gstPct = Number(slip.items.find((i) => Number(i.taxPercent ?? 0) > 0)?.taxPercent ?? 0);
   const totalAmt =
     slip.items.reduce((s, i) => s + Number(i.totalLineAmount), 0) +
-    Number(slip.transportCharges ?? 0);
+    Number(slip.transportCharges ?? 0) +
+    Number(slip.royaltyCharges ?? 0);
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 overflow-y-auto">
@@ -104,15 +110,22 @@ export function CrusherDispatchSlipModal({
         </div>
 
         {/* Exact Paper Slip Replica Styled Cleanly (Pink/Amber Bordered Card) */}
-        <div className="rounded-lg border-2 border-indigo-900 bg-rose-50/70 p-4 font-serif text-indigo-950 shadow-inner">
-          <div className="text-center border-b border-indigo-900/30 pb-2">
-            <div className="text-lg font-extrabold tracking-wide uppercase">
-              {resolvedName}
+        <div className="rounded-lg border-2 border-[#0F7097] bg-rose-50/70 p-4 font-serif text-indigo-950 shadow-inner">
+          <div className="flex items-center justify-center gap-3 border-b border-indigo-900/30 pb-2 text-center">
+            <img
+              src="/jb-logo.jpg"
+              alt="JB Logo"
+              className="h-11 w-11 rounded-full border border-[#F58E26] bg-white object-contain p-0.5"
+            />
+            <div>
+              <div className="text-lg font-extrabold tracking-wide uppercase">
+                {resolvedName}
+              </div>
+              <div className="text-xs font-bold tracking-wider uppercase">
+                {resolvedAddr}
+              </div>
+              <div className="text-xs font-semibold mt-0.5">{resolvedPhones}</div>
             </div>
-            <div className="text-xs font-bold tracking-wider uppercase">
-              {resolvedAddr}
-            </div>
-            <div className="text-xs font-semibold mt-0.5">{resolvedPhones}</div>
           </div>
 
           <div className="mt-2.5 flex items-center justify-between text-xs">
@@ -188,6 +201,11 @@ export function CrusherDispatchSlipModal({
               <strong className="font-sans text-sm ml-1">
                 ₹{totalAmt.toLocaleString("en-IN", { minimumFractionDigits: 2 })}
               </strong>
+              {totalTax > 0 && (
+                <span className="ml-2 font-sans text-[11px] font-semibold text-[#0F7097]">
+                  (incl. GST {gstPct}%: ₹{totalTax.toLocaleString("en-IN", { minimumFractionDigits: 2 })})
+                </span>
+              )}
             </div>
           </div>
 

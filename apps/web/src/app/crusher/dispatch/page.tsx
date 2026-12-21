@@ -115,6 +115,7 @@ function DispatchContent({ canCreate }: { canCreate: boolean }) {
   const [fromLocation, setFromLocation] = useState("Dipa Crusher Plant");
   const [customerId, setCustomerId] = useState("");
   const [customerName, setCustomerName] = useState("");
+  const [gstPercent, setGstPercent] = useState("0");
   const [vehicleNumber, setVehicleNumber] = useState("");
   const [supplyChallanNo, setSupplyChallanNo] = useState("");
   const [transitDocNo, setTransitDocNo] = useState("");
@@ -151,7 +152,7 @@ function DispatchContent({ canCreate }: { canCreate: boolean }) {
 
   const partyQ = useQuery({
     queryKey: ["parties-customers"],
-    queryFn: () => apiFetch<CustomerOption[]>("/api/v1/parties?type=CUSTOMER"),
+    queryFn: () => apiFetch<Array<CustomerOption & { defaultTaxPercent?: string }>>("/api/v1/parties?type=CUSTOMER"),
   });
 
   const matQ = useQuery({
@@ -172,7 +173,11 @@ function DispatchContent({ canCreate }: { canCreate: boolean }) {
     queryKey: ["crusher-customer-ledger"],
     queryFn: () =>
       apiFetch<{
-        ledgers: Array<{ customerId: string; outstandingBalance: string }>;
+        ledgers: Array<{
+          customerId: string;
+          outstandingBalance: string;
+          defaultTaxPercent?: string;
+        }>;
       }>("/api/v1/crusher/finance/customer-ledger"),
   });
 
@@ -278,7 +283,7 @@ function DispatchContent({ canCreate }: { canCreate: boolean }) {
     return row ? Number(row.outstandingBalance) : null;
   }, [customerId, ledgerQ.data?.ledgers]);
 
-  const totalSlipAmount = useMemo(
+  const taxableSlipAmount = useMemo(
     () =>
       lines.reduce((sum, l) => {
         const val = Number(l.amount);
@@ -287,11 +292,20 @@ function DispatchContent({ canCreate }: { canCreate: boolean }) {
     [lines]
   );
 
+  const slipGstAmount = useMemo(() => {
+    const rate = Number(gstPercent || 0);
+    if (!Number.isFinite(rate) || rate <= 0) return 0;
+    return Math.round(taxableSlipAmount * rate) / 100;
+  }, [taxableSlipAmount, gstPercent]);
+
+  const totalSlipAmount = taxableSlipAmount + slipGstAmount;
+
   const resetForNextSlip = () => {
     setSerialEdited(false);
     setDispatchTime(nowHHMM());
     setCustomerId("");
     setCustomerName("");
+    setGstPercent("0");
     setVehicleNumber("");
     setSupplyChallanNo("");
     setTransitDocNo("");
@@ -364,6 +378,7 @@ function DispatchContent({ canCreate }: { canCreate: boolean }) {
             dispatchOperatorName: dispatchOperatorName.trim() || undefined,
             autoCreateInvoice: true,
             paymentType,
+            gstPercent,
             ...(paymentType !== "CREDIT" ? { paymentMethod } : {}),
             ...(paymentType === "PARTIAL" ? { paidAmount: String(paidAmount) } : {}),
             ...(paymentType !== "CREDIT" && paymentMethod !== "CASH" && paymentRef.trim()
@@ -376,6 +391,7 @@ function DispatchContent({ canCreate }: { canCreate: boolean }) {
               loadedQty: String(l.quantity),
               dispatchedQty: String(l.quantity),
               lineAmount: String(l.amount),
+              taxPercent: gstPercent,
             })),
           }),
         }
@@ -608,22 +624,43 @@ function DispatchContent({ canCreate }: { canCreate: boolean }) {
                   onChange={({ customerId: nextId, customerName: nextName }) => {
                     setCustomerId(nextId);
                     setCustomerName(nextName);
+                    if (nextId) {
+                      const partyMatch = (partyQ.data ?? []).find((c) => c.id === nextId);
+                      const ledgerMatch = (ledgerQ.data?.ledgers ?? []).find(
+                        (l) => l.customerId === nextId
+                      );
+                      const nextTax =
+                        partyMatch?.defaultTaxPercent ??
+                        ledgerMatch?.defaultTaxPercent ??
+                        "0";
+                      setGstPercent(nextTax);
+                    }
                   }}
                   placeholder="Type initials or party name..."
-                  className="w-full rounded-lg border border-indigo-900/25 bg-white px-3 py-2 text-sm focus:border-amber-500 focus:outline-none"
+                  className="w-full rounded-lg border border-indigo-900/25 bg-white px-3 py-2 text-sm focus:border-[#F58E26] focus:outline-none"
                 />
-                {selectedCustomerBalance !== null && (
-                  <p
-                    className={`mt-1 text-[11px] font-semibold ${
-                      selectedCustomerBalance > 0
-                        ? "text-red-700"
-                        : "text-emerald-700"
-                    }`}
-                  >
-                    {selectedCustomerBalance > 0
-                      ? `Pending Udhari: ₹${selectedCustomerBalance.toLocaleString("en-IN")}`
-                      : "No pending balance"}
-                  </p>
+                {customerId && (
+                  <div className="mt-1 flex items-center justify-between text-[11px]">
+                    {selectedCustomerBalance !== null && (
+                      <span
+                        className={`font-semibold ${
+                          selectedCustomerBalance > 0
+                            ? "text-red-700"
+                            : "text-emerald-700"
+                        }`}
+                      >
+                        {selectedCustomerBalance > 0
+                          ? `Pending Udhari: ₹${selectedCustomerBalance.toLocaleString("en-IN")}`
+                          : "No pending balance"}
+                      </span>
+                    )}
+                    <Link
+                      href={`/crusher/customer-ledger?customerId=${customerId}`}
+                      className="font-semibold text-[#0F7097] hover:underline"
+                    >
+                      View Full Ledger →
+                    </Link>
+                  </div>
                 )}
               </div>
             </div>
@@ -804,14 +841,38 @@ function DispatchContent({ canCreate }: { canCreate: boolean }) {
               );
             })}
 
-            {lines.length > 1 && (
-              <div className="flex justify-end border-t border-slate-200 pt-2 text-sm font-bold text-indigo-950">
-                Total Slip Amount: ₹
-                {totalSlipAmount.toLocaleString("en-IN", {
-                  minimumFractionDigits: 2,
-                })}
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 pt-3">
+              <div className="flex items-center gap-2">
+                <label className="text-xs font-semibold text-slate-700">
+                  Customer GST %:
+                </label>
+                <select
+                  value={gstPercent}
+                  onChange={(e) => setGstPercent(e.target.value)}
+                  className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-[#0F7097]"
+                >
+                  <option value="0">0% (No GST)</option>
+                  <option value="5">5% GST</option>
+                  <option value="12">12% GST</option>
+                  <option value="18">18% GST</option>
+                  <option value="28">28% GST</option>
+                </select>
               </div>
-            )}
+              <div className="text-right text-xs text-slate-600">
+                {slipGstAmount > 0 && (
+                  <span className="mr-3">
+                    Subtotal: ₹{taxableSlipAmount.toLocaleString("en-IN")} + GST ({gstPercent}%): ₹
+                    {slipGstAmount.toLocaleString("en-IN", { minimumFractionDigits: 2 })}
+                  </span>
+                )}
+                <span className="text-sm font-bold text-[#094B66]">
+                  Total Slip: ₹
+                  {totalSlipAmount.toLocaleString("en-IN", {
+                    minimumFractionDigits: 2,
+                  })}
+                </span>
+              </div>
+            </div>
           </div>
 
           {/* Payment at Dispatch */}

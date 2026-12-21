@@ -1,8 +1,9 @@
 "use client";
 
 import React, { useMemo, useState } from "react";
+import Link from "next/link";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Ban, Printer, RefreshCw } from "lucide-react";
+import { Ban, BookOpen, Printer, RefreshCw } from "lucide-react";
 import {
   CrusherDispatchSlipModal,
   type DispatchSlipData,
@@ -48,6 +49,7 @@ interface SalesRegisterData {
     driverName?: string | null;
     dispatchOperatorName?: string | null;
     transportCharges: string;
+    royaltyCharges?: string;
     status: string;
     invoicedFlag: boolean;
     customer: { id: string; code: string; name: string };
@@ -57,6 +59,8 @@ interface SalesRegisterData {
       unitCode: string;
       dispatchedQty: string;
       approvedRate: string;
+      taxPercent?: string;
+      taxAmount?: string;
       totalLineAmount: string;
       material: { code: string; name: string };
     }>;
@@ -122,13 +126,22 @@ function SalesRegisterContent({ canManage }: { canManage: boolean }) {
             Daily & historical sales overview tracking unique trucks vs dispatch trips, material-wise truckloads, invoiced billing vs collections.
           </p>
         </div>
-        <button
-          onClick={() => regQ.refetch()}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
-        >
-          <RefreshCw className="h-4 w-4" />
-          Refresh
-        </button>
+        <div className="flex flex-wrap gap-2">
+          <Link
+            href="/crusher/customer-ledger"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[#0F7097]/30 bg-[#0F7097]/10 px-3 py-2 text-sm font-medium text-[#0F7097] hover:bg-[#0F7097]/15"
+          >
+            <BookOpen className="h-4 w-4" />
+            Customer Ledger & GST →
+          </Link>
+          <button
+            onClick={() => regQ.refetch()}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+          >
+            <RefreshCw className="h-4 w-4" />
+            Refresh
+          </button>
+        </div>
       </div>
 
       {errorMsg && (
@@ -235,7 +248,17 @@ function SalesRegisterContent({ canManage }: { canManage: boolean }) {
                   (s, i) => s + Number(i.totalLineAmount),
                   0
                 );
-                const grandTotal = lineTotal + Number(d.transportCharges);
+                const taxTotal = d.items.reduce(
+                  (s, i) => s + Number(i.taxAmount ?? 0),
+                  0
+                );
+                const gstPct = Number(
+                  d.items.find((i) => Number(i.taxPercent ?? 0) > 0)?.taxPercent ?? 0
+                );
+                const grandTotal =
+                  lineTotal +
+                  Number(d.transportCharges) +
+                  Number(d.royaltyCharges ?? 0);
                 return (
                   <tr key={d.id} className="hover:bg-slate-50">
                     <td className="px-4 py-3">
@@ -255,7 +278,12 @@ function SalesRegisterContent({ canManage }: { canManage: boolean }) {
                       </div>
                     </td>
                     <td className="px-4 py-3">
-                      <div className="font-medium text-slate-900">{d.customer.name}</div>
+                      <Link
+                        href={`/crusher/customer-ledger?customerId=${d.customer.id}`}
+                        className="font-medium text-[#0F7097] hover:underline"
+                      >
+                        {d.customer.name}
+                      </Link>
                       <div className="text-xs text-slate-500">
                         {d.order ? `${d.order.orderNumber} (${d.order.paymentTerms})` : "Spot"}
                       </div>
@@ -272,6 +300,11 @@ function SalesRegisterContent({ canManage }: { canManage: boolean }) {
                           {i.material.name}: {Number(i.dispatchedQty)} {i.unitCode} @ ₹{i.approvedRate}
                         </div>
                       ))}
+                      {taxTotal > 0 && (
+                        <div className="mt-0.5 font-medium text-[#0F7097]">
+                          GST {gstPct}%: ₹{taxTotal.toLocaleString("en-IN", { minimumFractionDigits: 2 })}
+                        </div>
+                      )}
                     </td>
                     <td className="px-4 py-3 text-right font-mono font-semibold">
                       ₹{grandTotal.toLocaleString("en-IN")}

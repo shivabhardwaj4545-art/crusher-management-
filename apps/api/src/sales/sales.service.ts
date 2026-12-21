@@ -613,6 +613,7 @@ export class SalesService {
       paymentMethod?: "CASH" | "UPI" | "BANK_TRANSFER" | "CHEQUE";
       paidAmount?: string;
       paymentRef?: string;
+      gstPercent?: string;
       dispatchDate: string;
       dispatchTime?: string;
       serialNo?: string;
@@ -681,6 +682,45 @@ export class SalesService {
         input.customerName
       );
 
+      let defaultCustomerGstPct = new Prisma.Decimal(0);
+      if (tx.configSetting?.findUnique) {
+        const custGstCfg = await tx.configSetting.findUnique({
+          where: {
+            organizationId_category_key: {
+              organizationId,
+              category: "CUSTOMER_GST",
+              key: customer.id,
+            },
+          },
+        });
+        const v = custGstCfg?.value as { taxPercent?: string | number } | null;
+        if (v?.taxPercent !== undefined) {
+          defaultCustomerGstPct = dec(v.taxPercent);
+        }
+      }
+      if (input.gstPercent !== undefined && tx.configSetting?.upsert) {
+        defaultCustomerGstPct = dec(input.gstPercent);
+        await tx.configSetting.upsert({
+          where: {
+            organizationId_category_key: {
+              organizationId,
+              category: "CUSTOMER_GST",
+              key: customer.id,
+            },
+          },
+          update: {
+            value: { taxPercent: defaultCustomerGstPct.toString() },
+            version: { increment: 1 },
+          },
+          create: {
+            organizationId,
+            category: "CUSTOMER_GST",
+            key: customer.id,
+            value: { taxPercent: defaultCustomerGstPct.toString() },
+          },
+        });
+      }
+
       const materials = await tx.material.findMany({
         where: { organizationId, id: { in: input.items.map((i) => i.materialId) } },
         select: { id: true, defaultSellingRate: true, name: true },
@@ -721,7 +761,12 @@ export class SalesService {
           ? dec(line.lineAmount).div(dispatched).toDecimalPlaces(2)
           : new Prisma.Decimal(mat.defaultSellingRate).toDecimalPlaces(2);
         let orderedQty: Prisma.Decimal | null = null;
-        let taxPct = dec(line.taxPercent);
+        let taxPct =
+          line.taxPercent !== undefined
+            ? dec(line.taxPercent)
+            : input.gstPercent !== undefined
+            ? dec(input.gstPercent)
+            : defaultCustomerGstPct;
 
         if (line.orderItemId) {
           const oiRows = await tx.$queryRaw<
@@ -966,16 +1011,22 @@ export class SalesService {
       } = dispatch;
 
       if (input.autoCreateInvoice || wantsPayment) {
-        let zeroTax = await tx.taxConfig.findFirst({
-          where: { organizationId, code: "SLIP-0" },
+        const effectiveGstPct = preparedItems.find((p) => p.taxPercent.gt(0))?.taxPercent ?? new Prisma.Decimal(0);
+        const gstCode = effectiveGstPct.gt(0)
+          ? `GST-${effectiveGstPct.toFixed(0)}`
+          : "SLIP-0";
+        let activeTax = await tx.taxConfig.findFirst({
+          where: { organizationId, code: gstCode },
         });
-        if (!zeroTax) {
-          zeroTax = await tx.taxConfig.create({
+        if (!activeTax) {
+          activeTax = await tx.taxConfig.create({
             data: {
               organizationId,
-              code: "SLIP-0",
-              name: "Slip Bill of Supply (0% Tax)",
-              ratePercent: new Prisma.Decimal("0"),
+              code: gstCode,
+              name: effectiveGstPct.gt(0)
+                ? `SALE GST ${effectiveGstPct.toFixed(0)}%`
+                : "Slip Bill of Supply (0% Tax)",
+              ratePercent: effectiveGstPct,
               isActive: true,
             },
           });
@@ -1039,11 +1090,11 @@ export class SalesService {
         const invoice = await tx.invoice.create({
           data: {
             organizationId,
-            taxConfigId: zeroTax.id,
+            taxConfigId: activeTax.id,
             crusherPlantId: dispatch.crusherPlantId,
             customerId: customer.id,
             invoiceNumber,
-            invoiceType: "BILL_OF_SUPPLY",
+            invoiceType: invTax.gt(0) ? "TAX_INVOICE" : "BILL_OF_SUPPLY",
             customerName: customer.businessName || customer.name,
             billingAddress: customer.billingAddress,
             deliveryAddress: dispatch.destination || null,

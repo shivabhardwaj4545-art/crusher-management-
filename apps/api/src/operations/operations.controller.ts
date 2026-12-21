@@ -91,6 +91,10 @@ class CreatePartyDto {
   @IsOptional()
   @IsString()
   salespersonName?: string;
+
+  @IsOptional()
+  @IsNumberString()
+  defaultTaxPercent?: string;
 }
 
 class UpdatePartyDto {
@@ -151,6 +155,10 @@ class UpdatePartyDto {
   @IsOptional()
   @IsBoolean()
   isActive?: boolean;
+
+  @IsOptional()
+  @IsNumberString()
+  defaultTaxPercent?: string;
 }
 
 class CreateExpenseDto {
@@ -203,17 +211,34 @@ export class OperationsController {
   ) {
     const orgId = req.user.organizationId;
     const normalizedType = type?.trim().toLowerCase();
-    return this.prisma.runInTenantTransaction(orgId, (tx) =>
-      tx.businessParty.findMany({
-        where: {
-          organizationId: orgId,
-          ...(normalizedType === "customer" ? { isCustomer: true } : {}),
-          ...(normalizedType === "supplier" ? { isSupplier: true } : {}),
-        },
-        orderBy: { name: "asc" },
-        take: 100,
-      })
-    );
+    return this.prisma.runInTenantTransaction(orgId, async (tx) => {
+      const [parties, gstConfigs] = await Promise.all([
+        tx.businessParty.findMany({
+          where: {
+            organizationId: orgId,
+            ...(normalizedType === "customer" ? { isCustomer: true } : {}),
+            ...(normalizedType === "supplier" ? { isSupplier: true } : {}),
+          },
+          orderBy: { name: "asc" },
+          take: 100,
+        }),
+        tx.configSetting.findMany({
+          where: { organizationId: orgId, category: "CUSTOMER_GST" },
+          select: { key: true, value: true },
+        }),
+      ]);
+      const gstMap = new Map<string, string>();
+      for (const cfg of gstConfigs) {
+        const val = cfg.value as { taxPercent?: string | number } | null;
+        if (val?.taxPercent !== undefined) {
+          gstMap.set(cfg.key, String(val.taxPercent));
+        }
+      }
+      return parties.map((p) => ({
+        ...p,
+        defaultTaxPercent: gstMap.get(p.id) ?? "0",
+      }));
+    });
   }
 
   @Post("parties")
@@ -225,8 +250,8 @@ export class OperationsController {
     @Body() dto: CreatePartyDto
   ) {
     const orgId = req.user.organizationId;
-    return this.prisma.runInTenantTransaction(orgId, (tx) =>
-      tx.businessParty.create({
+    return this.prisma.runInTenantTransaction(orgId, async (tx) => {
+      const party = await tx.businessParty.create({
         data: {
           organizationId: orgId,
           code: dto.code.trim().toUpperCase(),
@@ -246,8 +271,28 @@ export class OperationsController {
           openingBalance: new Prisma.Decimal(dto.openingBalance || "0"),
           salespersonName: dto.salespersonName?.trim() || null,
         },
-      })
-    );
+      });
+      const taxPct = String(dto.defaultTaxPercent ?? "0");
+      if (dto.defaultTaxPercent !== undefined) {
+        await tx.configSetting.upsert({
+          where: {
+            organizationId_category_key: {
+              organizationId: orgId,
+              category: "CUSTOMER_GST",
+              key: party.id,
+            },
+          },
+          update: { value: { taxPercent: taxPct }, version: { increment: 1 } },
+          create: {
+            organizationId: orgId,
+            category: "CUSTOMER_GST",
+            key: party.id,
+            value: { taxPercent: taxPct },
+          },
+        });
+      }
+      return { ...party, defaultTaxPercent: taxPct };
+    });
   }
 
   @Patch("parties/:id")
@@ -267,7 +312,7 @@ export class OperationsController {
       });
       if (!existing) throw new NotFoundException("Party not found");
 
-      return tx.businessParty.update({
+      const updated = await tx.businessParty.update({
         where: { id },
         data: {
           ...(dto.name !== undefined ? { name: dto.name.trim() } : {}),
@@ -291,6 +336,38 @@ export class OperationsController {
           version: { increment: 1 },
         },
       });
+      let taxPct: string | undefined = dto.defaultTaxPercent;
+      if (dto.defaultTaxPercent !== undefined) {
+        await tx.configSetting.upsert({
+          where: {
+            organizationId_category_key: {
+              organizationId: orgId,
+              category: "CUSTOMER_GST",
+              key: id,
+            },
+          },
+          update: { value: { taxPercent: dto.defaultTaxPercent }, version: { increment: 1 } },
+          create: {
+            organizationId: orgId,
+            category: "CUSTOMER_GST",
+            key: id,
+            value: { taxPercent: dto.defaultTaxPercent },
+          },
+        });
+      } else {
+        const existingCfg = await tx.configSetting.findUnique({
+          where: {
+            organizationId_category_key: {
+              organizationId: orgId,
+              category: "CUSTOMER_GST",
+              key: id,
+            },
+          },
+        });
+        const v = existingCfg?.value as { taxPercent?: string | number } | null;
+        taxPct = v?.taxPercent !== undefined ? String(v.taxPercent) : "0";
+      }
+      return { ...updated, defaultTaxPercent: taxPct ?? "0" };
     });
   }
 

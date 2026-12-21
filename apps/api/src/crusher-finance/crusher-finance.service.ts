@@ -350,7 +350,7 @@ export class CrusherFinanceService {
 
   async getCustomerLedgerAndAgeing(organizationId: string) {
     return this.prisma.runInTenantTransaction(organizationId, async (tx) => {
-      const [customers, invoices, payments, returns] = await Promise.all([
+      const [customers, invoices, payments, returns, gstConfigs] = await Promise.all([
         tx.businessParty.findMany({
           where: { organizationId, isCustomer: true, isActive: true },
           orderBy: { name: "asc" },
@@ -360,9 +360,15 @@ export class CrusherFinanceService {
           select: {
             id: true,
             customerId: true,
+            subtotal: true,
+            discountAmount: true,
+            transportCharges: true,
+            royaltyCharges: true,
+            taxAmount: true,
             totalAmount: true,
             paidAmount: true,
             createdAt: true,
+            taxConfig: { select: { code: true, name: true, ratePercent: true } },
           },
         }),
         tx.customerPayment.findMany({
@@ -371,13 +377,29 @@ export class CrusherFinanceService {
             customerId: true,
             amountReceived: true,
             unallocatedAdvance: true,
+            paymentMethod: true,
+            paymentDate: true,
           },
         }),
         tx.salesReturn.findMany({
           where: { organizationId },
-          select: { customerId: true, totalCreditAmount: true },
+          select: { customerId: true, totalCreditAmount: true, createdAt: true },
         }),
+        tx.configSetting?.findMany
+          ? tx.configSetting.findMany({
+              where: { organizationId, category: "CUSTOMER_GST" },
+              select: { key: true, value: true },
+            })
+          : Promise.resolve([]),
       ]);
+
+      const gstConfigMap = new Map<string, string>();
+      for (const cfg of gstConfigs) {
+        const val = cfg.value as { taxPercent?: string | number } | null;
+        if (val?.taxPercent !== undefined) {
+          gstConfigMap.set(cfg.key, String(val.taxPercent));
+        }
+      }
 
       const nowMs = Date.now();
       const dayMs = 86_400_000;
@@ -387,16 +409,32 @@ export class CrusherFinanceService {
         const custPays = payments.filter((p) => p.customerId === c.id);
         const custRets = returns.filter((r) => r.customerId === c.id);
 
+        const totalTaxable = custInvs.reduce(
+          (s, i) =>
+            s
+              .plus(i.subtotal ?? i.totalAmount ?? 0)
+              .minus(i.discountAmount ?? 0)
+              .plus(i.transportCharges ?? 0)
+              .plus(i.royaltyCharges ?? 0),
+          new Prisma.Decimal(0)
+        );
+        const totalGst = custInvs.reduce(
+          (s, i) => s.plus(i.taxAmount ?? 0),
+          new Prisma.Decimal(0)
+        );
         const totalInvoiced = custInvs.reduce(
-          (s, i) => s.plus(i.totalAmount),
+          (s, i) => s.plus(i.totalAmount ?? 0),
           new Prisma.Decimal(0)
         );
-        const totalPayments = custPays.reduce(
-          (s, p) => s.plus(p.amountReceived),
-          new Prisma.Decimal(0)
-        );
+        const cashPaid = custPays
+          .filter((p) => p.paymentMethod === "CASH")
+          .reduce((s, p) => s.plus(p.amountReceived ?? 0), new Prisma.Decimal(0));
+        const bankPaid = custPays
+          .filter((p) => p.paymentMethod !== "CASH")
+          .reduce((s, p) => s.plus(p.amountReceived ?? 0), new Prisma.Decimal(0));
+        const totalPayments = cashPaid.plus(bankPaid);
         const availableAdvance = custPays.reduce(
-          (s, p) => s.plus(p.unallocatedAdvance),
+          (s, p) => s.plus(p.unallocatedAdvance ?? 0),
           new Prisma.Decimal(0)
         );
         const totalCredits = custRets.reduce(
@@ -438,19 +476,44 @@ export class CrusherFinanceService {
           .plus(overdue61To90)
           .plus(overdue90Plus);
 
+        const allDates = [
+          ...custInvs.map((i) => i.createdAt?.toISOString().slice(0, 10)),
+          ...custPays.map((p) => p.paymentDate?.toISOString().slice(0, 10)),
+          ...custRets.map((r) => r.createdAt?.toISOString().slice(0, 10)),
+        ]
+          .filter((d): d is string => Boolean(d))
+          .sort();
+        const latestTaxInv = [...custInvs]
+          .sort((a, b) => (b.createdAt?.getTime() ?? 0) - (a.createdAt?.getTime() ?? 0))
+          .find((i) => i.taxConfig && Number(i.taxConfig.ratePercent) > 0);
+        const defaultTaxPercent =
+          gstConfigMap.get(c.id) ??
+          (latestTaxInv ? Number(latestTaxInv.taxConfig!.ratePercent).toFixed(0) : "0");
+
         return {
           customerId: c.id,
           code: c.code,
           name: c.name,
+          businessName: c.businessName,
+          phone: c.phone,
+          gstin: c.gstin,
+          billingAddress: c.billingAddress,
+          defaultTaxPercent,
           creditLimit: new Prisma.Decimal(c.creditLimit).toFixed(2),
           paymentTermsDays: c.paymentTermsDays,
           openingBalance: new Prisma.Decimal(c.openingBalance).toFixed(2),
+          totalTaxable: totalTaxable.toFixed(2),
+          totalGst: totalGst.toFixed(2),
           totalInvoiced: totalInvoiced.toFixed(2),
+          cashPaid: cashPaid.toFixed(2),
+          bankPaid: bankPaid.toFixed(2),
           totalPayments: totalPayments.toFixed(2),
           totalCreditNotes: totalCredits.toFixed(2),
           availableAdvance: availableAdvance.toFixed(2),
           outstandingBalance: outstanding.toFixed(2),
           overdueAmount: totalOverdue.toFixed(2),
+          invoicesCount: custInvs.length,
+          lastActivityDate: allDates.length > 0 ? allDates[allDates.length - 1] : null,
           ageing: {
             current: currentBucket.toFixed(2),
             days1To30: overdue1To30.toFixed(2),
@@ -472,8 +535,346 @@ export class CrusherFinanceService {
           totalAdvancesRs: ledgers
             .reduce((s, l) => s.plus(l.availableAdvance), new Prisma.Decimal(0))
             .toFixed(2),
+          totalInvoicedRs: ledgers
+            .reduce((s, l) => s.plus(l.totalInvoiced), new Prisma.Decimal(0))
+            .toFixed(2),
+          totalTaxableRs: ledgers
+            .reduce((s, l) => s.plus(l.totalTaxable), new Prisma.Decimal(0))
+            .toFixed(2),
+          totalGstRs: ledgers
+            .reduce((s, l) => s.plus(l.totalGst), new Prisma.Decimal(0))
+            .toFixed(2),
+          totalCashPaidRs: ledgers
+            .reduce((s, l) => s.plus(l.cashPaid), new Prisma.Decimal(0))
+            .toFixed(2),
+          totalBankPaidRs: ledgers
+            .reduce((s, l) => s.plus(l.bankPaid), new Prisma.Decimal(0))
+            .toFixed(2),
         },
         ledgers,
+      };
+    });
+  }
+
+  async getCustomerStatement(
+    organizationId: string,
+    customerId: string,
+    filters?: { dateFrom?: string; dateTo?: string }
+  ) {
+    return this.prisma.runInTenantTransaction(organizationId, async (tx) => {
+      const [customer, firm, gstCfg, invoices, payments, returns] = await Promise.all([
+        tx.businessParty.findFirst({
+          where: { id: customerId, organizationId, isCustomer: true },
+        }),
+        tx.firmProfile?.findFirst
+          ? tx.firmProfile.findFirst({ where: { organizationId } })
+          : Promise.resolve(null),
+        tx.configSetting?.findUnique
+          ? tx.configSetting.findUnique({
+              where: {
+                organizationId_category_key: {
+                  organizationId,
+                  category: "CUSTOMER_GST",
+                  key: customerId,
+                },
+              },
+            })
+          : Promise.resolve(null),
+        tx.invoice.findMany({
+          where: { organizationId, customerId, status: { not: "CANCELLED" } },
+          include: {
+            taxConfig: { select: { code: true, name: true, ratePercent: true } },
+            items: {
+              include: {
+                material: { select: { name: true, code: true } },
+              },
+            },
+            dispatchAllocations: {
+              include: {
+                dispatch: {
+                  select: {
+                    serialNo: true,
+                    dispatchNumber: true,
+                    supplyChallanNo: true,
+                    vehicleNumber: true,
+                    dispatchDate: true,
+                  },
+                },
+              },
+            },
+          },
+          orderBy: { createdAt: "asc" },
+        }),
+        tx.customerPayment.findMany({
+          where: { organizationId, customerId, status: "POSTED" },
+          orderBy: [{ paymentDate: "asc" }, { createdAt: "asc" }],
+        }),
+        tx.salesReturn.findMany({
+          where: { organizationId, customerId },
+          orderBy: { createdAt: "asc" },
+        }),
+      ]);
+
+      if (!customer) {
+        throw new NotFoundException("Customer not found");
+      }
+
+      const dateFrom = filters?.dateFrom?.trim() || "";
+      const dateTo = filters?.dateTo?.trim() || "";
+      const isBeforeFrom = (dtStr: string) => Boolean(dateFrom && dtStr < dateFrom);
+      const isInRange = (dtStr: string) => {
+        if (dateFrom && dtStr < dateFrom) return false;
+        if (dateTo && dtStr > dateTo) return false;
+        return true;
+      };
+
+      type RawTxn = {
+        sortKey: string;
+        date: string;
+        drCr: "Cr" | "Dr";
+        particulars: string;
+        detail: string;
+        vchType: "Sales" | "Receipt" | "Credit Note";
+        vchNo: string;
+        paymentMethod: string | null;
+        taxPercent: string;
+        taxableAmount: Prisma.Decimal;
+        gstAmount: Prisma.Decimal;
+        debit: Prisma.Decimal;
+        credit: Prisma.Decimal;
+      };
+
+      const allTxns: RawTxn[] = [];
+
+      for (const inv of invoices) {
+        const dispatchDate = inv.dispatchAllocations[0]?.dispatch?.dispatchDate;
+        const txnDate = (dispatchDate ?? inv.createdAt).toISOString().slice(0, 10);
+        const taxPctNum = inv.taxConfig
+          ? Number(inv.taxConfig.ratePercent)
+          : Number(inv.taxAmount) > 0 && Number(inv.subtotal) > 0
+          ? Math.round((Number(inv.taxAmount) * 100) / Number(inv.subtotal))
+          : 0;
+        const taxableAmt = new Prisma.Decimal(inv.subtotal)
+          .minus(inv.discountAmount ?? 0)
+          .plus(inv.transportCharges ?? 0)
+          .plus(inv.royaltyCharges ?? 0);
+        const gstAmt = new Prisma.Decimal(inv.taxAmount ?? 0);
+        const totalAmt = new Prisma.Decimal(inv.totalAmount);
+
+        const dsp = inv.dispatchAllocations[0]?.dispatch;
+        const matSummary = inv.items
+          .map((it) => `${it.material?.name ?? it.description} (${Number(it.quantity)} ${it.unitCode})`)
+          .join(", ");
+        const vehText = dsp?.vehicleNumber || inv.vehicleNumbers || "";
+        const slText = dsp?.serialNo ? `Sl.No ${dsp.serialNo}` : "";
+
+        allTxns.push({
+          sortKey: `${txnDate}_1_${inv.createdAt.toISOString()}`,
+          date: txnDate,
+          drCr: "Cr",
+          particulars:
+            taxPctNum > 0
+              ? `SALE GST ${taxPctNum}%`
+              : "SALES (BILL OF SUPPLY)",
+          detail: [slText, vehText, matSummary].filter(Boolean).join(" • "),
+          vchType: "Sales",
+          vchNo: inv.invoiceNumber,
+          paymentMethod: null,
+          taxPercent: String(taxPctNum),
+          taxableAmount: taxableAmt,
+          gstAmount: gstAmt,
+          debit: totalAmt,
+          credit: new Prisma.Decimal(0),
+        });
+      }
+
+      for (const pay of payments) {
+        const dt = pay.paymentDate.toISOString().slice(0, 10);
+        const acctLabel =
+          pay.paymentMethod === "CASH"
+            ? "CASH IN HAND"
+            : `${pay.accountName || pay.paymentMethod.replace(/_/g, " ")}${
+                pay.transactionRef ? ` (${pay.transactionRef})` : ""
+              }`;
+        allTxns.push({
+          sortKey: `${dt}_2_${pay.createdAt.toISOString()}`,
+          date: dt,
+          drCr: "Dr",
+          particulars: acctLabel,
+          detail: pay.remarks || pay.paymentMethod.replace(/_/g, " "),
+          vchType: "Receipt",
+          vchNo: pay.paymentNumber,
+          paymentMethod: pay.paymentMethod,
+          taxPercent: "0",
+          taxableAmount: new Prisma.Decimal(0),
+          gstAmount: new Prisma.Decimal(0),
+          debit: new Prisma.Decimal(0),
+          credit: new Prisma.Decimal(pay.amountReceived),
+        });
+      }
+
+      for (const ret of returns) {
+        const dt = ret.createdAt.toISOString().slice(0, 10);
+        allTxns.push({
+          sortKey: `${dt}_3_${ret.createdAt.toISOString()}`,
+          date: dt,
+          drCr: "Dr",
+          particulars: `SALES RETURN (${ret.returnNumber})`,
+          detail: ret.reason || "",
+          vchType: "Credit Note",
+          vchNo: ret.returnNumber,
+          paymentMethod: null,
+          taxPercent: "0",
+          taxableAmount: new Prisma.Decimal(0),
+          gstAmount: new Prisma.Decimal(0),
+          debit: new Prisma.Decimal(0),
+          credit: new Prisma.Decimal(ret.totalCreditAmount),
+        });
+      }
+
+      allTxns.sort((a, b) => a.sortKey.localeCompare(b.sortKey));
+
+      let openingBalance = new Prisma.Decimal(customer.openingBalance);
+      for (const t of allTxns) {
+        if (isBeforeFrom(t.date)) {
+          openingBalance = openingBalance.plus(t.debit).minus(t.credit);
+        }
+      }
+
+      const periodTxns = allTxns.filter((t) => isInRange(t.date));
+      let running = openingBalance;
+
+      let periodDebitSales = new Prisma.Decimal(0);
+      let periodTaxable = new Prisma.Decimal(0);
+      let periodGst = new Prisma.Decimal(0);
+      let periodCreditTotal = new Prisma.Decimal(0);
+      let periodCashPaid = new Prisma.Decimal(0);
+      let periodBankPaid = new Prisma.Decimal(0);
+      let periodReturns = new Prisma.Decimal(0);
+
+      const gstBuckets = new Map<
+        string,
+        {
+          taxPercent: string;
+          invoiceCount: number;
+          taxableRs: Prisma.Decimal;
+          totalGstRs: Prisma.Decimal;
+          totalBilledRs: Prisma.Decimal;
+        }
+      >();
+
+      const entries = periodTxns.map((t) => {
+        running = running.plus(t.debit).minus(t.credit);
+        if (t.vchType === "Sales") {
+          periodDebitSales = periodDebitSales.plus(t.debit);
+          periodTaxable = periodTaxable.plus(t.taxableAmount);
+          periodGst = periodGst.plus(t.gstAmount);
+
+          const cur = gstBuckets.get(t.taxPercent) ?? {
+            taxPercent: t.taxPercent,
+            invoiceCount: 0,
+            taxableRs: new Prisma.Decimal(0),
+            totalGstRs: new Prisma.Decimal(0),
+            totalBilledRs: new Prisma.Decimal(0),
+          };
+          cur.invoiceCount += 1;
+          cur.taxableRs = cur.taxableRs.plus(t.taxableAmount);
+          cur.totalGstRs = cur.totalGstRs.plus(t.gstAmount);
+          cur.totalBilledRs = cur.totalBilledRs.plus(t.debit);
+          gstBuckets.set(t.taxPercent, cur);
+        } else if (t.vchType === "Receipt") {
+          periodCreditTotal = periodCreditTotal.plus(t.credit);
+          if (t.paymentMethod === "CASH") {
+            periodCashPaid = periodCashPaid.plus(t.credit);
+          } else {
+            periodBankPaid = periodBankPaid.plus(t.credit);
+          }
+        } else {
+          periodCreditTotal = periodCreditTotal.plus(t.credit);
+          periodReturns = periodReturns.plus(t.credit);
+        }
+
+        return {
+          date: t.date,
+          drCr: t.drCr,
+          particulars: t.particulars,
+          detail: t.detail,
+          vchType: t.vchType,
+          vchNo: t.vchNo,
+          paymentMethod: t.paymentMethod,
+          taxPercent: t.taxPercent,
+          taxableAmount: t.taxableAmount.toFixed(2),
+          gstAmount: t.gstAmount.toFixed(2),
+          debit: t.debit.toFixed(2),
+          credit: t.credit.toFixed(2),
+          runningBalance: running.abs().toFixed(2),
+          runningDrCr: running.gte(0) ? "Dr" : "Cr",
+        };
+      });
+
+      const openingDebitSide = openingBalance.gte(0) ? openingBalance : new Prisma.Decimal(0);
+      const openingCreditSide = openingBalance.lt(0) ? openingBalance.abs() : new Prisma.Decimal(0);
+      const totalDebitSide = openingDebitSide.plus(periodDebitSales);
+      const totalCreditSide = openingCreditSide.plus(periodCreditTotal);
+      const closingBalance = running;
+
+      const gstCfgVal = gstCfg?.value as { taxPercent?: string | number } | null;
+
+      return {
+        firm: {
+          firmName: firm?.firmName || "JADUMONI STONE CRUSHER",
+          address: firm?.address || "Dipa, Dist. Lower Siang (Arunachal Pradesh)",
+          contactPhones: firm?.contactPhones || "7002435921, 8822885116",
+          gstin: firm?.gstin || null,
+          email: firm?.email || null,
+        },
+        customer: {
+          id: customer.id,
+          code: customer.code,
+          name: customer.name,
+          businessName: customer.businessName,
+          phone: customer.phone,
+          email: customer.email,
+          billingAddress: customer.billingAddress,
+          gstin: customer.gstin,
+          pan: customer.pan,
+          defaultTaxPercent:
+            gstCfgVal?.taxPercent !== undefined ? String(gstCfgVal.taxPercent) : "0",
+          creditLimit: new Prisma.Decimal(customer.creditLimit).toFixed(2),
+          paymentTermsDays: customer.paymentTermsDays,
+        },
+        period: {
+          dateFrom: dateFrom || null,
+          dateTo: dateTo || null,
+        },
+        summary: {
+          openingBalance: openingBalance.abs().toFixed(2),
+          openingDrCr: openingBalance.gte(0) ? "Dr" : "Cr",
+          periodDebitSales: periodDebitSales.toFixed(2),
+          periodTaxable: periodTaxable.toFixed(2),
+          periodGst: periodGst.toFixed(2),
+          periodCreditTotal: periodCreditTotal.toFixed(2),
+          periodCashPaid: periodCashPaid.toFixed(2),
+          periodBankPaid: periodBankPaid.toFixed(2),
+          periodReturns: periodReturns.toFixed(2),
+          totalDebitSide: totalDebitSide.toFixed(2),
+          totalCreditSide: totalCreditSide.toFixed(2),
+          closingBalance: closingBalance.abs().toFixed(2),
+          closingDrCr: closingBalance.gte(0) ? "Dr" : "Cr",
+          signedClosingBalance: closingBalance.toFixed(2),
+        },
+        gstSummary: Array.from(gstBuckets.values())
+          .sort((a, b) => Number(a.taxPercent) - Number(b.taxPercent))
+          .map((g) => ({
+            taxPercent: g.taxPercent,
+            invoiceCount: g.invoiceCount,
+            taxableRs: g.taxableRs.toFixed(2),
+            cgstRs: g.totalGstRs.div(2).toFixed(2),
+            sgstRs: g.totalGstRs.div(2).toFixed(2),
+            totalGstRs: g.totalGstRs.toFixed(2),
+            totalBilledRs: g.totalBilledRs.toFixed(2),
+          })),
+        entries,
       };
     });
   }

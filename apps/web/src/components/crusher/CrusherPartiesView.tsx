@@ -23,6 +23,7 @@ export interface BusinessPartyRow {
   paymentTermsDays: number;
   openingBalance: string;
   salespersonName: string | null;
+  defaultTaxPercent?: string;
   isActive: boolean;
 }
 
@@ -77,6 +78,7 @@ export function CrusherPartiesView({
   const [paymentTermsDays, setPaymentTermsDays] = useState("");
   const [openingBalance, setOpeningBalance] = useState("");
   const [salespersonName, setSalespersonName] = useState("");
+  const [defaultTaxPercent, setDefaultTaxPercent] = useState("0");
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
@@ -133,6 +135,7 @@ export function CrusherPartiesView({
             paymentTermsDays.trim() === "" ? 15 : Number(paymentTermsDays),
           openingBalance: openingBalance.trim() || "0",
           salespersonName: salespersonName.trim() || undefined,
+          ...(type === "customer" ? { defaultTaxPercent } : {}),
         }),
       });
     },
@@ -151,9 +154,11 @@ export function CrusherPartiesView({
       setPaymentTermsDays("");
       setOpeningBalance("");
       setSalespersonName("");
+      setDefaultTaxPercent("0");
       setShowAdd(false);
       queryClient.invalidateQueries({ queryKey: ["parties", type] });
       queryClient.invalidateQueries({ queryKey: ["crusher-master"] });
+      queryClient.invalidateQueries({ queryKey: ["crusher-customer-ledger"] });
     },
     onError: (err) => {
       setSuccessMsg(null);
@@ -172,13 +177,25 @@ export function CrusherPartiesView({
     },
   });
 
+  const updateCustomerGst = useMutation({
+    mutationFn: ({ id, defaultTaxPercent }: { id: string; defaultTaxPercent: string }) =>
+      apiFetch(`/api/v1/parties/${id}`, {
+        method: "PATCH",
+        body: JSON.stringify({ defaultTaxPercent }),
+      }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["parties", type] });
+      queryClient.invalidateQueries({ queryKey: ["crusher-customer-ledger"] });
+    },
+  });
+
   const label = type === "customer" ? "Customer" : "Supplier";
 
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
         <div className="flex items-center gap-3">
-          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-teal-50 text-teal-700">
+          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#0F7097]/10 text-[#0F7097]">
             <Users className="h-5 w-5" />
           </div>
           <div>
@@ -204,19 +221,26 @@ export function CrusherPartiesView({
               className="rounded-xl border border-slate-200 py-2 pr-3 pl-8 text-xs"
             />
           </div>
-          {type === "supplier" && (
+          {type === "supplier" ? (
             <Link
               href="/crusher/purchase-payments"
               className="rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
             >
               Supplier Ledger →
             </Link>
+          ) : (
+            <Link
+              href="/crusher/customer-ledger"
+              className="rounded-xl border border-[#0F7097]/30 bg-[#0F7097]/5 px-3.5 py-2 text-xs font-semibold text-[#0F7097] hover:bg-[#0F7097]/10"
+            >
+              Customer Ledger &amp; GST →
+            </Link>
           )}
           {canManage && (
             <button
               type="button"
               onClick={() => setShowAdd((v) => !v)}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-teal-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-teal-600"
+              className="inline-flex items-center gap-1.5 rounded-xl bg-[#0F7097] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#0B5675]"
             >
               <Plus className="h-4 w-4" />
               Add {label}
@@ -455,6 +479,22 @@ export function CrusherPartiesView({
                   className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
                 />
               </label>
+              <label className="block space-y-1">
+                <span className="text-[11px] font-medium text-slate-600">
+                  Default Customer GST %
+                </span>
+                <select
+                  value={defaultTaxPercent}
+                  onChange={(e) => setDefaultTaxPercent(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
+                >
+                  <option value="0">0% (Bill of Supply / No GST)</option>
+                  <option value="5">5% GST (Stone / Aggregates)</option>
+                  <option value="12">12% GST</option>
+                  <option value="18">18% GST</option>
+                  <option value="28">28% GST</option>
+                </select>
+              </label>
               <input
                 type="text"
                 placeholder="Assigned Salesperson"
@@ -467,7 +507,7 @@ export function CrusherPartiesView({
                 placeholder="Billing Address"
                 value={billingAddress}
                 onChange={(e) => setBillingAddress(e.target.value)}
-                className="rounded-lg border border-slate-300 px-3 py-2 text-xs sm:col-span-2 lg:col-span-4"
+                className="rounded-lg border border-slate-300 px-3 py-2 text-xs sm:col-span-2 lg:col-span-3"
               />
             </div>
           )}
@@ -476,7 +516,7 @@ export function CrusherPartiesView({
             <button
               type="submit"
               disabled={createParty.isPending}
-              className="rounded-xl bg-teal-700 px-5 py-2 text-xs font-semibold text-white hover:bg-teal-600 disabled:opacity-50"
+              className="rounded-xl bg-[#0F7097] px-5 py-2 text-xs font-semibold text-white hover:bg-[#0B5675] disabled:opacity-50"
             >
               {createParty.isPending ? "Saving..." : `Save ${label}`}
             </button>
@@ -501,8 +541,10 @@ export function CrusherPartiesView({
                     <th className="px-4 py-3 text-right">Opening Balance</th>
                   ) : (
                     <>
+                      <th className="px-4 py-3 text-center">GST %</th>
                       <th className="px-4 py-3 text-right">Credit Limit</th>
                       <th className="px-4 py-3 text-right">Terms</th>
+                      <th className="px-4 py-3 text-right">Ledger</th>
                     </>
                   )}
                   <th className="px-4 py-3 text-right">Status</th>
@@ -535,11 +577,44 @@ export function CrusherPartiesView({
                       </td>
                     ) : (
                       <>
+                        <td className="px-4 py-3 text-center">
+                          {canManage ? (
+                            <select
+                              value={String(p.defaultTaxPercent ?? "0")}
+                              onChange={(e) =>
+                                updateCustomerGst.mutate({
+                                  id: p.id,
+                                  defaultTaxPercent: e.target.value,
+                                })
+                              }
+                              className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-semibold text-[#0F7097]"
+                              title="Default GST Rate for this customer"
+                            >
+                              <option value="0">0%</option>
+                              <option value="5">5%</option>
+                              <option value="12">12%</option>
+                              <option value="18">18%</option>
+                              <option value="28">28%</option>
+                            </select>
+                          ) : (
+                            <span className="rounded-full bg-[#0F7097]/10 px-2 py-0.5 text-[11px] font-semibold text-[#0F7097]">
+                              {p.defaultTaxPercent ?? "0"}%
+                            </span>
+                          )}
+                        </td>
                         <td className="px-4 py-3 text-right font-mono font-semibold text-slate-900">
                           ₹{Number(p.creditLimit).toLocaleString("en-IN")}
                         </td>
                         <td className="px-4 py-3 text-right text-slate-600">
                           {p.paymentTermsDays} days
+                        </td>
+                        <td className="px-4 py-3 text-right">
+                          <Link
+                            href={`/crusher/customer-ledger?customerId=${p.id}`}
+                            className="inline-flex items-center gap-1 rounded-lg border border-[#F58E26]/40 bg-[#FFF4E8] px-2.5 py-1 text-[11px] font-semibold text-[#B8590B] hover:bg-[#FFE8CE]"
+                          >
+                            View Ledger →
+                          </Link>
                         </td>
                       </>
                     )}

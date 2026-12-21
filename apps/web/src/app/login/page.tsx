@@ -72,52 +72,52 @@ export default function LoginPage() {
   return (
     <div className="grid min-h-screen w-full lg:grid-cols-2">
       {/* Left Partition: Clean 3-Department Summary (Desktop only) */}
-      <div className="hidden flex-col justify-between bg-gradient-to-br from-[#042F2E] via-[#0F766E] to-[#115E59] p-12 text-white lg:flex">
-        <div className="flex items-center gap-3">
-          <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-white/15 text-teal-200">
-            <CrusherLogo className="h-7 w-7" />
+      <div className="hidden flex-col justify-between bg-gradient-to-br from-[#073D54] via-[#0F7097] to-[#135D7C] p-12 text-white lg:flex">
+        <div className="flex items-center gap-3.5">
+          <div className="flex h-12 w-12 items-center justify-center rounded-full border-2 border-[#F58E26] bg-white p-0.5 shadow-md">
+            <CrusherLogo className="h-full w-full" />
           </div>
           <div>
             <p className="text-lg font-bold tracking-tight text-white">
-              aiKODX Operations
+              JB Crusher ERP
             </p>
-            <p className="text-xs text-teal-200">
-              Civil · Electrical · Stone Crusher
+            <p className="text-xs font-medium text-[#FFD09B]">
+              Jadumoni Stone Crusher • Powered by aiKODX
             </p>
           </div>
         </div>
 
         <div className="max-w-lg space-y-6">
           <h2 className="text-4xl leading-tight font-bold tracking-tight text-white">
-            Simple Daily Site Tracking Across All Three Departments.
+            Smart Crusher Operations, GST Billing &amp; Customer Ledgers.
           </h2>
-          <p className="text-sm leading-relaxed text-teal-100/90">
-            Admins manage projects, deadlines, and employee logins. Site employees
-            sign in from any phone to submit daily material usage, worker count,
-            work completed, and tomorrow&apos;s plan.
+          <p className="text-sm leading-relaxed text-sky-100/90">
+            Manage quarry sourcing, crusher production, printed dispatch slips,
+            customer-wise GST ledgers, diesel tanks, and staff attendance in one
+            unified portal.
           </p>
 
           <div className="grid grid-cols-3 gap-3 pt-2">
             <div className="rounded-xl border border-white/15 bg-white/10 p-3.5">
-              <HardHat className="mb-2 h-4 w-4 text-teal-200" />
-              <p className="text-xs font-semibold text-white">Civil</p>
-              <p className="text-[11px] text-teal-100/80">Projects & site logs</p>
+              <HardHat className="mb-2 h-4 w-4 text-[#F58E26]" />
+              <p className="text-xs font-semibold text-white">Sourcing &amp; Stock</p>
+              <p className="text-[11px] text-sky-100/80">Boulders &amp; yard balance</p>
             </div>
             <div className="rounded-xl border border-white/15 bg-white/10 p-3.5">
-              <Zap className="mb-2 h-4 w-4 text-teal-200" />
-              <p className="text-xs font-semibold text-white">Electrical</p>
-              <p className="text-[11px] text-teal-100/80">Lines & substations</p>
+              <Zap className="mb-2 h-4 w-4 text-[#F58E26]" />
+              <p className="text-xs font-semibold text-white">Slips &amp; GST</p>
+              <p className="text-[11px] text-sky-100/80">Dispatch, cash &amp; udhari</p>
             </div>
             <div className="rounded-xl border border-white/15 bg-white/10 p-3.5">
-              <Scale className="mb-2 h-4 w-4 text-teal-200" />
-              <p className="text-xs font-semibold text-white">Crusher</p>
-              <p className="text-[11px] text-teal-100/80">Plant & dispatches</p>
+              <Scale className="mb-2 h-4 w-4 text-[#F58E26]" />
+              <p className="text-xs font-semibold text-white">Plant Control</p>
+              <p className="text-[11px] text-sky-100/80">Production, fuel &amp; HR</p>
             </div>
           </div>
         </div>
 
-        <p className="text-xs text-teal-200/80">
-          Secure Role-Based Access · Mobile-Ready Site Updates
+        <p className="text-xs text-sky-200/80">
+          Secure Role-Based Access · Department Isolated Staff Portals
         </p>
       </div>
 
@@ -125,15 +125,15 @@ export default function LoginPage() {
       <div className="flex min-h-screen items-center justify-center bg-slate-50 p-5 sm:p-12">
         <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-sm sm:p-8">
           <div className="mb-6 flex items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-teal-950 text-teal-300">
-              <CrusherLogo className="h-6 w-6" />
+            <div className="flex h-11 w-11 items-center justify-center rounded-full border border-[#0F7097]/30 bg-white p-0.5 shadow-xs">
+              <CrusherLogo className="h-full w-full" />
             </div>
             <div>
               <h1 className="text-lg font-bold tracking-tight text-slate-900">
                 Sign In
               </h1>
               <p className="text-xs text-slate-500">
-                Admin Console & Employee Site Portal
+                JB Crusher Admin &amp; Department Portal
               </p>
             </div>
           </div>
@@ -159,7 +159,7 @@ export default function LoginPage() {
                   autoComplete="username"
                   placeholder="e.g. civil.emp1 or owner@aikodx.local"
                   {...register("loginId")}
-                  className="min-h-[44px] w-full rounded-lg border border-slate-300 bg-white py-2.5 pr-3 pl-9 text-sm text-slate-900 placeholder:text-slate-400 focus:border-teal-600 focus:outline-none"
+                  className="min-h-[44px] w-full rounded-lg border border-slate-300 bg-white py-2.5 pr-3 pl-9 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#0F7097] focus:outline-none"
                 />
               </div>
               {errors.loginId && (
@@ -180,7 +180,7 @@ export default function LoginPage() {
                   autoComplete="current-password"
                   placeholder="••••••••"
                   {...register("password")}
-                  className="min-h-[44px] w-full rounded-lg border border-slate-300 bg-white py-2.5 pr-3 pl-9 text-sm text-slate-900 placeholder:text-slate-400 focus:border-teal-600 focus:outline-none"
+                  className="min-h-[44px] w-full rounded-lg border border-slate-300 bg-white py-2.5 pr-3 pl-9 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#0F7097] focus:outline-none"
                 />
               </div>
               {errors.password && (
@@ -217,7 +217,7 @@ export default function LoginPage() {
             <button
               type="submit"
               disabled={isSubmitting}
-              className="min-h-[44px] w-full rounded-xl bg-teal-700 px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-teal-600 disabled:opacity-50"
+              className="min-h-[44px] w-full rounded-xl bg-[#0F7097] px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#0B5675] disabled:opacity-50"
             >
               {isSubmitting ? "Signing in..." : "Sign In"}
             </button>

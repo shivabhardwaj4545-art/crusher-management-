@@ -37,6 +37,7 @@ export const CRUSHER_ROLE_DEFINITIONS: RoleDefinition[] = [
       { resource: "rate_approvals", action: "*" },
       { resource: "dispatches", action: "*" },
       { resource: "billing", action: "*" },
+      { resource: "finance", action: "read" },
       { resource: "parties", action: "*" },
       { resource: "fuel", action: "*" },
       { resource: "fleet", action: "*" },

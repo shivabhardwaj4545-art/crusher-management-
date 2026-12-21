@@ -332,6 +332,10 @@ class CreateDispatchDto {
   @IsString()
   paymentRef?: string;
 
+  @IsOptional()
+  @IsNumberString()
+  gstPercent?: string;
+
   @IsArray()
   @ArrayMinSize(1)
   @ValidateNested({ each: true })

@@ -1,8 +1,9 @@
 "use client";
 
 import React, { useMemo, useState } from "react";
+import Link from "next/link";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Plus, RefreshCw, RotateCcw } from "lucide-react";
+import { BookOpen, Plus, RefreshCw, RotateCcw } from "lucide-react";
 import {
   CrusherShell,
   hasCrusherPermission,
@@ -27,7 +28,7 @@ interface PaymentsOverviewData {
     accountName: string | null;
     transactionRef: string | null;
     status: string;
-    customer: { code: string; name: string };
+    customer: { id: string; code: string; name: string };
     allocations: Array<{
       id: string;
       allocatedAmount: string;
@@ -143,11 +144,18 @@ function PaymentsContent({
             Collect Cash, UPI, Bank Transfer, or Cheque payments; split against multiple open invoices or retain unallocated advances.
           </p>
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
+          <Link
+            href="/crusher/customer-ledger"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[#0F7097]/30 bg-[#0F7097]/10 px-3 py-2 text-sm font-medium text-[#0F7097] hover:bg-[#0F7097]/15"
+          >
+            <BookOpen className="h-4 w-4" />
+            Customer Ledger & GST →
+          </Link>
           {canCreate && (
             <button
               onClick={() => setShowModal(true)}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-amber-600 px-3.5 py-2 text-sm font-medium text-white hover:bg-amber-700"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[#0F7097] px-3.5 py-2 text-sm font-medium text-white hover:bg-[#0b5878]"
             >
               <Plus className="h-4 w-4" />
               Record Payment Receipt
@@ -230,7 +238,14 @@ function PaymentsContent({
                     <div className="font-semibold text-slate-900">{p.paymentNumber}</div>
                     <div className="text-xs text-slate-500">{p.paymentDate.slice(0, 10)}</div>
                   </td>
-                  <td className="px-4 py-3 font-medium">{p.customer.name}</td>
+                  <td className="px-4 py-3 font-medium">
+                    <Link
+                      href={`/crusher/customer-ledger?customerId=${p.customer.id}`}
+                      className="text-[#0F7097] hover:underline"
+                    >
+                      {p.customer.name}
+                    </Link>
+                  </td>
                   <td className="px-4 py-3 text-xs">
                     <div className="font-medium">{p.paymentMethod}</div>
                     <div className="text-slate-500">{p.transactionRef || p.accountName || "—"}</div>
@@ -305,6 +320,14 @@ function PaymentsContent({
                     </option>
                   ))}
                 </select>
+                {form.customerId && (
+                  <Link
+                    href={`/crusher/customer-ledger?customerId=${form.customerId}`}
+                    className="mt-1 inline-block text-xs font-semibold text-[#0F7097] hover:underline"
+                  >
+                    View Full Ledger →
+                  </Link>
+                )}
               </div>
               <div>
                 <label className="block text-xs font-medium text-slate-600">Payment Date</label>

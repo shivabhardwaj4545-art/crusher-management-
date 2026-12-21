@@ -171,7 +171,7 @@ function DashboardInner() {
           </button>
           <Link
             href="/crusher/access"
-            className="inline-flex items-center gap-1 rounded-lg border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-medium text-amber-800 hover:bg-amber-100"
+            className="inline-flex items-center gap-1 rounded-lg border border-[#F58E26]/50 bg-[#FFF4E8] px-3 py-1.5 text-xs font-medium text-[#B8590B] hover:bg-[#FFE8CE]"
           >
             Staff Logins ({o?.staffLoginsCount ?? 0})
           </Link>
@@ -197,7 +197,7 @@ function DashboardInner() {
           <Link
             key={q.href}
             href={q.href}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-amber-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-amber-700"
+            className="inline-flex items-center gap-1.5 rounded-lg bg-[#0F7097] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#0B5675]"
           >
             <q.icon className="h-3.5 w-3.5" />
             {q.label}
@@ -645,14 +645,14 @@ function DepartmentQuickHome({ user }: { user: CrusherMeUser }) {
 
   return (
     <div className="space-y-6">
-      <div className="rounded-2xl border border-teal-200 bg-gradient-to-r from-teal-900 to-teal-700 p-6 text-white shadow-sm">
-        <p className="text-xs font-semibold uppercase tracking-wider text-teal-200">
+      <div className="rounded-2xl border border-[#0F7097]/20 bg-gradient-to-r from-[#073D54] via-[#0F7097] to-[#1684AE] p-6 text-white shadow-sm">
+        <p className="text-xs font-semibold uppercase tracking-wider text-[#FFD09B]">
           {roleLabel} Workspace
         </p>
         <h1 className="mt-1 text-2xl font-bold">
           Welcome, {user.fullName || user.email}
         </h1>
-        <p className="mt-1 text-sm text-teal-100">
+        <p className="mt-1 text-sm text-sky-100">
           Select an option below to enter or update your department records.
         </p>
       </div>
@@ -662,18 +662,18 @@ function DepartmentQuickHome({ user }: { user: CrusherMeUser }) {
           <Link
             key={card.href}
             href={card.href}
-            className="group flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-5 shadow-xs transition hover:border-amber-400 hover:shadow-md"
+            className="group flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-5 shadow-xs transition hover:border-[#F58E26] hover:shadow-md"
           >
             <div>
               <div className="flex items-center justify-between gap-2">
-                <h2 className="text-base font-bold text-slate-900 group-hover:text-amber-700">
+                <h2 className="text-base font-bold text-slate-900 group-hover:text-[#0F7097]">
                   {card.title}
                 </h2>
-                <ArrowRight className="h-4 w-4 text-slate-400 group-hover:translate-x-0.5 group-hover:text-amber-600 transition" />
+                <ArrowRight className="h-4 w-4 text-slate-400 group-hover:translate-x-0.5 group-hover:text-[#F58E26] transition" />
               </div>
               <p className="mt-1.5 text-xs text-slate-500">{card.subtitle}</p>
             </div>
-            <div className="mt-4 text-xs font-semibold text-amber-700">
+            <div className="mt-4 text-xs font-semibold text-[#0F7097]">
               Open →
             </div>
           </Link>

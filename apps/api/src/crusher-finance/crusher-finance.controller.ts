@@ -5,6 +5,7 @@ import {
   Header,
   Param,
   Post,
+  Query,
   Req,
   UseGuards,
 } from "@nestjs/common";
@@ -200,6 +201,21 @@ export class CrusherFinanceController {
   @Header("Cache-Control", "private, no-store")
   customerLedger(@Req() req: Request & { user: AuthenticatedUser }) {
     return this.svc.getCustomerLedgerAndAgeing(req.user.organizationId);
+  }
+
+  @Get("customer-ledger/:customerId/statement")
+  @RequirePermission("finance", "read")
+  @Header("Cache-Control", "private, no-store")
+  customerStatement(
+    @Req() req: Request & { user: AuthenticatedUser },
+    @Param("customerId") customerId: string,
+    @Query("dateFrom") dateFrom?: string,
+    @Query("dateTo") dateTo?: string
+  ) {
+    return this.svc.getCustomerStatement(req.user.organizationId, customerId, {
+      dateFrom,
+      dateTo,
+    });
   }
 
   @Get("expenses")
