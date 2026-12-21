@@ -4,6 +4,7 @@ import React from "react";
 import { CrusherPartiesView } from "@/components/crusher/CrusherPartiesView";
 import {
   CrusherShell,
+  canAccessCrusherRoute,
   hasCrusherPermission,
 } from "@/components/crusher/CrusherShell";
 
@@ -14,6 +15,7 @@ export default function CrusherCustomersPage() {
         <CrusherPartiesView
           type="customer"
           canManage={hasCrusherPermission(user.permissions, "parties", "manage")}
+          canViewFinanceLinks={canAccessCrusherRoute(user, "/crusher/customer-ledger")}
         />
       )}
     </CrusherShell>

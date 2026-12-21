@@ -86,8 +86,14 @@ class CreateCrusherLoginDto {
   @MinLength(6)
   password!: string;
 
+  @IsOptional()
   @IsString()
-  roleCode!: string;
+  roleCode?: string;
+
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  roleCodes?: string[];
 }
 
 class UpdateCrusherLoginDto {
@@ -104,6 +110,11 @@ class UpdateCrusherLoginDto {
   @IsOptional()
   @IsString()
   roleCode?: string;
+
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  roleCodes?: string[];
 
   @IsOptional()
   @IsBoolean()

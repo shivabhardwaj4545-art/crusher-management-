@@ -34,6 +34,8 @@ interface CrusherLoginUser {
   createdAt: string;
   roleCode: string;
   roleName: string;
+  roleCodes?: string[];
+  roleNames?: string[];
 }
 
 interface CrusherLoginsResponse {
@@ -47,8 +49,10 @@ function AccessContent({ canManage }: { canManage: boolean }) {
   const [loginId, setLoginId] = useState("");
   const [password, setPassword] = useState("");
   const [showPwd, setShowPwd] = useState(false);
-  const [roleCode, setRoleCode] = useState("PURCHASE_OPERATOR");
+  const [selectedRoleCodes, setSelectedRoleCodes] = useState<string[]>(["BILLING_OPERATOR"]);
 
+  const [editAccessTarget, setEditAccessTarget] = useState<CrusherLoginUser | null>(null);
+  const [editRoleCodes, setEditRoleCodes] = useState<string[]>([]);
   const [resetTarget, setResetTarget] = useState<CrusherLoginUser | null>(null);
   const [resetPwd, setResetPwd] = useState("");
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -67,13 +71,16 @@ function AccessContent({ canManage }: { canManage: boolean }) {
         throw new Error("Login ID must be at least 3 characters.");
       if (password.length < 6)
         throw new Error("Password must be at least 6 characters.");
+      if (selectedRoleCodes.length === 0)
+        throw new Error("Select at least one department.");
       return apiFetch<CrusherLoginUser>("/api/v1/users/crusher-logins", {
         method: "POST",
         body: JSON.stringify({
           fullName: fullName.trim(),
           loginId: loginId.trim(),
           password,
-          roleCode,
+          roleCode: selectedRoleCodes[0],
+          roleCodes: selectedRoleCodes,
         }),
       });
     },
@@ -103,17 +110,21 @@ function AccessContent({ canManage }: { canManage: boolean }) {
         isActive?: boolean;
         password?: string;
         roleCode?: string;
+        roleCodes?: string[];
       };
     }) =>
       apiFetch<CrusherLoginUser>(`/api/v1/users/crusher-logins/${id}`, {
         method: "PATCH",
         body: JSON.stringify(payload),
       }),
-    onSuccess: () => {
+    onSuccess: (updated) => {
       setResetTarget(null);
       setResetPwd("");
+      setEditAccessTarget(null);
       setErrorMsg(null);
-      setSuccessMsg("Employee login updated.");
+      setSuccessMsg(
+        `Updated "${updated.loginId}" (${updated.roleName || "Updated"}).`
+      );
       qc.invalidateQueries({ queryKey: ["crusher-department-logins"] });
     },
     onError: (e: Error) => {
@@ -260,33 +271,47 @@ function AccessContent({ canManage }: { canManage: boolean }) {
           </div>
         </div>
 
-        {/* Visual Department Picker */}
+        {/* Multi-Select Sub-Department Access Picker */}
         <div className="space-y-2">
-          <label className="block text-xs font-semibold text-slate-700">
-            Which Department Screens Can This Login Use? *
-          </label>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <label className="block text-xs font-semibold text-slate-700">
+              Which Department Screens Can This Employee Access? (Select 1 or more) *
+            </label>
+            <span className="text-[11px] font-semibold text-[#0F7097]">
+              {selectedRoleCodes.length} selected
+            </span>
+          </div>
           <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
             {roles.map((r) => {
-              const selected = roleCode === r.code;
+              const selected = selectedRoleCodes.includes(r.code);
               return (
                 <button
                   key={r.code}
                   type="button"
-                  onClick={() => setRoleCode(r.code)}
+                  onClick={() =>
+                    setSelectedRoleCodes((prev) =>
+                      prev.includes(r.code)
+                        ? prev.length > 1
+                          ? prev.filter((c) => c !== r.code)
+                          : prev
+                        : [...prev, r.code]
+                    )
+                  }
                   className={`rounded-xl border p-3 text-left transition ${
                     selected
-                      ? "border-amber-600 bg-amber-50 ring-1 ring-amber-600"
+                      ? "border-[#0F7097] bg-[#0F7097]/8 ring-1 ring-[#F58E26]"
                       : "border-slate-200 bg-white hover:bg-slate-50"
                   }`}
                 >
-                  <div className="flex items-center justify-between">
+                  <div className="flex items-center justify-between gap-2">
                     <span className="text-xs font-bold text-slate-900">
                       {r.name}
                     </span>
-                    <Shield
-                      className={`h-3.5 w-3.5 ${
-                        selected ? "text-amber-600" : "text-slate-300"
-                      }`}
+                    <input
+                      type="checkbox"
+                      checked={selected}
+                      readOnly
+                      className="h-3.5 w-3.5 accent-[#F58E26]"
                     />
                   </div>
                   <p className="mt-1 text-[11px] leading-snug text-slate-500">
@@ -348,23 +373,38 @@ function AccessContent({ canManage }: { canManage: boolean }) {
                     </div>
                   </td>
                   <td className="px-4 py-3">
-                    <select
-                      value={u.roleCode}
-                      disabled={updateMut.isPending}
-                      onChange={(e) =>
-                        updateMut.mutate({
-                          id: u.id,
-                          payload: { roleCode: e.target.value },
-                        })
-                      }
-                      className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-800"
-                    >
-                      {roles.map((r) => (
-                        <option key={r.code} value={r.code}>
-                          {r.name}
-                        </option>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {(u.roleNames && u.roleNames.length > 0
+                        ? u.roleNames
+                        : u.roleName
+                        ? [u.roleName]
+                        : []
+                      ).map((rn, idx) => (
+                        <span
+                          key={`${u.id}-${idx}`}
+                          className="inline-flex rounded-full border border-[#0F7097]/30 bg-[#0F7097]/8 px-2.5 py-0.5 text-[11px] font-semibold text-[#094B66]"
+                        >
+                          {rn}
+                        </span>
                       ))}
-                    </select>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const existing =
+                            u.roleCodes && u.roleCodes.length > 0
+                              ? u.roleCodes
+                              : u.roleCode
+                              ? [u.roleCode]
+                              : [];
+                          setEditAccessTarget(u);
+                          setEditRoleCodes(existing);
+                        }}
+                        className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2 py-0.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
+                      >
+                        <Shield className="h-3 w-3 text-[#F58E26]" />
+                        Edit Access
+                      </button>
+                    </div>
                   </td>
                   <td className="px-4 py-3">
                     <span
@@ -423,6 +463,81 @@ function AccessContent({ canManage }: { canManage: boolean }) {
           </tbody>
         </table>
       </div>
+
+      {/* Edit Sub-Department Access Modal */}
+      {editAccessTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
+          <div className="w-full max-w-lg rounded-2xl bg-white p-6 shadow-xl space-y-4">
+            <div>
+              <h3 className="text-base font-bold text-slate-900">
+                Edit Department Access — {editAccessTarget.fullName}
+              </h3>
+              <p className="text-xs text-slate-500">
+                Select ONLY the sub-departments this employee should see in their login (uncheck everything else).
+              </p>
+            </div>
+            <div className="grid gap-2 sm:grid-cols-2 max-h-72 overflow-y-auto pr-1">
+              {roles.map((r) => {
+                const checked = editRoleCodes.includes(r.code);
+                return (
+                  <label
+                    key={r.code}
+                    className={`flex cursor-pointer items-start gap-2.5 rounded-xl border p-3 transition ${
+                      checked
+                        ? "border-[#0F7097] bg-[#0F7097]/8 ring-1 ring-[#F58E26]"
+                        : "border-slate-200 hover:bg-slate-50"
+                    }`}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={() =>
+                        setEditRoleCodes((prev) =>
+                          prev.includes(r.code)
+                            ? prev.length > 1
+                              ? prev.filter((c) => c !== r.code)
+                              : prev
+                            : [...prev, r.code]
+                        )
+                      }
+                      className="mt-0.5 h-4 w-4 accent-[#F58E26]"
+                    />
+                    <div>
+                      <div className="text-xs font-bold text-slate-900">{r.name}</div>
+                      <div className="text-[11px] text-slate-500">{r.description}</div>
+                    </div>
+                  </label>
+                );
+              })}
+            </div>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setEditAccessTarget(null)}
+                className="rounded-lg border border-slate-300 px-3.5 py-2 text-sm"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={editRoleCodes.length === 0 || updateMut.isPending}
+                onClick={() =>
+                  updateMut.mutate({
+                    id: editAccessTarget.id,
+                    payload: {
+                      roleCode: editRoleCodes[0],
+                      roleCodes: editRoleCodes,
+                    },
+                  })
+                }
+                className="rounded-lg bg-[#0F7097] px-4 py-2 text-sm font-semibold text-white hover:bg-[#0B5675] disabled:opacity-50"
+              >
+                {updateMut.isPending ? "Saving..." : "Save Access"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Reset Password Modal */}
       {resetTarget && (

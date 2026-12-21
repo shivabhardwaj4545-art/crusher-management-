@@ -18,6 +18,7 @@ import {
 } from "@/components/crusher/CrusherDispatchSlipModal";
 import {
   CrusherShell,
+  canAccessCrusherRoute,
   hasCrusherPermission,
 } from "@/components/crusher/CrusherShell";
 import {
@@ -96,7 +97,13 @@ function nowHHMM() {
   return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
 }
 
-function DispatchContent({ canCreate }: { canCreate: boolean }) {
+function DispatchContent({
+  canCreate,
+  canViewFinanceLinks = true,
+}: {
+  canCreate: boolean;
+  canViewFinanceLinks?: boolean;
+}) {
   const qc = useQueryClient();
   const [viewMode, setViewMode] = useState<"entry" | "history">("entry");
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -504,12 +511,14 @@ function DispatchContent({ canCreate }: { canCreate: boolean }) {
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <Link
-            href="/crusher/customer-history"
-            className="inline-flex items-center gap-1.5 rounded-lg border border-[#F58E26]/50 bg-[#FFF4E8] px-3.5 py-2 text-sm font-semibold text-[#B8590B] hover:bg-[#FFE8CE]"
-          >
-            Customer History (PDF)
-          </Link>
+          {canViewFinanceLinks && (
+            <Link
+              href="/crusher/customer-history"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[#F58E26]/50 bg-[#FFF4E8] px-3.5 py-2 text-sm font-semibold text-[#B8590B] hover:bg-[#FFE8CE]"
+            >
+              Customer History (PDF)
+            </Link>
+          )}
           <button
             type="button"
             onClick={() =>
@@ -678,15 +687,17 @@ function DispatchContent({ canCreate }: { canCreate: boolean }) {
                     <span className="font-bold">
                       ⚠ ₹{selectedCustomerBalance!.toLocaleString("en-IN")} already in balance (Pending to be paid)
                     </span>
-                    <Link
-                      href={`/crusher/customer-ledger?customerId=${customerId}`}
-                      className="font-bold text-red-900 underline hover:text-red-700"
-                    >
-                      View Ledger →
-                    </Link>
+                    {canViewFinanceLinks && (
+                      <Link
+                        href={`/crusher/customer-ledger?customerId=${customerId}`}
+                        className="font-bold text-red-900 underline hover:text-red-700"
+                      >
+                        View Ledger →
+                      </Link>
+                    )}
                   </div>
                 )}
-                {customerId && !hasPendingBalance && (
+                {customerId && !hasPendingBalance && canViewFinanceLinks && (
                   <div className="mt-1 flex justify-end text-[11px]">
                     <Link
                       href={`/crusher/customer-ledger?customerId=${customerId}`}
@@ -1084,12 +1095,14 @@ function DispatchContent({ canCreate }: { canCreate: boolean }) {
                 <div className="text-xs font-bold uppercase tracking-wide text-red-800">
                   Customers With Pending Balance to be Paid ({dueCustomers.length})
                 </div>
-                <Link
-                  href="/crusher/customer-ledger?filter=DUE"
-                  className="text-[11px] font-semibold text-red-800 underline hover:text-red-900"
-                >
-                  View All Due Customers →
-                </Link>
+                {canViewFinanceLinks && (
+                  <Link
+                    href="/crusher/customer-ledger?filter=DUE"
+                    className="text-[11px] font-semibold text-red-800 underline hover:text-red-900"
+                  >
+                    View All Due Customers →
+                  </Link>
+                )}
               </div>
               <div className="flex flex-wrap gap-2">
                 {dueCustomers.slice(0, 12).map((c) => {
@@ -1228,6 +1241,7 @@ export default function CrusherDispatchPage() {
       {(user) => (
         <DispatchContent
           canCreate={hasCrusherPermission(user.permissions, "dispatches", "create")}
+          canViewFinanceLinks={canAccessCrusherRoute(user, "/crusher/customer-ledger")}
         />
       )}
     </CrusherShell>

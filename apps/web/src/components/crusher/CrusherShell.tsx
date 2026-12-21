@@ -347,9 +347,6 @@ const SUB_DEPT_ALLOWED_PATHS: Record<string, string[]> = {
     "/crusher/dispatch",
     "/crusher/sales",
     "/crusher/customers",
-    "/crusher/customer-ledger",
-    "/crusher/customer-gst",
-    "/crusher/customer-history",
   ],
   VEHICLE_MANAGER: [
     "/crusher",
@@ -368,8 +365,6 @@ const SUB_DEPT_ALLOWED_PATHS: Record<string, string[]> = {
     "/crusher/customer-history",
     "/crusher/expenses",
     "/crusher/profitability",
-    "/crusher/purchase-payments",
-    "/crusher/reports",
   ],
   HR_OPERATOR: [
     "/crusher",
@@ -499,9 +494,8 @@ export function CrusherShell({
   const SidebarBody = (
     <div className="flex h-full flex-col bg-[#081A28] text-slate-200 border-r border-white/10">
       <div
-        className={`flex h-14 items-center border-b border-white/10 ${
-          collapsed ? "justify-center px-2" : "justify-between px-4"
-        }`}
+        className={`flex h-14 items-center border-b border-white/10 ${collapsed ? "justify-center px-2" : "justify-between px-4"
+          }`}
       >
         <div className="flex items-center gap-3 overflow-hidden">
           <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border-2 border-[#F58E26] bg-white p-0.5 shadow-sm">
@@ -575,18 +569,15 @@ export function CrusherShell({
                       key={item.href}
                       href={item.href}
                       onClick={() => setMobileOpen(false)}
-                      className={`flex items-center rounded-lg py-2 text-xs font-medium transition-all duration-150 ${
-                        collapsed ? "justify-center px-0" : "gap-2.5 px-3"
-                      } ${
-                        active
+                      className={`flex items-center rounded-lg py-2 text-xs font-medium transition-all duration-150 ${collapsed ? "justify-center px-0" : "gap-2.5 px-3"
+                        } ${active
                           ? "bg-[#F58E26] font-semibold text-white shadow-sm"
                           : "text-slate-300 hover:bg-white/8 hover:text-white"
                         }`}
                     >
                       <Icon
-                        className={`h-4 w-4 shrink-0 ${
-                          active ? "text-white" : "text-slate-400"
-                        }`}
+                        className={`h-4 w-4 shrink-0 ${active ? "text-white" : "text-slate-400"
+                          }`}
                       />
                       {!collapsed && <span className="truncate">{item.label}</span>}
                     </Link>
@@ -616,9 +607,8 @@ export function CrusherShell({
   return (
     <div className="flex min-h-screen w-full overflow-x-clip bg-[#ECF1F6] text-slate-900">
       <aside
-        className={`hidden shrink-0 transition-[width] duration-200 lg:block print:hidden ${
-          collapsed ? "w-[68px]" : "w-64"
-        }`}
+        className={`hidden shrink-0 transition-[width] duration-200 lg:block print:hidden ${collapsed ? "w-[68px]" : "w-64"
+          }`}
       >
         <div className="sticky top-0 h-screen">{SidebarBody}</div>
       </aside>

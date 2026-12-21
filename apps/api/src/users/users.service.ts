@@ -457,21 +457,34 @@ export class UsersService {
             (u) => !u.roleAssignments.some((ra) => ra.role.code === "OWNER")
           )
           .map((u) => {
-            const deptRole = u.roleAssignments.find((ra) =>
-              DEPARTMENT_ROLE_CODES.includes(ra.role.code)
-            )?.role;
+            const deptRoles = u.roleAssignments
+              .filter((ra) => DEPARTMENT_ROLE_CODES.includes(ra.role.code))
+              .map((ra) => ra.role);
+            const firstRole = deptRoles[0];
             return {
               id: u.id,
               loginId: u.email,
               fullName: u.fullName,
               isActive: u.isActive,
               createdAt: u.createdAt,
-              roleCode: deptRole?.code ?? "",
-              roleName: deptRole?.name ?? "",
+              roleCode: firstRole?.code ?? "",
+              roleName: deptRoles.map((r) => r.name).join(" + ") || "",
+              roleCodes: deptRoles.map((r) => r.code),
+              roleNames: deptRoles.map((r) => r.name),
             };
           }),
       };
     });
+  }
+
+  private resolveDepartmentRoleCodes(roleCode?: string, roleCodes?: string[]): string[] {
+    const raw = [
+      ...(Array.isArray(roleCodes) ? roleCodes : []),
+      ...(roleCode ? [roleCode] : []),
+    ]
+      .map((c) => c.trim().toUpperCase())
+      .filter(Boolean);
+    return Array.from(new Set(raw));
   }
 
   async createCrusherDepartmentLogin(
@@ -481,12 +494,17 @@ export class UsersService {
       loginId: string;
       fullName: string;
       password: string;
-      roleCode: string;
+      roleCode?: string;
+      roleCodes?: string[];
     }
   ) {
     const normalizedLoginId = input.loginId.trim().toLowerCase();
     if (normalizedLoginId.length < 3) {
       throw new BadRequestException("Login ID must be at least 3 characters");
+    }
+    const requestedCodes = this.resolveDepartmentRoleCodes(input.roleCode, input.roleCodes);
+    if (requestedCodes.length === 0) {
+      throw new BadRequestException("Select at least one sub-department for this employee");
     }
 
     const passwordHash = await argon2.hash(input.password, {
@@ -504,11 +522,10 @@ export class UsersService {
         );
       }
 
-      const { roleRow, def } = await this.upsertCrusherRoleInTx(
-        tx,
-        organizationId,
-        input.roleCode.trim().toUpperCase()
-      );
+      const resolvedDefs: Array<{ roleRow: { id: string }; def: { code: string; name: string } }> = [];
+      for (const code of requestedCodes) {
+        resolvedDefs.push(await this.upsertCrusherRoleInTx(tx, organizationId, code));
+      }
 
       const crusherDept = await tx.department.findFirst({
         where: { organizationId, code: "CRUSHER" },
@@ -525,14 +542,16 @@ export class UsersService {
         },
       });
 
-      await tx.userRoleAssignment.create({
-        data: {
-          organizationId,
-          userId: createdUser.id,
-          roleId: roleRow.id,
-          departmentId: crusherDept?.id ?? null,
-        },
-      });
+      for (const r of resolvedDefs) {
+        await tx.userRoleAssignment.create({
+          data: {
+            organizationId,
+            userId: createdUser.id,
+            roleId: r.roleRow.id,
+            departmentId: crusherDept?.id ?? null,
+          },
+        });
+      }
 
       await tx.auditLog.create({
         data: {
@@ -543,7 +562,7 @@ export class UsersService {
           resourceId: createdUser.id,
           metadata: {
             loginId: normalizedLoginId,
-            roleCode: def.code,
+            roleCodes: resolvedDefs.map((r) => r.def.code),
           },
         },
       });
@@ -553,8 +572,10 @@ export class UsersService {
         loginId: createdUser.email,
         fullName: createdUser.fullName,
         isActive: createdUser.isActive,
-        roleCode: def.code,
-        roleName: def.name,
+        roleCode: resolvedDefs[0].def.code,
+        roleName: resolvedDefs.map((r) => r.def.name).join(" + "),
+        roleCodes: resolvedDefs.map((r) => r.def.code),
+        roleNames: resolvedDefs.map((r) => r.def.name),
       };
     });
   }
@@ -567,12 +588,22 @@ export class UsersService {
       fullName?: string;
       password?: string;
       roleCode?: string;
+      roleCodes?: string[];
       isActive?: boolean;
     }
   ) {
     const newPasswordHash = input.password
       ? await argon2.hash(input.password, { type: argon2.argon2id })
       : undefined;
+
+    const hasRoleUpdate =
+      input.roleCodes !== undefined || input.roleCode !== undefined;
+    const requestedCodes = hasRoleUpdate
+      ? this.resolveDepartmentRoleCodes(input.roleCode, input.roleCodes)
+      : [];
+    if (hasRoleUpdate && requestedCodes.length === 0) {
+      throw new BadRequestException("Select at least one sub-department for this employee");
+    }
 
     const { updated, revokedJtis } = await this.prisma.runInTenantTransaction(
       organizationId,
@@ -611,15 +642,18 @@ export class UsersService {
           },
         });
 
-        let assignedRoleCode = target.roleAssignments[0]?.role.code ?? "";
-        let assignedRoleName = target.roleAssignments[0]?.role.name ?? "";
+        let assignedRoleCodes = target.roleAssignments
+          .filter((ra) => DEPARTMENT_ROLE_CODES.includes(ra.role.code))
+          .map((ra) => ra.role.code);
+        let assignedRoleNames = target.roleAssignments
+          .filter((ra) => DEPARTMENT_ROLE_CODES.includes(ra.role.code))
+          .map((ra) => ra.role.name);
 
-        if (input.roleCode) {
-          const { roleRow, def } = await this.upsertCrusherRoleInTx(
-            tx,
-            organizationId,
-            input.roleCode.trim().toUpperCase()
-          );
+        if (hasRoleUpdate) {
+          const resolvedDefs: Array<{ roleRow: { id: string }; def: { code: string; name: string } }> = [];
+          for (const code of requestedCodes) {
+            resolvedDefs.push(await this.upsertCrusherRoleInTx(tx, organizationId, code));
+          }
           const crusherDept = await tx.department.findFirst({
             where: { organizationId, code: "CRUSHER" },
             select: { id: true },
@@ -627,23 +661,25 @@ export class UsersService {
           await tx.userRoleAssignment.deleteMany({
             where: { organizationId, userId: target.id },
           });
-          await tx.userRoleAssignment.create({
-            data: {
-              organizationId,
-              userId: target.id,
-              roleId: roleRow.id,
-              departmentId: crusherDept?.id ?? null,
-            },
-          });
-          assignedRoleCode = def.code;
-          assignedRoleName = def.name;
+          for (const r of resolvedDefs) {
+            await tx.userRoleAssignment.create({
+              data: {
+                organizationId,
+                userId: target.id,
+                roleId: r.roleRow.id,
+                departmentId: crusherDept?.id ?? null,
+              },
+            });
+          }
+          assignedRoleCodes = resolvedDefs.map((r) => r.def.code);
+          assignedRoleNames = resolvedDefs.map((r) => r.def.name);
         }
 
         let jtis: string[] = [];
         if (
           input.isActive === false ||
           newPasswordHash !== undefined ||
-          input.roleCode !== undefined
+          hasRoleUpdate
         ) {
           const activeSessions = await tx.userSession.findMany({
             where: { organizationId, userId: target.id, revokedAt: null },
@@ -666,7 +702,7 @@ export class UsersService {
             resource: "users",
             resourceId: target.id,
             metadata: {
-              roleCode: assignedRoleCode,
+              roleCodes: assignedRoleCodes,
               isActive: input.isActive,
               passwordReset: Boolean(newPasswordHash),
             },
@@ -676,8 +712,10 @@ export class UsersService {
         return {
           updated: {
             ...user,
-            roleCode: assignedRoleCode,
-            roleName: assignedRoleName,
+            roleCode: assignedRoleCodes[0] ?? "",
+            roleName: assignedRoleNames.join(" + "),
+            roleCodes: assignedRoleCodes,
+            roleNames: assignedRoleNames,
           },
           revokedJtis: jtis,
         };
@@ -697,6 +735,8 @@ export class UsersService {
       isActive: updated.isActive,
       roleCode: updated.roleCode,
       roleName: updated.roleName,
+      roleCodes: updated.roleCodes,
+      roleNames: updated.roleNames,
     };
   }
 }

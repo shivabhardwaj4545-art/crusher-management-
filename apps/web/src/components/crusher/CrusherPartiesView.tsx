@@ -55,9 +55,11 @@ function formatCategoryLabel(cat: string): string {
 export function CrusherPartiesView({
   type,
   canManage,
+  canViewFinanceLinks = true,
 }: {
   type: "customer" | "supplier";
   canManage: boolean;
+  canViewFinanceLinks?: boolean;
 }) {
   const queryClient = useQueryClient();
   const [search, setSearch] = useState("");
@@ -228,7 +230,7 @@ export function CrusherPartiesView({
             >
               Supplier Ledger →
             </Link>
-          ) : (
+          ) : canViewFinanceLinks ? (
             <div className="flex items-center gap-2">
               <Link
                 href="/crusher/customer-ledger"
@@ -243,7 +245,7 @@ export function CrusherPartiesView({
                 Customer-wise GST →
               </Link>
             </div>
-          )}
+          ) : null}
           {canManage && (
             <button
               type="button"
@@ -552,7 +554,9 @@ export function CrusherPartiesView({
                       <th className="px-4 py-3 text-center">GST %</th>
                       <th className="px-4 py-3 text-right">Credit Limit</th>
                       <th className="px-4 py-3 text-right">Terms</th>
-                      <th className="px-4 py-3 text-right">Ledger</th>
+                      {canViewFinanceLinks && (
+                        <th className="px-4 py-3 text-right">Ledger</th>
+                      )}
                     </>
                   )}
                   <th className="px-4 py-3 text-right">Status</th>
@@ -616,14 +620,16 @@ export function CrusherPartiesView({
                         <td className="px-4 py-3 text-right text-slate-600">
                           {p.paymentTermsDays} days
                         </td>
-                        <td className="px-4 py-3 text-right">
-                          <Link
-                            href={`/crusher/customer-ledger?customerId=${p.id}`}
-                            className="inline-flex items-center gap-1 rounded-lg border border-[#F58E26]/40 bg-[#FFF4E8] px-2.5 py-1 text-[11px] font-semibold text-[#B8590B] hover:bg-[#FFE8CE]"
-                          >
-                            View Ledger →
-                          </Link>
-                        </td>
+                        {canViewFinanceLinks && (
+                          <td className="px-4 py-3 text-right">
+                            <Link
+                              href={`/crusher/customer-ledger?customerId=${p.id}`}
+                              className="inline-flex items-center gap-1 rounded-lg border border-[#F58E26]/40 bg-[#FFF4E8] px-2.5 py-1 text-[11px] font-semibold text-[#B8590B] hover:bg-[#FFE8CE]"
+                            >
+                              View Ledger →
+                            </Link>
+                          </td>
+                        )}
                       </>
                     )}
                     <td className="px-4 py-3 text-right">

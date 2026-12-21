@@ -10,6 +10,7 @@ import {
 } from "@/components/crusher/CrusherDispatchSlipModal";
 import {
   CrusherShell,
+  canAccessCrusherRoute,
   hasCrusherPermission,
 } from "@/components/crusher/CrusherShell";
 import { apiFetch } from "@/lib/api";
@@ -67,7 +68,13 @@ interface SalesRegisterData {
   }>;
 }
 
-function SalesRegisterContent({ canManage }: { canManage: boolean }) {
+function SalesRegisterContent({
+  canManage,
+  canViewFinanceLinks = true,
+}: {
+  canManage: boolean;
+  canViewFinanceLinks?: boolean;
+}) {
   const qc = useQueryClient();
   const [search, setSearch] = useState("");
   const [cancelTarget, setCancelTarget] = useState<string | null>(null);
@@ -127,13 +134,15 @@ function SalesRegisterContent({ canManage }: { canManage: boolean }) {
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
-          <Link
-            href="/crusher/customer-ledger"
-            className="inline-flex items-center gap-1.5 rounded-lg border border-[#0F7097]/30 bg-[#0F7097]/10 px-3 py-2 text-sm font-medium text-[#0F7097] hover:bg-[#0F7097]/15"
-          >
-            <BookOpen className="h-4 w-4" />
-            Customer Ledger & GST →
-          </Link>
+          {canViewFinanceLinks && (
+            <Link
+              href="/crusher/customer-ledger"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[#0F7097]/30 bg-[#0F7097]/10 px-3 py-2 text-sm font-medium text-[#0F7097] hover:bg-[#0F7097]/15"
+            >
+              <BookOpen className="h-4 w-4" />
+              Customer Ledger & GST →
+            </Link>
+          )}
           <button
             onClick={() => regQ.refetch()}
             className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
@@ -278,12 +287,18 @@ function SalesRegisterContent({ canManage }: { canManage: boolean }) {
                       </div>
                     </td>
                     <td className="px-4 py-3">
-                      <Link
-                        href={`/crusher/customer-ledger?customerId=${d.customer.id}`}
-                        className="font-medium text-[#0F7097] hover:underline"
-                      >
-                        {d.customer.name}
-                      </Link>
+                      {canViewFinanceLinks ? (
+                        <Link
+                          href={`/crusher/customer-ledger?customerId=${d.customer.id}`}
+                          className="font-medium text-[#0F7097] hover:underline"
+                        >
+                          {d.customer.name}
+                        </Link>
+                      ) : (
+                        <span className="font-medium text-slate-900">
+                          {d.customer.name}
+                        </span>
+                      )}
                       <div className="text-xs text-slate-500">
                         {d.order ? `${d.order.orderNumber} (${d.order.paymentTerms})` : "Spot"}
                       </div>
@@ -400,6 +415,7 @@ export default function CrusherSalesRegisterPage() {
       {(user) => (
         <SalesRegisterContent
           canManage={hasCrusherPermission(user.permissions, "dispatches", "manage")}
+          canViewFinanceLinks={canAccessCrusherRoute(user, "/crusher/customer-ledger")}
         />
       )}
     </CrusherShell>
