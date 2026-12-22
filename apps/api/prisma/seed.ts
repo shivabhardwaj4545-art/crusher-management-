@@ -7,9 +7,9 @@ const prisma = new PrismaClient();
 async function main() {
   const org = await prisma.organization.upsert({
     where: { slug: "aikodx-demo" },
-    update: {},
+    update: { name: "JB Electronics" },
     create: {
-      name: "aiKODX Demo Group",
+      name: "JB Electronics",
       slug: "aikodx-demo",
     },
   });
@@ -24,7 +24,7 @@ async function main() {
       create: {
         organizationId: org.id,
         code: "INFRA",
-        name: "aiKODX Infra & Electricals Pvt Ltd [DEMO]",
+        name: "JB Electronics Infra & Electricals",
         gstin: "29AABCA1234F1Z5",
         pan: "AABCA1234F",
         stateCode: "29",
@@ -36,7 +36,7 @@ async function main() {
       create: {
         organizationId: org.id,
         code: "CRUSH",
-        name: "aiKODX Aggregates & Crushers LLP [DEMO]",
+        name: "JB Electronics Crushers & Aggregates",
         gstin: "29AABCA5678G1Z2",
         pan: "AABCA5678G",
         stateCode: "29",
@@ -216,11 +216,11 @@ async function main() {
       where: {
         organizationId_email: { organizationId: org.id, email: "owner@aikodx.local" },
       },
-      update: {},
+      update: { fullName: "JB Electronics" },
       create: {
         organizationId: org.id,
         email: "owner@aikodx.local",
-        fullName: "aiKODX Owner",
+        fullName: "JB Electronics",
         passwordHash: await argon2.hash(ownerPass, { type: argon2.argon2id }),
       },
     });

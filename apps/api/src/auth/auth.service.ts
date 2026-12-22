@@ -441,9 +441,9 @@ export class AuthService {
       })
     );
 
-    const otpauthUrl = `otpauth://totp/aiKODX:${encodeURIComponent(
+    const otpauthUrl = `otpauth://totp/JB_Electronics:${encodeURIComponent(
       user.email
-    )}?secret=${secret}&issuer=aiKODX`;
+    )}?secret=${secret}&issuer=JB+Electronics`;
 
     return { secret, otpauthUrl };
   }

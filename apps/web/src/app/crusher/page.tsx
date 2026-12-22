@@ -189,7 +189,11 @@ function DashboardInner({ user }: { user: CrusherMeUser }) {
               OPERATIONS COMMAND CENTRE
             </div>
             <h1 className="text-xl font-extrabold tracking-tight text-white sm:text-2xl">
-              {greeting}, {user.fullName || user.email || "Administrator"}.
+              {greeting},{" "}
+              {user.fullName === "aiKODX Owner"
+                ? "JB Electronics"
+                : user.fullName || user.email || "Administrator"}
+              .
             </h1>
             <p className="text-xs text-slate-300">
               Production, dispatch, customer ledger, GST, sourcing, fuel &amp; compliance brought together for Jadumoni Stone Crusher.
@@ -235,11 +239,10 @@ function DashboardInner({ user }: { user: CrusherMeUser }) {
               key={tab.id}
               type="button"
               onClick={() => applyPreset(tab.id)}
-              className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
-                datePreset === tab.id
-                  ? "bg-[#F58E26] text-white shadow-xs"
-                  : "text-slate-600 hover:bg-white hover:text-slate-900"
-              }`}
+              className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${datePreset === tab.id
+                ? "bg-[#F58E26] text-white shadow-xs"
+                : "text-slate-600 hover:bg-white hover:text-slate-900"
+                }`}
             >
               {tab.label}
             </button>
@@ -629,11 +632,10 @@ function DashboardInner({ user }: { user: CrusherMeUser }) {
                 <Link
                   key={idx}
                   href={a.href}
-                  className={`block rounded-xl border p-3 transition ${
-                    a.severity === "critical"
-                      ? "border-rose-200 bg-rose-50/70 hover:bg-rose-100/70"
-                      : "border-amber-200/80 bg-[#FBF9EE] hover:bg-amber-50"
-                  }`}
+                  className={`block rounded-xl border p-3 transition ${a.severity === "critical"
+                    ? "border-rose-200 bg-rose-50/70 hover:bg-rose-100/70"
+                    : "border-amber-200/80 bg-[#FBF9EE] hover:bg-amber-50"
+                    }`}
                 >
                   <div className="flex items-center justify-between gap-2 text-xs font-bold text-slate-900">
                     <span>{a.title}</span>
@@ -994,7 +996,10 @@ function DepartmentQuickHome({ user }: { user: CrusherMeUser }) {
           {roleLabel} Workspace
         </p>
         <h1 className="mt-1 text-2xl font-extrabold text-white">
-          Welcome, {user.fullName || user.email}
+          Welcome,{" "}
+          {user.fullName === "aiKODX Owner"
+            ? "JB Electronics"
+            : user.fullName || user.email}
         </h1>
         <p className="mt-1 text-xs text-slate-300">
           Select an option below to enter or update your department records.

@@ -79,10 +79,10 @@ export default function LoginPage() {
           </div>
           <div>
             <p className="text-lg font-bold tracking-tight text-white">
-              JB Crusher ERP
+              JB Electronics ERP
             </p>
             <p className="text-xs font-medium text-[#FFD09B]">
-              Jadumoni Stone Crusher • Powered by aiKODX
+              JB Electronics • Official Operations Portal
             </p>
           </div>
         </div>
@@ -133,7 +133,7 @@ export default function LoginPage() {
                 Sign In
               </h1>
               <p className="text-xs text-slate-500">
-                JB Crusher Admin &amp; Department Portal
+                JB Electronics Admin &amp; Department Portal
               </p>
             </div>
           </div>
@@ -157,7 +157,7 @@ export default function LoginPage() {
                 <input
                   type="text"
                   autoComplete="username"
-                  placeholder="e.g. civil.emp1 or owner@aikodx.local"
+                  placeholder="Enter your Login ID or email"
                   {...register("loginId")}
                   className="min-h-[44px] w-full rounded-lg border border-slate-300 bg-white py-2.5 pr-3 pl-9 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#0F7097] focus:outline-none"
                 />

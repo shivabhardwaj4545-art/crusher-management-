@@ -119,7 +119,7 @@ export function MotionStudio() {
             <div>
               <div className="flex items-center gap-2">
                 <h1 className="text-sm font-semibold tracking-tight text-slate-900">
-                  aiKODX Motion Studio
+                  JB Electronics Motion Studio
                 </h1>
                 <LivePulseDot active={!reducedMotion} />
               </div>

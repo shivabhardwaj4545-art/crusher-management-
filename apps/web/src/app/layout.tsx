@@ -3,9 +3,9 @@ import { Providers } from "@/components/Providers";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "JB Crusher ERP — Jadumoni Stone Crusher | Powered by aiKODX",
+  title: "JB Electronics — Crusher & Operations ERP",
   description:
-    "Jadumoni Stone Crusher Operations, Customer Ledger, GST & Dispatch ERP powered by aiKODX.",
+    "JB Electronics Operations, Customer Ledger, GST & Dispatch ERP.",
 };
 
 export default function RootLayout({
