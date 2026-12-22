@@ -47,7 +47,15 @@ export class FuelService {
             where: { organizationId },
             include: {
               tank: { select: { code: true, name: true, fuelType: true } },
-              vehicle: { select: { id: true, registrationNo: true, model: true } },
+              vehicle: {
+                select: {
+                  id: true,
+                  registrationNo: true,
+                  model: true,
+                  vehicleCategory: true,
+                  currentOdometer: true,
+                },
+              },
               machinery: { select: { id: true, code: true, name: true, category: true } },
               trip: { select: { tripNumber: true, distanceTravelled: true } },
             },
@@ -424,6 +432,7 @@ export class FuelService {
       hourMeterReading?: string;
       ratePerLitreEstimate?: string;
       abnormalThresholdLitres?: string;
+      issuedAt?: string;
       remarks?: string;
       idempotencyKey?: string;
     }
@@ -491,6 +500,11 @@ export class FuelService {
           10 + Math.random() * 89
         )}`;
 
+        const issueDate = input.issuedAt ? new Date(input.issuedAt) : new Date();
+        if (Number.isNaN(issueDate.getTime())) {
+          throw new BadRequestException("Invalid issuedAt date/time");
+        }
+
         const issue = await tx.fuelIssue.create({
           data: {
             organizationId,
@@ -501,6 +515,7 @@ export class FuelService {
             machineryId: input.machineryId || null,
             tripId: input.tripId || null,
             operatorOrDriver: input.operatorOrDriver?.trim() || null,
+            issuedAt: issueDate,
             quantityLitres: qty,
             actualConsumed: input.actualConsumed ? dec(input.actualConsumed) : null,
             odometerReading: input.odometerReading ? dec(input.odometerReading) : null,
@@ -513,10 +528,37 @@ export class FuelService {
           },
           include: {
             tank: { select: { code: true, name: true, fuelType: true } },
-            vehicle: { select: { id: true, registrationNo: true, model: true } },
+            vehicle: {
+              select: {
+                id: true,
+                registrationNo: true,
+                model: true,
+                vehicleCategory: true,
+                currentOdometer: true,
+              },
+            },
             machinery: { select: { id: true, code: true, name: true, category: true } },
           },
         });
+
+        if (
+          input.targetType === "VEHICLE" &&
+          input.vehicleId &&
+          input.odometerReading &&
+          tx.vehicle
+        ) {
+          const odo = dec(input.odometerReading);
+          const veh = await tx.vehicle.findUnique({
+            where: { id: input.vehicleId },
+            select: { currentOdometer: true },
+          });
+          if (veh && odo.gt(veh.currentOdometer)) {
+            await tx.vehicle.update({
+              where: { id: input.vehicleId },
+              data: { currentOdometer: odo },
+            });
+          }
+        }
 
         const outboxIds: string[] = [];
         if (nextBal.lte(new Prisma.Decimal(tankRows[0].min_stock_threshold))) {

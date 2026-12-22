@@ -98,6 +98,10 @@ class RecordFuelPurchaseDto {
   paymentStatus?: string;
 
   @IsOptional()
+  @IsDateString()
+  issuedAt?: string;
+
+  @IsOptional()
   @IsString()
   remarks?: string;
 
@@ -151,6 +155,10 @@ class IssueFuelDto {
   @IsOptional()
   @IsNumberString()
   abnormalThresholdLitres?: string;
+
+  @IsOptional()
+  @IsDateString()
+  issuedAt?: string;
 
   @IsOptional()
   @IsString()
