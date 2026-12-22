@@ -99,6 +99,8 @@ interface VehicleProfileData {
     docType: string;
     documentNumber: string;
     expiryDate: string | null;
+    fileName?: string | null;
+    hasFile?: boolean;
     computedStatus: string;
   }>;
   maintenance: Array<{
@@ -324,16 +326,31 @@ function VehiclesTripsContent({
           </section>
 
           <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
-            <h2 className="mb-3 text-sm font-bold text-slate-900">
-              Documents ({profile.documents.length}) &amp; Maintenance (
-              {profile.maintenance.length})
-            </h2>
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-sm font-bold text-slate-900">
+                Documents ({profile.documents.length}) &amp; Maintenance (
+                {profile.maintenance.length})
+              </h2>
+              <Link
+                href={`/crusher/vehicle-documents?vehicleId=${profile.vehicle.id}`}
+                className="rounded-lg bg-[#0F7097] px-2.5 py-1 text-[11px] font-bold text-white hover:bg-[#094B66]"
+              >
+                + Upload / Manage Docs
+              </Link>
+            </div>
             <div className="divide-y divide-slate-100 text-xs">
               {profile.documents.map((d) => (
-                <div key={d.id} className="flex justify-between py-2">
-                  <span className="font-semibold">
-                    {d.docType} · {d.documentNumber}
-                  </span>
+                <div key={d.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
+                  <div>
+                    <span className="font-semibold">
+                      {d.docType} · {d.documentNumber}
+                    </span>
+                    {d.hasFile && d.fileName && (
+                      <span className="ml-2 text-[11px] font-medium text-emerald-700">
+                        ({d.fileName})
+                      </span>
+                    )}
+                  </div>
                   <span className="font-mono text-slate-600">
                     {d.expiryDate?.slice(0, 10) ?? "No expiry"} ({d.computedStatus})
                   </span>

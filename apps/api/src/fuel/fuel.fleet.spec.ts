@@ -1,7 +1,11 @@
 import { BadRequestException, ConflictException } from "@nestjs/common";
 import { Prisma } from "@prisma/client";
 import { describe, expect, it, vi } from "vitest";
-import { CrusherFleetService, computeDocExpiryStatus } from "../crusher-fleet/crusher-fleet.service";
+import {
+  CrusherFleetService,
+  computeDocExpiryStatus,
+  parseVehicleDocFile,
+} from "../crusher-fleet/crusher-fleet.service";
 import { OutboxService } from "../outbox/outbox.service";
 import { REALTIME_EVENTS } from "../realtime/events";
 import { FuelService } from "./fuel.service";
@@ -342,5 +346,36 @@ describe("Crusher Phase 3: Fuel, Vehicles, Trips, Machinery & Maintenance", () =
     expect(computeDocExpiryStatus(soon, false)).toBe("EXPIRING_SOON");
     expect(computeDocExpiryStatus(far, false)).toBe("VALID");
     expect(computeDocExpiryStatus(null, false)).toBe("NO_EXPIRY");
+  });
+
+  it("parseVehicleDocFile validates magic bytes and rejects mismatched file types", () => {
+    const pdfBase64 = Buffer.from("%PDF-1.4\n1 0 obj\n<<>>\nendobj\n").toString("base64");
+    const parsed = parseVehicleDocFile({
+      fileName: "rc_scan.pdf",
+      fileMimeType: "application/pdf",
+      fileDataBase64: pdfBase64,
+    });
+    expect(parsed).not.toBeNull();
+    expect(parsed?.fileName).toBe("rc_scan.pdf");
+    expect(parsed?.fileSizeBytes).toBeGreaterThan(0);
+
+    // Reject spoofed extension/MIME (PNG header declared as PDF)
+    const pngBase64 = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).toString("base64");
+    expect(() =>
+      parseVehicleDocFile({
+        fileName: "fake.pdf",
+        fileMimeType: "application/pdf",
+        fileDataBase64: pngBase64,
+      })
+    ).toThrow(BadRequestException);
+
+    // Reject unsupported extension
+    expect(() =>
+      parseVehicleDocFile({
+        fileName: "script.exe",
+        fileMimeType: "application/pdf",
+        fileDataBase64: pdfBase64,
+      })
+    ).toThrow(BadRequestException);
   });
 });

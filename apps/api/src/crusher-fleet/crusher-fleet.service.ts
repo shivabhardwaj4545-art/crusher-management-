@@ -5,7 +5,93 @@ import {
   NotFoundException,
 } from "@nestjs/common";
 import { Prisma } from "@prisma/client";
+import { extname } from "path";
+import {
+  ALLOWED_UPLOAD_TYPES,
+  validateMagicBytes,
+} from "../documents/documents.service";
 import { PrismaService } from "../prisma/prisma.service";
+
+const MAX_VEHICLE_DOC_BYTES = 5 * 1024 * 1024; // 5 MB
+
+const VEHICLE_DOC_PUBLIC_SELECT = {
+  id: true,
+  organizationId: true,
+  vehicleId: true,
+  docType: true,
+  documentNumber: true,
+  issuingAuthority: true,
+  issueDate: true,
+  expiryDate: true,
+  renewalDate: true,
+  renewalCost: true,
+  verificationStatus: true,
+  isUnderRenewal: true,
+  fileName: true,
+  fileMimeType: true,
+  fileSizeBytes: true,
+  remarks: true,
+  createdAt: true,
+  updatedAt: true,
+} as const;
+
+export function parseVehicleDocFile(input: {
+  fileName?: string;
+  fileMimeType?: string;
+  fileDataBase64?: string;
+}): {
+  fileName: string;
+  fileMimeType: string;
+  fileSizeBytes: number;
+  fileData: Uint8Array<ArrayBuffer>;
+} | null {
+  if (!input.fileDataBase64 && !input.fileName && !input.fileMimeType) {
+    return null;
+  }
+  if (!input.fileDataBase64 || !input.fileName || !input.fileMimeType) {
+    throw new BadRequestException(
+      "File upload requires fileName, fileMimeType, and fileDataBase64"
+    );
+  }
+
+  const rule = ALLOWED_UPLOAD_TYPES[input.fileMimeType];
+  if (!rule) {
+    throw new BadRequestException(
+      "Only PDF, JPG, PNG, or WEBP files are supported"
+    );
+  }
+  const ext = extname(input.fileName).toLowerCase();
+  if (!rule.extensions.includes(ext)) {
+    throw new BadRequestException(
+      "File extension does not match declared file type"
+    );
+  }
+
+  const cleanBase64 = input.fileDataBase64.replace(
+    /^data:[^;]+;base64,/,
+    ""
+  );
+  const decoded = Buffer.from(cleanBase64, "base64");
+  if (decoded.length === 0 || decoded.length > MAX_VEHICLE_DOC_BYTES) {
+    throw new BadRequestException(
+      "Uploaded file must be between 1 byte and 5 MB"
+    );
+  }
+
+  const headerHex = decoded.subarray(0, 8).toString("hex");
+  if (!validateMagicBytes(input.fileMimeType, headerHex)) {
+    throw new BadRequestException(
+      "File content does not match declared file type"
+    );
+  }
+
+  return {
+    fileName: input.fileName.trim().slice(0, 255),
+    fileMimeType: input.fileMimeType,
+    fileSizeBytes: decoded.length,
+    fileData: new Uint8Array(decoded),
+  };
+}
 
 function dec(v: string | number | Prisma.Decimal | undefined | null): Prisma.Decimal {
   if (v === undefined || v === null || v === "") return new Prisma.Decimal(0);
@@ -60,7 +146,8 @@ export class CrusherFleetService {
           }),
           tx.vehicleDocument.findMany({
             where: { organizationId },
-            include: {
+            select: {
+              ...VEHICLE_DOC_PUBLIC_SELECT,
               vehicle: { select: { id: true, registrationNo: true, model: true } },
             },
             orderBy: { expiryDate: "asc" },
@@ -107,6 +194,7 @@ export class CrusherFleetService {
 
       const docsWithStatus = documents.map((d) => ({
         ...d,
+        hasFile: Boolean(d.fileName),
         computedStatus: computeDocExpiryStatus(d.expiryDate, d.isUnderRenewal),
       }));
 
@@ -186,6 +274,7 @@ export class CrusherFleetService {
           }),
           tx.vehicleDocument.findMany({
             where: { organizationId, vehicleId },
+            select: VEHICLE_DOC_PUBLIC_SELECT,
             orderBy: { expiryDate: "asc" },
           }),
           tx.maintenanceRecord.findMany({
@@ -229,6 +318,7 @@ export class CrusherFleetService {
         fuelPurchases,
         documents: documents.map((d) => ({
           ...d,
+          hasFile: Boolean(d.fileName),
           computedStatus: computeDocExpiryStatus(d.expiryDate, d.isUnderRenewal),
         })),
         maintenance,
@@ -513,8 +603,13 @@ export class CrusherFleetService {
       expiryDate?: string;
       renewalCost?: string;
       remarks?: string;
+      fileName?: string;
+      fileMimeType?: string;
+      fileDataBase64?: string;
     }
   ) {
+    const filePayload = parseVehicleDocFile(input);
+
     return this.prisma.runInTenantTransaction(organizationId, async (tx) => {
       const veh = await tx.vehicle.findFirst({
         where: { id: input.vehicleId, organizationId },
@@ -533,7 +628,16 @@ export class CrusherFleetService {
           expiryDate: input.expiryDate ? new Date(input.expiryDate) : null,
           renewalCost: dec(input.renewalCost),
           remarks: input.remarks?.trim() || null,
+          ...(filePayload
+            ? {
+                fileName: filePayload.fileName,
+                fileMimeType: filePayload.fileMimeType,
+                fileSizeBytes: filePayload.fileSizeBytes,
+                fileData: filePayload.fileData,
+              }
+            : {}),
         },
+        select: VEHICLE_DOC_PUBLIC_SELECT,
       });
 
       if (input.expiryDate) {
@@ -543,7 +647,7 @@ export class CrusherFleetService {
         });
       }
 
-      return doc;
+      return { ...doc, hasFile: Boolean(doc.fileName) };
     });
   }
 
@@ -556,8 +660,12 @@ export class CrusherFleetService {
       renewalDate: string;
       expiryDate?: string;
       renewalCost: string;
+      fileName?: string;
+      fileMimeType?: string;
+      fileDataBase64?: string;
     }
   ) {
+    const filePayload = parseVehicleDocFile(input);
     const cost = dec(input.renewalCost).toDecimalPlaces(2);
     return this.prisma.runInTenantTransaction(organizationId, async (tx) => {
       const existing = await tx.vehicleDocument.findFirst({
@@ -574,8 +682,17 @@ export class CrusherFleetService {
           expiryDate: input.expiryDate ? new Date(input.expiryDate) : null,
           renewalCost: cost,
           isUnderRenewal: false,
+          ...(filePayload
+            ? {
+                fileName: filePayload.fileName,
+                fileMimeType: filePayload.fileMimeType,
+                fileSizeBytes: filePayload.fileSizeBytes,
+                fileData: filePayload.fileData,
+              }
+            : {}),
           version: { increment: 1 },
         },
+        select: VEHICLE_DOC_PUBLIC_SELECT,
       });
 
       if (cost.gt(0)) {
@@ -603,7 +720,63 @@ export class CrusherFleetService {
         });
       }
 
-      return updated;
+      return { ...updated, hasFile: Boolean(updated.fileName) };
+    });
+  }
+
+  async uploadVehicleDocumentFile(
+    organizationId: string,
+    docId: string,
+    input: { fileName: string; fileMimeType: string; fileDataBase64: string }
+  ) {
+    const filePayload = parseVehicleDocFile(input);
+    if (!filePayload) {
+      throw new BadRequestException("File is required");
+    }
+
+    return this.prisma.runInTenantTransaction(organizationId, async (tx) => {
+      const existing = await tx.vehicleDocument.findFirst({
+        where: { id: docId, organizationId },
+        select: { id: true },
+      });
+      if (!existing) throw new NotFoundException("Vehicle document not found");
+
+      const updated = await tx.vehicleDocument.update({
+        where: { id: docId },
+        data: {
+          fileName: filePayload.fileName,
+          fileMimeType: filePayload.fileMimeType,
+          fileSizeBytes: filePayload.fileSizeBytes,
+          fileData: filePayload.fileData,
+          version: { increment: 1 },
+        },
+        select: VEHICLE_DOC_PUBLIC_SELECT,
+      });
+
+      return { ...updated, hasFile: true };
+    });
+  }
+
+  async getVehicleDocumentFile(organizationId: string, docId: string) {
+    return this.prisma.runInTenantTransaction(organizationId, async (tx) => {
+      const doc = await tx.vehicleDocument.findFirst({
+        where: { id: docId, organizationId },
+        select: {
+          fileName: true,
+          fileMimeType: true,
+          fileSizeBytes: true,
+          fileData: true,
+        },
+      });
+      if (!doc || !doc.fileData || !doc.fileName || !doc.fileMimeType) {
+        throw new NotFoundException("Uploaded document file not found");
+      }
+      return {
+        fileName: doc.fileName,
+        fileMimeType: doc.fileMimeType,
+        fileSizeBytes: doc.fileSizeBytes ?? doc.fileData.length,
+        fileData: Buffer.from(doc.fileData),
+      };
     });
   }
 

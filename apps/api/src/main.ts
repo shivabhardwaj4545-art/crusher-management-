@@ -1,6 +1,7 @@
 import "reflect-metadata";
 import { ValidationPipe } from "@nestjs/common";
 import { NestFactory } from "@nestjs/core";
+import { NestExpressApplication } from "@nestjs/platform-express";
 import cookieParser from "cookie-parser";
 import helmet from "helmet";
 import pino from "pino";
@@ -10,10 +11,11 @@ import { AllExceptionsFilter } from "./common/filters/all-exceptions.filter";
 const logger = pino({ level: process.env.LOG_LEVEL ?? "info" });
 
 async function bootstrap() {
-  const app = await NestFactory.create(AppModule, {
+  const app = await NestFactory.create<NestExpressApplication>(AppModule, {
     logger: ["error", "warn", "log"],
   });
 
+  app.useBodyParser("json", { limit: "8mb" });
   app.use(cookieParser());
 
   // Remove X-Powered-By banner

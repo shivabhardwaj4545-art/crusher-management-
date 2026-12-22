@@ -5,7 +5,10 @@ import {
   Header,
   Param,
   Post,
+  Query,
   Req,
+  Res,
+  StreamableFile,
   UseGuards,
 } from "@nestjs/common";
 import {
@@ -18,7 +21,7 @@ import {
   IsUUID,
   Min,
 } from "class-validator";
-import { Request } from "express";
+import { Request, Response } from "express";
 import { AuthenticatedUser, AuthGuard } from "../auth/auth.guard";
 import { CsrfGuard } from "../auth/csrf.guard";
 import { RequirePermission } from "../rbac/permissions.decorator";
@@ -269,6 +272,18 @@ class AddVehicleDocDto {
   @IsOptional()
   @IsString()
   remarks?: string;
+
+  @IsOptional()
+  @IsString()
+  fileName?: string;
+
+  @IsOptional()
+  @IsString()
+  fileMimeType?: string;
+
+  @IsOptional()
+  @IsString()
+  fileDataBase64?: string;
 }
 
 class RenewVehicleDocDto {
@@ -284,6 +299,29 @@ class RenewVehicleDocDto {
 
   @IsNumberString()
   renewalCost!: string;
+
+  @IsOptional()
+  @IsString()
+  fileName?: string;
+
+  @IsOptional()
+  @IsString()
+  fileMimeType?: string;
+
+  @IsOptional()
+  @IsString()
+  fileDataBase64?: string;
+}
+
+class UploadVehicleDocFileDto {
+  @IsString()
+  fileName!: string;
+
+  @IsString()
+  fileMimeType!: string;
+
+  @IsString()
+  fileDataBase64!: string;
 }
 
 class CreateCrusherMachineryDto {
@@ -579,6 +617,45 @@ export class CrusherFleetController {
       id,
       dto
     );
+  }
+
+  @Post("documents/:id/file")
+  @UseGuards(CsrfGuard)
+  @RequirePermission("fleet", "manage")
+  @Header("Cache-Control", "private, no-store")
+  uploadDocumentFile(
+    @Req() req: Request & { user: AuthenticatedUser },
+    @Param("id") id: string,
+    @Body() dto: UploadVehicleDocFileDto
+  ) {
+    return this.fleetService.uploadVehicleDocumentFile(
+      req.user.organizationId,
+      id,
+      dto
+    );
+  }
+
+  @Get("documents/:id/file")
+  @RequirePermission("fleet", "read")
+  @Header("Cache-Control", "private, no-store")
+  async downloadDocumentFile(
+    @Req() req: Request & { user: AuthenticatedUser },
+    @Param("id") id: string,
+    @Query("download") download: string | undefined,
+    @Res({ passthrough: true }) res: Response
+  ) {
+    const file = await this.fleetService.getVehicleDocumentFile(
+      req.user.organizationId,
+      id
+    );
+    const safeName = file.fileName.replace(/["\\\r\n/]/g, "_");
+    res.setHeader("Content-Type", file.fileMimeType);
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader(
+      "Content-Disposition",
+      `${download === "1" ? "attachment" : "inline"}; filename="${safeName}"`
+    );
+    return new StreamableFile(file.fileData);
   }
 
   @Post("machinery")
