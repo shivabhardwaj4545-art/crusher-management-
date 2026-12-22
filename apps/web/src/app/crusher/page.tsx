@@ -9,6 +9,7 @@ import {
   BookOpen,
   Check,
   Factory,
+  FileCheck2,
   FileSpreadsheet,
   Fuel,
   IndianRupee,
@@ -582,7 +583,7 @@ function DashboardInner({ user }: { user: CrusherMeUser }) {
           </Link>
         </div>
 
-        <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
+        <div className="grid grid-cols-1 gap-3 lg:grid-cols-3">
           <Link
             href="/crusher/fuel?action=ticket"
             className="group flex flex-wrap items-center justify-between gap-3 rounded-2xl border-2 border-[#F58E26] bg-gradient-to-r from-[#091D2E] via-[#0B324B] to-[#0F7097] p-4 text-white shadow-sm transition hover:shadow-md"
@@ -594,21 +595,20 @@ function DashboardInner({ user }: { user: CrusherMeUser }) {
               <div>
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="text-base font-extrabold">
-                    Fuel Tanks &amp; Vehicle Tickets
+                    Fuel Tanks &amp; Tickets
                   </span>
                   <span className="rounded-full bg-white/15 px-2.5 py-0.5 font-mono text-[11px] font-bold text-[#FFD09B]">
-                    Stock: {o?.availableDieselL ?? "0"} L
+                    {o?.availableDieselL ?? "0"} L
                   </span>
                 </div>
                 <p className="mt-0.5 text-xs text-sky-100">
-                  Update Diesel / Petrol tank stock, generate Vehicle Fuel Tickets
-                  &amp; view per-vehicle fuel log
+                  Update Diesel / Petrol tank &amp; generate Vehicle Fuel Tickets
                 </p>
               </div>
             </div>
-            <span className="inline-flex items-center gap-1.5 rounded-xl bg-[#F58E26] px-4 py-2 text-xs font-extrabold text-white shadow-xs transition group-hover:bg-[#e07d1b]">
-              Open Fuel Tickets
-              <ArrowRight className="h-4 w-4 transition group-hover:translate-x-0.5" />
+            <span className="inline-flex items-center gap-1 rounded-xl bg-[#F58E26] px-3 py-1.5 text-xs font-extrabold text-white shadow-xs transition group-hover:bg-[#e07d1b]">
+              Open
+              <ArrowRight className="h-3.5 w-3.5 transition group-hover:translate-x-0.5" />
             </span>
           </Link>
 
@@ -636,16 +636,45 @@ function DashboardInner({ user }: { user: CrusherMeUser }) {
                   )}
                 </div>
                 <p className="mt-0.5 text-xs text-slate-600">
-                  Define buying &amp; selling rates for all bought, sourced &amp;
-                  produced materials — auto-calculates Sale Slip amounts
+                  Set buying &amp; selling rates for all bought &amp; produced
+                  materials
                 </p>
               </div>
             </div>
-            <span className="inline-flex items-center gap-1.5 rounded-xl bg-[#091D2E] px-4 py-2 text-xs font-extrabold text-[#F58E26] transition group-hover:bg-[#0F7097] group-hover:text-white">
+            <span className="inline-flex items-center gap-1 rounded-xl bg-[#091D2E] px-3 py-1.5 text-xs font-extrabold text-[#F58E26] transition group-hover:bg-[#0F7097] group-hover:text-white">
               Set Rates
-              <ArrowRight className="h-4 w-4 transition group-hover:translate-x-0.5" />
+              <ArrowRight className="h-3.5 w-3.5 transition group-hover:translate-x-0.5" />
             </span>
           </a>
+
+          <Link
+            href="/crusher/vehicle-documents"
+            className="group flex flex-wrap items-center justify-between gap-3 rounded-2xl border-2 border-[#091D2E]/25 bg-white p-4 shadow-xs transition hover:border-[#0F7097] hover:bg-sky-50/40"
+          >
+            <div className="flex items-center gap-3.5">
+              <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#091D2E] text-[#F58E26] shadow-xs">
+                <FileCheck2 className="h-5 w-5" />
+              </div>
+              <div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-base font-extrabold text-slate-900">
+                    Vehicle-wise Docs
+                  </span>
+                  <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-bold text-slate-700">
+                    PDF / Photos
+                  </span>
+                </div>
+                <p className="mt-0.5 text-xs text-slate-600">
+                  See all vehicle-wise RC, Insurance, PUC, Fitness &amp; uploaded
+                  scans
+                </p>
+              </div>
+            </div>
+            <span className="inline-flex items-center gap-1 rounded-xl bg-[#0F7097] px-3 py-1.5 text-xs font-extrabold text-white transition group-hover:bg-[#094B66]">
+              View All
+              <ArrowRight className="h-3.5 w-3.5 transition group-hover:translate-x-0.5" />
+            </span>
+          </Link>
         </div>
 
         <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-6">
@@ -1229,8 +1258,8 @@ const SUB_DEPT_CARDS: QuickPortalCard[] = [
     action: "read",
   },
   {
-    title: "Vehicle Documents",
-    subtitle: "Track insurance, PUC, fitness & permits",
+    title: "Vehicle-wise Docs",
+    subtitle: "View all vehicle-wise RC, Insurance, PUC, Fitness & uploaded scans",
     href: "/crusher/vehicle-documents",
     resource: "fleet",
     action: "read",

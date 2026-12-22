@@ -242,7 +242,7 @@ const CRUSHER_NAV_GROUPS: CrusherNavGroup[] = [
         requiredPerm: { resource: "fleet", action: "read" },
       },
       {
-        label: "Vehicle Documents",
+        label: "Vehicle-wise Docs",
         href: "/crusher/vehicle-documents",
         icon: FileCheck2,
         requiredPerm: { resource: "fleet", action: "read" },

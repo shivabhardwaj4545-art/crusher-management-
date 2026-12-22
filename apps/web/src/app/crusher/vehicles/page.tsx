@@ -430,6 +430,12 @@ function VehiclesTripsContent({
         </div>
 
         <div className="flex flex-wrap gap-2">
+          <Link
+            href="/crusher/vehicle-documents"
+            className="rounded-xl border border-[#0F7097]/35 bg-sky-50 px-3 py-2 text-xs font-bold text-[#094B66] hover:bg-sky-100"
+          >
+            All Vehicle-wise Docs
+          </Link>
           {canFleet && (
             <>
               <button
