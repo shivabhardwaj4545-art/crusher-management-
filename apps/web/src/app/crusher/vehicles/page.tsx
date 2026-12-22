@@ -2,7 +2,8 @@
 
 import React, { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, Navigation, Plus, Truck, Users } from "lucide-react";
+import Link from "next/link";
+import { ArrowLeft, Fuel, Navigation, Plus, Truck, Users } from "lucide-react";
 import {
   CrusherShell,
   hasCrusherPermission,
@@ -349,6 +350,44 @@ function VehiclesTripsContent({
                 </div>
               ))}
             </div>
+          </section>
+
+          <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs lg:col-span-2">
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+              <h2 className="inline-flex items-center gap-2 text-sm font-bold text-slate-900">
+                <Fuel className="h-4 w-4 text-[#F58E26]" />
+                Fuel Tickets &amp; Consumption History ({profile.fuelIssues.length})
+              </h2>
+              <Link
+                href="/crusher/fuel?action=ticket"
+                className="rounded-lg bg-[#F58E26] px-3 py-1.5 text-xs font-bold text-white hover:bg-[#e07d1b]"
+              >
+                + Generate Fuel Ticket
+              </Link>
+            </div>
+            {profile.fuelIssues.length === 0 ? (
+              <p className="text-xs text-slate-500">
+                No fuel tickets issued for this vehicle yet.
+              </p>
+            ) : (
+              <div className="divide-y divide-slate-100 text-xs">
+                {profile.fuelIssues.map((fi) => (
+                  <div key={fi.id} className="flex items-center justify-between py-2">
+                    <div>
+                      <span className="font-mono font-bold text-[#094B66]">
+                        {fi.issueNumber}
+                      </span>
+                      <span className="ml-2 text-slate-500">
+                        {fi.issuedAt.slice(0, 10)}
+                      </span>
+                    </div>
+                    <span className="font-mono font-bold text-[#B8590B]">
+                      {Number(fi.quantityLitres).toLocaleString("en-IN")} L
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
           </section>
         </div>
       </div>

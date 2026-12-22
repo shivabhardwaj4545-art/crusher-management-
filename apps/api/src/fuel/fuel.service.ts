@@ -36,7 +36,7 @@ export class FuelService {
           tx.fuelPurchase.findMany({
             where: { organizationId },
             include: {
-              tank: { select: { code: true, name: true } },
+              tank: { select: { code: true, name: true, fuelType: true } },
               vehicle: { select: { registrationNo: true } },
               machinery: { select: { code: true, name: true } },
             },
@@ -46,13 +46,13 @@ export class FuelService {
           tx.fuelIssue.findMany({
             where: { organizationId },
             include: {
-              tank: { select: { code: true, name: true } },
-              vehicle: { select: { id: true, registrationNo: true } },
+              tank: { select: { code: true, name: true, fuelType: true } },
+              vehicle: { select: { id: true, registrationNo: true, model: true } },
               machinery: { select: { id: true, code: true, name: true, category: true } },
               trip: { select: { tripNumber: true, distanceTravelled: true } },
             },
             orderBy: { issuedAt: "desc" },
-            take: 150,
+            take: 300,
           }),
           tx.fuelReturn.findMany({
             where: { organizationId },
@@ -335,17 +335,26 @@ export class FuelService {
         if (dup) return dup;
       }
 
+      let resolvedFuelType = input.fuelType;
       if (input.tankId) {
         const tankRows = await tx.$queryRaw<
-          Array<{ id: string; current_balance: Prisma.Decimal; capacity_litres: Prisma.Decimal }>
+          Array<{
+            id: string;
+            current_balance: Prisma.Decimal;
+            capacity_litres: Prisma.Decimal;
+            fuel_type?: string;
+          }>
         >`
-          SELECT id, current_balance, capacity_litres
+          SELECT id, current_balance, capacity_litres, fuel_type
           FROM fuel_tanks
           WHERE id = ${input.tankId}::uuid
             AND organization_id = ${organizationId}::uuid
           FOR UPDATE
         `;
         if (tankRows.length === 0) throw new NotFoundException("Fuel tank not found");
+        if (!resolvedFuelType && tankRows[0].fuel_type) {
+          resolvedFuelType = tankRows[0].fuel_type;
+        }
 
         const nextBal = new Prisma.Decimal(tankRows[0].current_balance).plus(qty);
         await tx.fuelTank.update({
@@ -367,7 +376,7 @@ export class FuelService {
           vehicleId: input.vehicleId || null,
           machineryId: input.machineryId || null,
           supplierName: input.supplierName.trim(),
-          fuelType: input.fuelType || "HSD_DIESEL",
+          fuelType: resolvedFuelType || "HSD_DIESEL",
           purchaseDate: new Date(input.purchaseDate),
           quantityLitres: qty,
           ratePerLitre: rate,
@@ -444,11 +453,13 @@ export class FuelService {
           Array<{
             id: string;
             code: string;
+            name?: string;
+            fuel_type?: string;
             current_balance: Prisma.Decimal;
             min_stock_threshold: Prisma.Decimal;
           }>
         >`
-          SELECT id, code, current_balance, min_stock_threshold
+          SELECT id, code, name, fuel_type, current_balance, min_stock_threshold
           FROM fuel_tanks
           WHERE id = ${input.tankId}::uuid
             AND organization_id = ${organizationId}::uuid
@@ -499,6 +510,11 @@ export class FuelService {
             remarks: input.remarks?.trim() || null,
             idempotencyKey: input.idempotencyKey || null,
             issuedById: userId,
+          },
+          include: {
+            tank: { select: { code: true, name: true, fuelType: true } },
+            vehicle: { select: { id: true, registrationNo: true, model: true } },
+            machinery: { select: { id: true, code: true, name: true, category: true } },
           },
         });
 

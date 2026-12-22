@@ -487,6 +487,35 @@ function DashboardInner({ user }: { user: CrusherMeUser }) {
           </Link>
         </div>
 
+        <Link
+          href="/crusher/fuel?action=ticket"
+          className="group flex flex-wrap items-center justify-between gap-3 rounded-2xl border-2 border-[#F58E26] bg-gradient-to-r from-[#091D2E] via-[#0B324B] to-[#0F7097] p-4 text-white shadow-sm transition hover:shadow-md"
+        >
+          <div className="flex items-center gap-3.5">
+            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#F58E26] text-white shadow-xs">
+              <Fuel className="h-5 w-5" />
+            </div>
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-base font-extrabold">
+                  Fuel Tanks &amp; Vehicle Tickets
+                </span>
+                <span className="rounded-full bg-white/15 px-2.5 py-0.5 font-mono text-[11px] font-bold text-[#FFD09B]">
+                  Stock: {o?.availableDieselL ?? "0"} L
+                </span>
+              </div>
+              <p className="mt-0.5 text-xs text-sky-100">
+                Update Diesel / Petrol tank stock, generate Vehicle Fuel Tickets
+                (auto-deducts tank) &amp; view per-vehicle fuel log
+              </p>
+            </div>
+          </div>
+          <span className="inline-flex items-center gap-1.5 rounded-xl bg-[#F58E26] px-4 py-2 text-xs font-extrabold text-white shadow-xs transition group-hover:bg-[#e07d1b]">
+            Open Fuel Tickets
+            <ArrowRight className="h-4 w-4 transition group-hover:translate-x-0.5" />
+          </span>
+        </Link>
+
         <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-6">
           {[
             { label: "Customer History (PDF)", href: "/crusher/customer-history", icon: FileSpreadsheet },
@@ -494,7 +523,7 @@ function DashboardInner({ user }: { user: CrusherMeUser }) {
             { label: "Sales Register", href: "/crusher/sales", icon: FileSpreadsheet },
             { label: "New Purchase / Sourcing", href: "/crusher/purchases", icon: PlusCircle },
             { label: "Record Production", href: "/crusher/production", icon: Factory },
-            { label: "Issue Diesel / Fuel", href: "/crusher/fuel", icon: Fuel },
+            { label: "Update Diesel / Petrol Tank", href: "/crusher/fuel?action=refill", icon: Fuel },
           ].map((q) => (
             <Link
               key={q.href}
@@ -894,9 +923,9 @@ const SUB_DEPT_CARDS: QuickPortalCard[] = [
     action: "read",
   },
   {
-    title: "Fuel Management",
-    subtitle: "Track diesel tank stock, purchases & fuel issues",
-    href: "/crusher/fuel",
+    title: "Fuel Tanks & Vehicle Tickets",
+    subtitle: "Update Diesel/Petrol tanks, generate vehicle tickets & save fuel log",
+    href: "/crusher/fuel?action=ticket",
     resource: "fuel",
     action: "read",
   },

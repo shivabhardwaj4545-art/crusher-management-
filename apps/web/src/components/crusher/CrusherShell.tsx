@@ -212,7 +212,7 @@ const CRUSHER_NAV_GROUPS: CrusherNavGroup[] = [
         requiredPerm: { resource: "reports", action: "read" },
       },
       {
-        label: "Fuel Management",
+        label: "Fuel Tanks & Tickets",
         href: "/crusher/fuel",
         icon: Fuel,
         requiredPerm: { resource: "fuel", action: "read" },
