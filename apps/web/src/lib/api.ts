@@ -9,11 +9,43 @@ export function getCsrfToken(): string | undefined {
   return match ? decodeURIComponent(match.split("=")[1]) : undefined;
 }
 
-export async function apiFetch<T>(
-  path: string,
-  options: RequestInit = {}
-): Promise<T> {
-  const method = (options.method ?? "GET").toUpperCase();
+let inFlightRefresh: Promise<boolean> | null = null;
+
+/**
+ * Renews the short-lived access cookie using the 7-day refresh cookie.
+ * Concurrent callers share one request because refresh tokens rotate on use.
+ */
+export async function refreshSessionOnce(): Promise<boolean> {
+  if (typeof window === "undefined") return false;
+  if (inFlightRefresh) return inFlightRefresh;
+
+  inFlightRefresh = (async () => {
+    try {
+      const headers = new Headers();
+      const csrf = getCsrfToken();
+      if (csrf) {
+        headers.set("X-CSRF-Token", csrf);
+      }
+      const res = await fetch(`${API_BASE_URL}/api/v1/auth/refresh`, {
+        method: "POST",
+        headers,
+        credentials: "include",
+      });
+      return res.ok;
+    } catch {
+      return false;
+    } finally {
+      inFlightRefresh = null;
+    }
+  })();
+
+  return inFlightRefresh;
+}
+
+function buildRequestHeaders(
+  method: string,
+  options: RequestInit
+): Headers {
   const headers = new Headers(options.headers);
   if (!headers.has("Content-Type") && options.body) {
     headers.set("Content-Type", "application/json");
@@ -25,12 +57,36 @@ export async function apiFetch<T>(
       headers.set("X-CSRF-Token", csrf);
     }
   }
+  return headers;
+}
 
-  const res = await fetch(`${API_BASE_URL}${path}`, {
+export async function apiFetch<T>(
+  path: string,
+  options: RequestInit = {}
+): Promise<T> {
+  const method = (options.method ?? "GET").toUpperCase();
+
+  let res = await fetch(`${API_BASE_URL}${path}`, {
     ...options,
-    headers,
+    headers: buildRequestHeaders(method, options),
     credentials: "include",
   });
+
+  const canAttemptRefresh =
+    res.status === 401 &&
+    !path.startsWith("/api/v1/auth/login") &&
+    !path.startsWith("/api/v1/auth/refresh");
+
+  if (canAttemptRefresh) {
+    const refreshed = await refreshSessionOnce();
+    if (refreshed) {
+      res = await fetch(`${API_BASE_URL}${path}`, {
+        ...options,
+        headers: buildRequestHeaders(method, options),
+        credentials: "include",
+      });
+    }
+  }
 
   if (!res.ok) {
     let errMsg = `Request failed (${res.status})`;

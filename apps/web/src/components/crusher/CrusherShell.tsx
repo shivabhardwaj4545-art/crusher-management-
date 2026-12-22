@@ -42,7 +42,7 @@ import {
 } from "lucide-react";
 import { CrusherLogo } from "@/components/CrusherLogo";
 import { NotificationBell } from "@/components/notifications/NotificationBell";
-import { apiFetch } from "@/lib/api";
+import { apiFetch, refreshSessionOnce } from "@/lib/api";
 import { useRealtimeSocket } from "@/lib/useRealtimeSocket";
 
 export interface CrusherMeUser {
@@ -469,6 +469,17 @@ export function CrusherShell({
   }, [router]);
 
   const wsStatus = useRealtimeSocket(Boolean(user));
+
+  // Keep the 15-minute access cookie fresh while the operator stays in the workspace
+  useEffect(() => {
+    if (!user) return;
+    const interval = setInterval(() => {
+      if (document.visibilityState === "visible") {
+        void refreshSessionOnce();
+      }
+    }, 10 * 60 * 1000);
+    return () => clearInterval(interval);
+  }, [user]);
 
   const handleLogout = async () => {
     await apiFetch("/api/v1/auth/logout", { method: "POST" }).catch(() => { });
