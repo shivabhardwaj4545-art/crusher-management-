@@ -1,7 +1,9 @@
+import { Prisma } from "@prisma/client";
 import { BadRequestException, ConflictException } from "@nestjs/common";
 import { describe, expect, it, vi } from "vitest";
 import { CRUSHER_ROLE_DEFINITIONS } from "./crusher-rbac.constants";
 import { CrusherConfigService } from "./crusher-config.service";
+import { resolveOrCreateMaterialInTx } from "./resolve-material.helper";
 
 describe("Crusher Phase 1: Foundation, Master Data & Role Matrix", () => {
   it("createPlant rejects duplicate plant code and creates plant with audit log", async () => {
@@ -188,5 +190,80 @@ describe("Crusher Phase 1: Foundation, Master Data & Role Matrix", () => {
     expect(
       prodSup?.permissions.some((p) => p.resource === "hr" && p.action === "read")
     ).toBe(true);
+  });
+
+  it("resolveOrCreateMaterialInTx reuses existing material case-insensitively and auto-creates new typed materials", async () => {
+    const matCreate = vi.fn().mockResolvedValue({
+      id: "mat-new",
+      code: "RIVER_SAND-123",
+      name: "River Sand",
+      classification: "RAW_MATERIAL",
+      defaultPurchaseRate: new Prisma.Decimal("450"),
+      defaultSellingRate: new Prisma.Decimal("0"),
+      unit: { id: "u-mt", code: "MT", name: "Metric Ton" },
+    });
+    const auditCreate = vi.fn().mockResolvedValue({});
+
+    const created = await resolveOrCreateMaterialInTx(
+      {
+        material: { findFirst: vi.fn().mockResolvedValue(null), create: matCreate },
+        unitOfMeasure: {
+          findFirst: vi.fn().mockResolvedValue({ id: "u-mt", code: "MT", name: "Metric Ton" }),
+        },
+        auditLog: { create: auditCreate },
+      } as never,
+      "org-1",
+      "user-1",
+      { name: "River Sand", unitCode: "MT", defaultPurchaseRate: "450" }
+    );
+
+    expect(created.id).toBe("mat-new");
+    expect(matCreate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          name: "River Sand",
+          canPurchase: true,
+          canSell: true,
+        }),
+      })
+    );
+    expect(auditCreate).toHaveBeenCalled();
+
+    const matUpdate = vi.fn().mockResolvedValue({
+      id: "mat-old",
+      code: "SOLING",
+      name: "Soling",
+      classification: "RAW_MATERIAL",
+      defaultPurchaseRate: new Prisma.Decimal("320"),
+      defaultSellingRate: new Prisma.Decimal("500"),
+      unit: { id: "u-mt", code: "MT", name: "Metric Ton" },
+    });
+    const reused = await resolveOrCreateMaterialInTx(
+      {
+        material: {
+          findFirst: vi.fn().mockResolvedValue({
+            id: "mat-old",
+            code: "SOLING",
+            name: "Soling",
+            classification: "RAW_MATERIAL",
+            canPurchase: true,
+            canSell: false,
+            canConsumeInProd: true,
+            canProduceInProd: false,
+            isActive: true,
+            defaultPurchaseRate: new Prisma.Decimal("0"),
+            defaultSellingRate: new Prisma.Decimal("500"),
+            unit: { id: "u-mt", code: "MT", name: "Metric Ton" },
+          }),
+          update: matUpdate,
+        },
+      } as never,
+      "org-1",
+      "user-1",
+      { name: "soling", canSell: true, defaultPurchaseRate: "320" }
+    );
+
+    expect(reused.id).toBe("mat-old");
+    expect(matUpdate).toHaveBeenCalled();
   });
 });

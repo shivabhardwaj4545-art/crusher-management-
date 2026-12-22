@@ -171,6 +171,23 @@ class CreateCrusherMaterialDto {
   description?: string;
 }
 
+class ResolveCrusherMaterialDto {
+  @IsString()
+  name!: string;
+
+  @IsOptional()
+  @IsString()
+  unitCode?: string;
+
+  @IsOptional()
+  @IsIn(["RAW_MATERIAL", "FINISHED_GOOD", "CONSUMABLE", "ACCESSORY"])
+  classification?: "RAW_MATERIAL" | "FINISHED_GOOD";
+
+  @IsOptional()
+  @IsNumberString()
+  defaultPurchaseRate?: string;
+}
+
 class UpdateCrusherMaterialDto {
   @IsOptional()
   @IsString()
@@ -474,6 +491,21 @@ export class CrusherConfigController {
     @Body() dto: CreateCrusherMaterialDto
   ) {
     return this.crusherConfig.createMaterial(
+      req.user.organizationId,
+      req.user.userId,
+      dto
+    );
+  }
+
+  @Post("materials/resolve")
+  @UseGuards(CsrfGuard)
+  @RequirePermission("sources", "manage")
+  @Header("Cache-Control", "private, no-store")
+  resolveMaterial(
+    @Req() req: Request & { user: AuthenticatedUser },
+    @Body() dto: ResolveCrusherMaterialDto
+  ) {
+    return this.crusherConfig.resolveOrCreateMaterial(
       req.user.organizationId,
       req.user.userId,
       dto

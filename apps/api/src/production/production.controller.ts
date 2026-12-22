@@ -33,8 +33,13 @@ class ProductionInputLineDto {
   @IsUUID()
   warehouseId!: string;
 
+  @IsOptional()
   @IsUUID()
-  materialId!: string;
+  materialId?: string;
+
+  @IsOptional()
+  @IsString()
+  materialName?: string;
 
   @IsString()
   unitCode!: string;
@@ -51,8 +56,13 @@ class ProductionOutputLineDto {
   @IsUUID()
   warehouseId!: string;
 
+  @IsOptional()
   @IsUUID()
-  materialId!: string;
+  materialId?: string;
+
+  @IsOptional()
+  @IsString()
+  materialName?: string;
 
   @IsString()
   unitCode!: string;

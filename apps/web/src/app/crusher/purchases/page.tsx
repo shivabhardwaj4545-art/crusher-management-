@@ -18,6 +18,7 @@ import {
   hasCrusherPermission,
 } from "@/components/crusher/CrusherShell";
 import { CustomerAutocompleteInput } from "@/components/crusher/CustomerAutocompleteInput";
+import { MaterialAutocompleteInput } from "@/components/crusher/MaterialAutocompleteInput";
 import { apiFetch } from "@/lib/api";
 
 interface SourcingOverviewResponse {
@@ -98,6 +99,8 @@ function PurchasesContent({ canCreate }: { canCreate: boolean }) {
     new Date().toISOString().slice(0, 10)
   );
   const [materialId, setMaterialId] = useState("");
+  const [materialName, setMaterialName] = useState("");
+  const [unitCode, setUnitCode] = useState("MT");
   const [quantity, setQuantity] = useState("");
   const [rate, setRate] = useState<string | null>(null);
   const [totalAmount, setTotalAmount] = useState("");
@@ -150,11 +153,18 @@ function PurchasesContent({ canCreate }: { canCreate: boolean }) {
 
   const selectedMaterial = useMemo(
     () =>
-      purchasableMaterials.find((m) => m.id === materialId) ??
-      purchasableMaterials[0],
-    [purchasableMaterials, materialId]
+      (materialId
+        ? purchasableMaterials.find((m) => m.id === materialId)
+        : undefined) ??
+      (materialName.trim()
+        ? purchasableMaterials.find(
+            (m) => m.name.toLowerCase() === materialName.trim().toLowerCase()
+          )
+        : undefined),
+    [purchasableMaterials, materialId, materialName]
   );
 
+  const activeUnitCode = selectedMaterial?.unit.code || unitCode || "MT";
   const activeRate =
     rate !== null ? rate : selectedMaterial?.defaultPurchaseRate ?? "";
 
@@ -224,8 +234,9 @@ function PurchasesContent({ canCreate }: { canCreate: boolean }) {
       if (!supplierId && !supplierName.trim()) {
         throw new Error("Please select or type a supplier name.");
       }
-      if (!selectedMaterial) {
-        throw new Error("Please select a material.");
+      const cleanMatName = (selectedMaterial?.name ?? materialName).trim();
+      if (!selectedMaterial && !cleanMatName) {
+        throw new Error("Please enter a material name.");
       }
       if (!rawWarehouse) {
         throw new Error("No receiving warehouse configured.");
@@ -262,9 +273,11 @@ function PurchasesContent({ canCreate }: { canCreate: boolean }) {
           idempotencyKey: `src-${Date.now()}`,
           items: [
             {
-              materialId: selectedMaterial.id,
-              itemDescription: selectedMaterial.name,
-              unitCode: selectedMaterial.unit.code,
+              ...(selectedMaterial
+                ? { materialId: selectedMaterial.id }
+                : { materialName: cleanMatName }),
+              itemDescription: cleanMatName,
+              unitCode: activeUnitCode,
               orderedQty: String(q),
               receivedQty: String(q),
               unitRate: String(r),
@@ -277,10 +290,13 @@ function PurchasesContent({ canCreate }: { canCreate: boolean }) {
     onSuccess: () => {
       setErrorMsg(null);
       setSuccessMsg(
-        "Purchase recorded — Raw Inventory, Purchase Payments & Supplier Ledger updated."
+        "Purchase recorded — Raw Inventory, Material Rates, Purchase Payments & Supplier Ledger updated."
       );
       setSupplierId("");
       setSupplierName("");
+      setMaterialId("");
+      setMaterialName("");
+      setUnitCode("MT");
       setQuantity("");
       setRate(null);
       setTotalAmount("");
@@ -292,6 +308,8 @@ function PurchasesContent({ canCreate }: { canCreate: boolean }) {
       queryClient.invalidateQueries({ queryKey: ["parties", "supplier"] });
       queryClient.invalidateQueries({ queryKey: ["inventory"] });
       queryClient.invalidateQueries({ queryKey: ["crusher-master"] });
+      queryClient.invalidateQueries({ queryKey: ["crusher-materials-list"] });
+      queryClient.invalidateQueries({ queryKey: ["crusher-dashboard"] });
       queryClient.invalidateQueries({ queryKey: ["crusher-executive-dash"] });
     },
     onError: (err) => {
@@ -442,49 +460,59 @@ function PurchasesContent({ canCreate }: { canCreate: boolean }) {
               />
             </label>
 
-            <label className="block space-y-1.5">
-              <span className="text-xs font-semibold text-slate-700">
-                Material *
+            <div className="space-y-1.5">
+              <span className="block text-xs font-semibold text-slate-700">
+                Material * (Type Manually)
               </span>
-              <select
-                required
-                value={selectedMaterial?.id || ""}
-                onChange={(e) => {
-                  const id = e.target.value;
-                  setMaterialId(id);
-                  const mat = purchasableMaterials.find((m) => m.id === id);
-                  if (mat) {
-                    const nextRate = mat.defaultPurchaseRate || "";
-                    setRate(nextRate);
-                    const q = Number(quantity);
-                    const r = Number(nextRate);
-                    if (Number.isFinite(q) && q > 0 && Number.isFinite(r) && r > 0) {
-                      setTotalAmount((q * r).toFixed(2));
-                    } else {
-                      setTotalAmount("");
+              <div className="flex items-start gap-2">
+                <MaterialAutocompleteInput
+                  materials={purchasableMaterials}
+                  selectedMaterialId={materialId}
+                  value={materialName}
+                  placeholder="Type e.g. Boulder, Soling, River Sand..."
+                  onChange={({ materialId: nextId, materialName: nextName, material }) => {
+                    setMaterialId(nextId);
+                    setMaterialName(nextName);
+                    if (material) {
+                      if (material.unit?.code) {
+                        setUnitCode(material.unit.code);
+                      }
+                      const nextRate = material.defaultPurchaseRate || "";
+                      setRate(nextRate);
+                      const q = Number(quantity);
+                      const r = Number(nextRate);
+                      if (Number.isFinite(q) && q > 0 && Number.isFinite(r) && r > 0) {
+                        setTotalAmount((q * r).toFixed(2));
+                      }
                     }
-                  }
-                }}
-                className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-xs"
-              >
-                {purchasableMaterials.map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {m.name} ({m.unit.code})
-                  </option>
-                ))}
-              </select>
-            </label>
+                  }}
+                />
+                <select
+                  value={activeUnitCode}
+                  disabled={Boolean(selectedMaterial)}
+                  onChange={(e) => setUnitCode(e.target.value)}
+                  className="w-20 shrink-0 rounded-xl border border-slate-300 bg-white px-2 py-2.5 text-xs font-semibold disabled:bg-slate-50 disabled:text-slate-600"
+                  title="Unit"
+                >
+                  <option value="MT">MT</option>
+                  <option value="CFT">CFT</option>
+                  <option value="TON">TON</option>
+                  <option value="CUM">CUM</option>
+                  <option value="NOS">NOS</option>
+                </select>
+              </div>
+            </div>
 
             <label className="block space-y-1.5">
               <span className="text-xs font-semibold text-slate-700">
-                Quantity ({selectedMaterial?.unit.code ?? "MT"}) *
+                Quantity ({activeUnitCode}) *
               </span>
               <input
                 type="number"
                 step="0.01"
                 min="0.01"
                 required
-                placeholder={`Enter quantity in ${selectedMaterial?.unit.code ?? "MT"}`}
+                placeholder={`Enter quantity in ${activeUnitCode}`}
                 value={quantity}
                 onChange={(e) => handleQtyChange(e.target.value)}
                 className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-xs"
@@ -493,7 +521,7 @@ function PurchasesContent({ canCreate }: { canCreate: boolean }) {
 
             <label className="block space-y-1.5">
               <span className="text-xs font-semibold text-slate-700">
-                Rate (₹ / {selectedMaterial?.unit.code ?? "MT"}) *
+                Rate (₹ / {activeUnitCode}) *
               </span>
               <input
                 type="number"

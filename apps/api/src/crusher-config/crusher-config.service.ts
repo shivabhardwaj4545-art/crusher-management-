@@ -6,6 +6,7 @@ import {
 } from "@nestjs/common";
 import { Prisma } from "@prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
+import { resolveOrCreateMaterialInTx } from "./resolve-material.helper";
 
 @Injectable()
 export class CrusherConfigService {
@@ -364,6 +365,29 @@ export class CrusherConfigService {
 
       return mat;
     });
+  }
+
+  async resolveOrCreateMaterial(
+    organizationId: string,
+    actorId: string,
+    input: {
+      name: string;
+      unitCode?: string;
+      classification?: "RAW_MATERIAL" | "FINISHED_GOOD";
+      defaultPurchaseRate?: string;
+    }
+  ) {
+    return this.prisma.runInTenantTransaction(organizationId, (tx) =>
+      resolveOrCreateMaterialInTx(tx, organizationId, actorId, {
+        name: input.name,
+        unitCode: input.unitCode,
+        classification: input.classification ?? "RAW_MATERIAL",
+        canPurchase: true,
+        canSell: true,
+        canConsumeInProd: true,
+        defaultPurchaseRate: input.defaultPurchaseRate,
+      })
+    );
   }
 
   async updateMaterial(

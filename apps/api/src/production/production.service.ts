@@ -5,6 +5,7 @@ import {
   NotFoundException,
 } from "@nestjs/common";
 import { Prisma } from "@prisma/client";
+import { resolveOrCreateMaterialInTx } from "../crusher-config/resolve-material.helper";
 import { InventoryService } from "../inventory/inventory.service";
 import { OutboxService } from "../outbox/outbox.service";
 import { PrismaService } from "../prisma/prisma.service";
@@ -578,14 +579,16 @@ export class ProductionService {
       idempotencyKey?: string;
       inputs: Array<{
         warehouseId: string;
-        materialId: string;
+        materialId?: string;
+        materialName?: string;
         unitCode: string;
         quantityConsumed: string;
         unitCost?: string;
       }>;
       outputs: Array<{
         warehouseId: string;
-        materialId: string;
+        materialId?: string;
+        materialName?: string;
         unitCode: string;
         quantityProduced: string;
         isByProduct?: boolean;
@@ -609,10 +612,67 @@ export class ProductionService {
         if (dup) return dup;
       }
 
+      const normalizedInputs: Array<{
+        warehouseId: string;
+        materialId: string;
+        unitCode: string;
+        quantityConsumed: string;
+        unitCost?: string;
+      }> = [];
+      for (const inp of input.inputs) {
+        let matId = inp.materialId;
+        let unitCode = inp.unitCode;
+        if (!matId && inp.materialName?.trim()) {
+          const mat = await resolveOrCreateMaterialInTx(tx, organizationId, userId, {
+            name: inp.materialName.trim(),
+            unitCode,
+            classification: "RAW_MATERIAL",
+            canPurchase: true,
+            canSell: true,
+            canConsumeInProd: true,
+          });
+          matId = mat.id;
+          unitCode = unitCode || mat.unit.code;
+        }
+        if (!matId) {
+          throw new BadRequestException("Each production input must specify a material or materialName");
+        }
+        normalizedInputs.push({ ...inp, materialId: matId, unitCode });
+      }
+
+      const normalizedOutputs: Array<{
+        warehouseId: string;
+        materialId: string;
+        unitCode: string;
+        quantityProduced: string;
+        isByProduct?: boolean;
+        allocationSharePct?: string;
+      }> = [];
+      for (const out of input.outputs) {
+        let matId = out.materialId;
+        let unitCode = out.unitCode;
+        if (!matId && out.materialName?.trim()) {
+          const mat = await resolveOrCreateMaterialInTx(tx, organizationId, userId, {
+            name: out.materialName.trim(),
+            unitCode,
+            classification: "FINISHED_GOOD",
+            canPurchase: false,
+            canSell: true,
+            canProduceInProd: true,
+          });
+          matId = mat.id;
+          unitCode = unitCode || mat.unit.code;
+        }
+        if (!matId) {
+          throw new BadRequestException("Each production output must specify a material or materialName");
+        }
+        normalizedOutputs.push({ ...out, materialId: matId, unitCode });
+      }
+
       const materialIds = Array.from(
         new Set([
-          ...input.inputs.map((i) => i.materialId),
-          ...input.outputs.map((o) => o.materialId),
+          ...normalizedInputs.map((i) => i.materialId),
+          ...normalizedOutputs.map((o) => o.materialId),
         ])
       );
       const [materials, conversions] = await Promise.all([
@@ -657,7 +717,7 @@ export class ProductionService {
       let totalInputMt = new Prisma.Decimal(0);
       let rawMaterialCost = new Prisma.Decimal(0);
 
-      const preparedInputs = input.inputs.map((inp) => {
+      const preparedInputs = normalizedInputs.map((inp) => {
         const qty = dec(inp.quantityConsumed);
         if (qty.lte(0)) throw new BadRequestException("Input quantity must be positive");
         const mat = matMap.get(inp.materialId);
@@ -703,7 +763,7 @@ export class ProductionService {
         .toDecimalPlaces(2);
 
       let totalOutputMt = new Prisma.Decimal(0);
-      const rawOutputs = input.outputs.map((out) => {
+      const rawOutputs = normalizedOutputs.map((out) => {
         const qty = dec(out.quantityProduced);
         if (qty.lte(0)) throw new BadRequestException("Output quantity must be positive");
         const mat = matMap.get(out.materialId);

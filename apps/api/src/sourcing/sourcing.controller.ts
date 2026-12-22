@@ -34,6 +34,10 @@ class SourcingItemDto {
 
   @IsOptional()
   @IsString()
+  materialName?: string;
+
+  @IsOptional()
+  @IsString()
   itemDescription?: string;
 
   @IsString()

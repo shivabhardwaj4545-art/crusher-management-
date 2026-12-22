@@ -5,12 +5,14 @@ import {
   NotFoundException,
 } from "@nestjs/common";
 import { Prisma } from "@prisma/client";
+import { resolveOrCreateMaterialInTx } from "../crusher-config/resolve-material.helper";
 import { InventoryService } from "../inventory/inventory.service";
 import { OutboxService } from "../outbox/outbox.service";
 import { PrismaService } from "../prisma/prisma.service";
 
 export interface SourcingItemInput {
   materialId?: string;
+  materialName?: string;
   itemDescription?: string;
   unitCode: string;
   orderedQty: string;
@@ -316,9 +318,24 @@ export class SourcingService {
           }
         }
 
-        // Compute material value and acquisition cost
+        // Compute material value and acquisition cost (resolving/creating any manually typed material)
         let materialValue = new Prisma.Decimal(0);
-        const preparedItems = input.items.map((item) => {
+        const preparedItems: Array<{
+          organizationId: string;
+          materialId: string | null;
+          itemDescription: string | null;
+          unitCode: string;
+          orderedQty: Prisma.Decimal;
+          receivedQty: Prisma.Decimal;
+          rejectedQty: Prisma.Decimal;
+          unitRate: Prisma.Decimal;
+          lineTotal: Prisma.Decimal;
+          qualityRemarks: string | null;
+          isStockTracked: boolean;
+          pendingReceiveQty: Prisma.Decimal;
+        }> = [];
+
+        for (const item of input.items) {
           const ordQty = dec(item.orderedQty);
           const recQty =
             item.receivedQty !== undefined ? dec(item.receivedQty) : ordQty;
@@ -333,17 +350,41 @@ export class SourcingService {
               ? false
               : (item.isStockTracked ?? true);
 
-          if (isStockTracked && !item.materialId) {
+          let resolvedMatId = item.materialId || null;
+          let resolvedDesc = item.itemDescription?.trim() || null;
+          let resolvedUnit = item.unitCode.trim().toUpperCase();
+
+          if (!resolvedMatId && item.materialName?.trim()) {
+            const mat = await resolveOrCreateMaterialInTx(
+              tx,
+              organizationId,
+              userId,
+              {
+                name: item.materialName.trim(),
+                unitCode: resolvedUnit,
+                classification: "RAW_MATERIAL",
+                canPurchase: true,
+                canSell: true,
+                canConsumeInProd: true,
+                defaultPurchaseRate: rate.gt(0) ? rate.toFixed(2) : undefined,
+              }
+            );
+            resolvedMatId = mat.id;
+            resolvedDesc = resolvedDesc || mat.name;
+            resolvedUnit = resolvedUnit || mat.unit.code;
+          }
+
+          if (isStockTracked && !resolvedMatId) {
             throw new BadRequestException(
-              "Stock-tracked items must specify a materialId"
+              "Stock-tracked items must specify a material or materialName"
             );
           }
 
-          return {
+          preparedItems.push({
             organizationId,
-            materialId: item.materialId || null,
-            itemDescription: item.itemDescription?.trim() || null,
-            unitCode: item.unitCode.trim().toUpperCase(),
+            materialId: resolvedMatId,
+            itemDescription: resolvedDesc,
+            unitCode: resolvedUnit,
             orderedQty: ordQty,
             receivedQty: input.receiveImmediately ? recQty : new Prisma.Decimal(0),
             rejectedQty: rejQty,
@@ -352,8 +393,8 @@ export class SourcingService {
             qualityRemarks: item.qualityRemarks?.trim() || null,
             isStockTracked,
             pendingReceiveQty: recQty,
-          };
-        });
+          });
+        }
 
         const transportChg = input.transportIncluded
           ? new Prisma.Decimal(0)

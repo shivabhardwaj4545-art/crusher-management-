@@ -1,15 +1,17 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useMemo, useState } from "react";
 import Link from "next/link";
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AlertTriangle,
   ArrowRight,
   BookOpen,
+  Check,
   Factory,
   FileSpreadsheet,
   Fuel,
+  IndianRupee,
   Percent,
   PlusCircle,
   RefreshCw,
@@ -100,11 +102,36 @@ interface PlantOption {
   name: string;
 }
 
+interface DashboardMaterialRow {
+  id: string;
+  code: string;
+  name: string;
+  classification: string;
+  canPurchase: boolean;
+  canSell: boolean;
+  defaultPurchaseRate: string;
+  defaultSellingRate: string;
+  unit: { code: string };
+}
+
 function DashboardInner({ user }: { user: CrusherMeUser }) {
+  const queryClient = useQueryClient();
   const [plantId, setPlantId] = useState("");
   const [datePreset, setDatePreset] = useState<"TODAY" | "WEEK" | "MONTH" | "ALL" | "CUSTOM">("TODAY");
   const [dateFrom, setDateFrom] = useState("");
   const [dateTo, setDateTo] = useState("");
+  const [rateSearch, setRateSearch] = useState("");
+  const [rateDrafts, setRateDrafts] = useState<
+    Record<string, { purchase: string; selling: string }>
+  >({});
+  const [rateSavedId, setRateSavedId] = useState<string | null>(null);
+  const [rateError, setRateError] = useState<string | null>(null);
+
+  const canManageRates = hasCrusherPermission(
+    user.permissions,
+    "materials",
+    "manage"
+  );
 
   const applyPreset = (preset: "TODAY" | "WEEK" | "MONTH" | "ALL") => {
     setDatePreset(preset);
@@ -170,6 +197,74 @@ function DashboardInner({ user }: { user: CrusherMeUser }) {
   const dueCustomers = (ledgerQ.data?.ledgers ?? [])
     .filter((l) => Number(l.outstandingBalance) > 0)
     .sort((a, b) => Number(b.outstandingBalance) - Number(a.outstandingBalance));
+
+  const materialsQ = useQuery({
+    queryKey: ["crusher-master", "materials"],
+    queryFn: () =>
+      apiFetch<DashboardMaterialRow[]>("/api/v1/crusher-master/materials"),
+  });
+
+  const saveMaterialRateMut = useMutation({
+    mutationFn: ({
+      id,
+      defaultPurchaseRate,
+      defaultSellingRate,
+    }: {
+      id: string;
+      defaultPurchaseRate: string;
+      defaultSellingRate: string;
+    }) =>
+      apiFetch(`/api/v1/crusher-master/materials/${id}`, {
+        method: "PATCH",
+        body: JSON.stringify({
+          defaultPurchaseRate: defaultPurchaseRate || "0",
+          defaultSellingRate: defaultSellingRate || "0",
+          ...(Number(defaultSellingRate) > 0 ? { canSell: true } : {}),
+        }),
+      }),
+    onSuccess: (_data, vars) => {
+      setRateError(null);
+      setRateSavedId(vars.id);
+      setRateDrafts((prev) => {
+        const next = { ...prev };
+        delete next[vars.id];
+        return next;
+      });
+      queryClient.invalidateQueries({ queryKey: ["crusher-master"] });
+      queryClient.invalidateQueries({ queryKey: ["crusher-materials-list"] });
+      setTimeout(() => setRateSavedId((cur) => (cur === vars.id ? null : cur)), 2000);
+    },
+    onError: (err) => {
+      setRateError(
+        err instanceof Error ? err.message : "Failed to update material rate"
+      );
+    },
+  });
+
+  const sortedRateMaterials = useMemo(() => {
+    const q = rateSearch.trim().toLowerCase();
+    return (materialsQ.data ?? [])
+      .filter((m) => {
+        if (!q) return true;
+        return (
+          m.name.toLowerCase().includes(q) || m.code.toLowerCase().includes(q)
+        );
+      })
+      .sort((a, b) => {
+        const aUnrated = Number(a.defaultSellingRate || 0) <= 0 ? 0 : 1;
+        const bUnrated = Number(b.defaultSellingRate || 0) <= 0 ? 0 : 1;
+        if (aUnrated !== bUnrated) return aUnrated - bUnrated;
+        return a.name.localeCompare(b.name);
+      });
+  }, [materialsQ.data, rateSearch]);
+
+  const unratedMaterialsCount = useMemo(
+    () =>
+      (materialsQ.data ?? []).filter(
+        (m) => Number(m.defaultSellingRate || 0) <= 0
+      ).length,
+    [materialsQ.data]
+  );
 
   const f = dashQ.data?.financial;
   const o = dashQ.data?.operational;
@@ -487,34 +582,71 @@ function DashboardInner({ user }: { user: CrusherMeUser }) {
           </Link>
         </div>
 
-        <Link
-          href="/crusher/fuel?action=ticket"
-          className="group flex flex-wrap items-center justify-between gap-3 rounded-2xl border-2 border-[#F58E26] bg-gradient-to-r from-[#091D2E] via-[#0B324B] to-[#0F7097] p-4 text-white shadow-sm transition hover:shadow-md"
-        >
-          <div className="flex items-center gap-3.5">
-            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#F58E26] text-white shadow-xs">
-              <Fuel className="h-5 w-5" />
-            </div>
-            <div>
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="text-base font-extrabold">
-                  Fuel Tanks &amp; Vehicle Tickets
-                </span>
-                <span className="rounded-full bg-white/15 px-2.5 py-0.5 font-mono text-[11px] font-bold text-[#FFD09B]">
-                  Stock: {o?.availableDieselL ?? "0"} L
-                </span>
+        <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
+          <Link
+            href="/crusher/fuel?action=ticket"
+            className="group flex flex-wrap items-center justify-between gap-3 rounded-2xl border-2 border-[#F58E26] bg-gradient-to-r from-[#091D2E] via-[#0B324B] to-[#0F7097] p-4 text-white shadow-sm transition hover:shadow-md"
+          >
+            <div className="flex items-center gap-3.5">
+              <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#F58E26] text-white shadow-xs">
+                <Fuel className="h-5 w-5" />
               </div>
-              <p className="mt-0.5 text-xs text-sky-100">
-                Update Diesel / Petrol tank stock, generate Vehicle Fuel Tickets
-                (auto-deducts tank) &amp; view per-vehicle fuel log
-              </p>
+              <div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-base font-extrabold">
+                    Fuel Tanks &amp; Vehicle Tickets
+                  </span>
+                  <span className="rounded-full bg-white/15 px-2.5 py-0.5 font-mono text-[11px] font-bold text-[#FFD09B]">
+                    Stock: {o?.availableDieselL ?? "0"} L
+                  </span>
+                </div>
+                <p className="mt-0.5 text-xs text-sky-100">
+                  Update Diesel / Petrol tank stock, generate Vehicle Fuel Tickets
+                  &amp; view per-vehicle fuel log
+                </p>
+              </div>
             </div>
-          </div>
-          <span className="inline-flex items-center gap-1.5 rounded-xl bg-[#F58E26] px-4 py-2 text-xs font-extrabold text-white shadow-xs transition group-hover:bg-[#e07d1b]">
-            Open Fuel Tickets
-            <ArrowRight className="h-4 w-4 transition group-hover:translate-x-0.5" />
-          </span>
-        </Link>
+            <span className="inline-flex items-center gap-1.5 rounded-xl bg-[#F58E26] px-4 py-2 text-xs font-extrabold text-white shadow-xs transition group-hover:bg-[#e07d1b]">
+              Open Fuel Tickets
+              <ArrowRight className="h-4 w-4 transition group-hover:translate-x-0.5" />
+            </span>
+          </Link>
+
+          <a
+            href="#material-rates"
+            className="group flex flex-wrap items-center justify-between gap-3 rounded-2xl border-2 border-[#0F7097] bg-white p-4 shadow-xs transition hover:border-[#F58E26] hover:bg-[#FFF9F2]"
+          >
+            <div className="flex items-center gap-3.5">
+              <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#0F7097] text-white shadow-xs">
+                <IndianRupee className="h-5 w-5" />
+              </div>
+              <div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-base font-extrabold text-slate-900">
+                    Update Material Rates
+                  </span>
+                  {unratedMaterialsCount > 0 ? (
+                    <span className="rounded-full bg-[#F58E26] px-2.5 py-0.5 text-[11px] font-bold text-white">
+                      {unratedMaterialsCount} Needs Rate
+                    </span>
+                  ) : (
+                    <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 text-[11px] font-bold text-emerald-800">
+                      All Rated ({materialsQ.data?.length ?? 0})
+                    </span>
+                  )}
+                </div>
+                <p className="mt-0.5 text-xs text-slate-600">
+                  Define buying &amp; selling rates for all bought, sourced &amp;
+                  produced materials — auto-calculates Sale Slip amounts
+                </p>
+              </div>
+            </div>
+            <span className="inline-flex items-center gap-1.5 rounded-xl bg-[#091D2E] px-4 py-2 text-xs font-extrabold text-[#F58E26] transition group-hover:bg-[#0F7097] group-hover:text-white">
+              Set Rates
+              <ArrowRight className="h-4 w-4 transition group-hover:translate-x-0.5" />
+            </span>
+          </a>
+        </div>
 
         <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-6">
           {[
@@ -747,6 +879,194 @@ function DashboardInner({ user }: { user: CrusherMeUser }) {
           </Link>
         </div>
       </div>
+      {/* Material Rates Manager (All Bought, Sourced & Produced Materials) */}
+      <div
+        id="material-rates"
+        className="rounded-2xl border-2 border-[#0F7097]/30 bg-white p-5 shadow-xs space-y-3"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="text-sm font-bold text-slate-900">
+              Material Rates (Bought, Sourced &amp; Produced Materials)
+            </h2>
+            <p className="text-xs text-slate-500">
+              Every material entered in Purchases, Own Source, or Crusher
+              Production appears here automatically. Set Selling Rate to
+              auto-calculate amounts in the Sale Slip.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              type="text"
+              value={rateSearch}
+              onChange={(e) => setRateSearch(e.target.value)}
+              placeholder="Search material..."
+              className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs"
+            />
+            <Link
+              href="/crusher/materials"
+              className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-[#0F7097] hover:bg-slate-50"
+            >
+              Full Material Master →
+            </Link>
+          </div>
+        </div>
+
+        {rateError && (
+          <div className="rounded-lg bg-rose-50 px-3 py-2 text-xs text-rose-700">
+            {rateError}
+          </div>
+        )}
+
+        <div className="overflow-x-auto rounded-xl border border-slate-200">
+          <table className="w-full text-left text-xs">
+            <thead className="border-b border-slate-200 bg-slate-50 text-[11px] font-bold uppercase text-slate-600">
+              <tr>
+                <th className="px-3 py-2">Material Name</th>
+                <th className="px-3 py-2">Category</th>
+                <th className="px-3 py-2">Purchase Rate (₹ / Unit)</th>
+                <th className="px-3 py-2">Selling Rate (₹ / Unit)</th>
+                <th className="px-3 py-2 text-right">Action</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {sortedRateMaterials.length === 0 ? (
+                <tr>
+                  <td
+                    colSpan={5}
+                    className="px-3 py-4 text-center text-slate-500"
+                  >
+                    No materials found.
+                  </td>
+                </tr>
+              ) : (
+                sortedRateMaterials.map((m) => {
+                  const draft = rateDrafts[m.id];
+                  const buyVal = draft ? draft.purchase : m.defaultPurchaseRate;
+                  const sellVal = draft ? draft.selling : m.defaultSellingRate;
+                  const isUnrated = Number(sellVal || 0) <= 0;
+                  const isDirty = Boolean(draft);
+                  const justSaved = rateSavedId === m.id;
+                  return (
+                    <tr
+                      key={m.id}
+                      className={isUnrated ? "bg-amber-50/40" : "hover:bg-slate-50/60"}
+                    >
+                      <td className="px-3 py-2">
+                        <span className="font-bold text-slate-900">
+                          {m.name}
+                        </span>
+                        <span className="ml-1.5 font-mono text-[11px] text-slate-400">
+                          ({m.unit.code})
+                        </span>
+                      </td>
+                      <td className="px-3 py-2">
+                        <span
+                          className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                            m.classification === "FINISHED_GOOD"
+                              ? "bg-sky-100 text-sky-800"
+                              : "bg-amber-100 text-amber-800"
+                          }`}
+                        >
+                          {m.classification === "FINISHED_GOOD"
+                            ? "Crusher Output"
+                            : "Bought / Raw"}
+                        </span>
+                      </td>
+                      <td className="px-3 py-2">
+                        <input
+                          type="number"
+                          step="0.01"
+                          min="0"
+                          disabled={!canManageRates}
+                          value={buyVal}
+                          onChange={(e) =>
+                            setRateDrafts((prev) => ({
+                              ...prev,
+                              [m.id]: {
+                                purchase: e.target.value,
+                                selling: prev[m.id]?.selling ?? m.defaultSellingRate,
+                              },
+                            }))
+                          }
+                          className="w-28 rounded-lg border border-slate-300 bg-white px-2.5 py-1 font-mono text-xs disabled:bg-slate-100"
+                        />
+                      </td>
+                      <td className="px-3 py-2">
+                        <div className="flex items-center gap-1.5">
+                          <input
+                            type="number"
+                            step="0.01"
+                            min="0"
+                            disabled={!canManageRates}
+                            value={sellVal}
+                            onChange={(e) =>
+                              setRateDrafts((prev) => ({
+                                ...prev,
+                                [m.id]: {
+                                  purchase:
+                                    prev[m.id]?.purchase ?? m.defaultPurchaseRate,
+                                  selling: e.target.value,
+                                },
+                              }))
+                            }
+                            className={`w-28 rounded-lg border bg-white px-2.5 py-1 font-mono text-xs font-bold disabled:bg-slate-100 ${
+                              isUnrated
+                                ? "border-[#F58E26] text-[#B8590B]"
+                                : "border-slate-300 text-slate-900"
+                            }`}
+                          />
+                          {isUnrated && (
+                            <span className="text-[10px] font-semibold text-[#B8590B]">
+                              Set rate
+                            </span>
+                          )}
+                        </div>
+                      </td>
+                      <td className="px-3 py-2 text-right">
+                        {canManageRates ? (
+                          <button
+                            type="button"
+                            disabled={saveMaterialRateMut.isPending}
+                            onClick={() =>
+                              saveMaterialRateMut.mutate({
+                                id: m.id,
+                                defaultPurchaseRate: buyVal,
+                                defaultSellingRate: sellVal,
+                              })
+                            }
+                            className={`inline-flex items-center gap-1 rounded-lg px-3 py-1 text-[11px] font-bold transition ${
+                              justSaved
+                                ? "bg-emerald-600 text-white"
+                                : isDirty
+                                  ? "bg-[#F58E26] text-white hover:bg-[#e07d1b]"
+                                  : "bg-[#091D2E] text-white hover:bg-[#0F7097]"
+                            }`}
+                          >
+                            {justSaved ? (
+                              <>
+                                <Check className="h-3 w-3" />
+                                Saved
+                              </>
+                            ) : (
+                              "Save Rate"
+                            )}
+                          </button>
+                        ) : (
+                          <span className="text-[11px] text-slate-400">
+                            View only
+                          </span>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
       {/* 4.4 Live Sub-Department Activity Feed */}
       <div className="rounded-xl border border-slate-200 bg-white p-4">
         <div className="mb-3 flex items-center justify-between">

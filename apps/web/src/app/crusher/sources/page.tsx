@@ -7,6 +7,7 @@ import {
   CrusherShell,
   hasCrusherPermission,
 } from "@/components/crusher/CrusherShell";
+import { MaterialAutocompleteInput } from "@/components/crusher/MaterialAutocompleteInput";
 import { apiFetch } from "@/lib/api";
 
 interface SourceRow {
@@ -78,6 +79,8 @@ function SourcesContent({
   const [isNewMode, setIsNewMode] = useState(false);
   const [newName, setNewName] = useState("");
   const [materialId, setMaterialId] = useState("");
+  const [materialName, setMaterialName] = useState("");
+  const [unitCode, setUnitCode] = useState("MT");
   const [location, setLocation] = useState<string | null>(null);
   const [ownershipType, setOwnershipType] = useState("OWNED");
   const [quantitySourced, setQuantitySourced] = useState("");
@@ -135,9 +138,18 @@ function SourcesContent({
 
   const effectiveMaterial = useMemo(
     () =>
-      productOptions.find((m) => m.id === materialId) ?? productOptions[0],
-    [productOptions, materialId]
+      (materialId
+        ? productOptions.find((m) => m.id === materialId)
+        : undefined) ??
+      (materialName.trim()
+        ? productOptions.find(
+            (m) => m.name.toLowerCase() === materialName.trim().toLowerCase()
+          )
+        : undefined),
+    [productOptions, materialId, materialName]
   );
+
+  const activeUnitCode = effectiveMaterial?.unit.code || unitCode || "MT";
 
   const displayLocation =
     location !== null ? location : effectiveSource?.location ?? "";
@@ -169,18 +181,37 @@ function SourcesContent({
       if (found?.ownershipType) setOwnershipType(found.ownershipType);
       if (found?.materials?.[0]?.material.id) {
         setMaterialId(found.materials[0].material.id);
+        setMaterialName(found.materials[0].material.name);
+        setUnitCode(found.materials[0].material.unit.code);
       }
     }
   };
 
   const saveSourcing = useMutation({
     mutationFn: async () => {
-      const mat = effectiveMaterial;
-      if (!mat) throw new Error("Please select a product sourced.");
+      const cleanMatName = (effectiveMaterial?.name ?? materialName).trim();
+      if (!effectiveMaterial && !cleanMatName) {
+        throw new Error("Please enter a product sourced.");
+      }
 
       const qty = Number(quantitySourced);
       if (!Number.isFinite(qty) || qty <= 0) {
         throw new Error("Please enter a valid quantity sourced (> 0).");
+      }
+
+      let mat = effectiveMaterial;
+      if (!mat) {
+        mat = await apiFetch<MaterialRow>(
+          "/api/v1/crusher-master/materials/resolve",
+          {
+            method: "POST",
+            body: JSON.stringify({
+              name: cleanMatName,
+              unitCode: activeUnitCode,
+              classification: "RAW_MATERIAL",
+            }),
+          }
+        );
       }
 
       const targetWh =
@@ -294,10 +325,15 @@ function SourcesContent({
       setQuantitySourced("");
       setIsNewMode(false);
       setNewName("");
+      setMaterialId("");
+      setMaterialName("");
+      setUnitCode("MT");
       setLocation(null);
       queryClient.invalidateQueries({ queryKey: ["crusher-master"] });
+      queryClient.invalidateQueries({ queryKey: ["crusher-materials-list"] });
       queryClient.invalidateQueries({ queryKey: ["sourcing"] });
       queryClient.invalidateQueries({ queryKey: ["inventory"] });
+      queryClient.invalidateQueries({ queryKey: ["crusher-dashboard"] });
     },
     onError: (err) => {
       setSuccessMsg(null);
@@ -434,24 +470,37 @@ function SourcesContent({
               )}
             </label>
 
-            {/* 2. Product Sourced */}
-            <label className="block space-y-1.5">
-              <span className="text-xs font-semibold text-slate-700">
-                Product Sourced *
+            {/* 2. Product Sourced (Type Manually) */}
+            <div className="space-y-1.5">
+              <span className="block text-xs font-semibold text-slate-700">
+                Product Sourced * (Type Manually)
               </span>
-              <select
-                required
-                value={effectiveMaterial?.id ?? ""}
-                onChange={(e) => setMaterialId(e.target.value)}
-                className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-xs"
-              >
-                {productOptions.map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {m.name} ({m.unit.code})
-                  </option>
-                ))}
-              </select>
-            </label>
+              <div className="flex items-start gap-2">
+                <MaterialAutocompleteInput
+                  materials={productOptions}
+                  selectedMaterialId={materialId}
+                  value={materialName}
+                  placeholder="Type e.g. River Sand, Soling, Boulder..."
+                  onChange={({ materialId: nextId, materialName: nextName, material }) => {
+                    setMaterialId(nextId);
+                    setMaterialName(nextName);
+                    if (material?.unit?.code) setUnitCode(material.unit.code);
+                  }}
+                />
+                <select
+                  value={activeUnitCode}
+                  disabled={Boolean(effectiveMaterial)}
+                  onChange={(e) => setUnitCode(e.target.value)}
+                  className="w-20 shrink-0 rounded-xl border border-slate-300 bg-white px-2 py-2.5 text-xs font-semibold disabled:bg-slate-50 disabled:text-slate-600"
+                  title="Unit"
+                >
+                  <option value="MT">MT</option>
+                  <option value="CFT">CFT</option>
+                  <option value="TON">TON</option>
+                  <option value="CUM">CUM</option>
+                </select>
+              </div>
+            </div>
 
             {/* 3. Location */}
             <label className="block space-y-1.5">
@@ -487,14 +536,14 @@ function SourcesContent({
             {/* 5. Quantity Sourced */}
             <label className="block space-y-1.5">
               <span className="text-xs font-semibold text-slate-700">
-                Quantity Sourced ({effectiveMaterial?.unit.code ?? "MT"}) *
+                Quantity Sourced ({activeUnitCode}) *
               </span>
               <input
                 type="number"
                 step="0.01"
                 min="0.01"
                 required
-                placeholder={`Enter quantity in ${effectiveMaterial?.unit.code ?? "MT"}`}
+                placeholder={`Enter quantity in ${activeUnitCode}`}
                 value={quantitySourced}
                 onChange={(e) => setQuantitySourced(e.target.value)}
                 className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-xs"

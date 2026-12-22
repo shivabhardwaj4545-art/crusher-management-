@@ -17,6 +17,7 @@ import {
   CrusherShell,
   hasCrusherPermission,
 } from "@/components/crusher/CrusherShell";
+import { MaterialAutocompleteInput } from "@/components/crusher/MaterialAutocompleteInput";
 import { apiFetch } from "@/lib/api";
 
 interface ProductionBatchLineInput {
@@ -160,12 +161,12 @@ function ProductionContent({
   const [dailyNote, setDailyNote] = useState("");
   const [postImmediately, setPostImmediately] = useState(true);
 
-  const [inputs, setInputs] = useState<Array<{ materialId: string; qty: string }>>([
-    { materialId: "", qty: "" },
-  ]);
-  const [outputs, setOutputs] = useState<Array<{ materialId: string; qty: string }>>([
-    { materialId: "", qty: "" },
-  ]);
+  const [inputs, setInputs] = useState<
+    Array<{ materialId: string; materialName: string; unitCode: string; qty: string }>
+  >([{ materialId: "", materialName: "", unitCode: "MT", qty: "" }]);
+  const [outputs, setOutputs] = useState<
+    Array<{ materialId: string; materialName: string; unitCode: string; qty: string }>
+  >([{ materialId: "", materialName: "", unitCode: "CFT", qty: "" }]);
 
   const prodQ = useQuery({
     queryKey: ["crusher-production"],
@@ -287,36 +288,60 @@ function ProductionContent({
       }
 
       const preparedInputs = inputs.map((row) => {
+        const cleanName = row.materialName.trim();
         const mat =
-          rawMaterials.find((m) => m.id === row.materialId) ?? rawMaterials[0];
-        if (!mat) throw new Error("Please select a raw material.");
+          (row.materialId
+            ? rawMaterials.find((m) => m.id === row.materialId)
+            : undefined) ??
+          (cleanName
+            ? rawMaterials.find(
+                (m) => m.name.toLowerCase() === cleanName.toLowerCase()
+              )
+            : undefined);
+        if (!mat && !cleanName) {
+          throw new Error("Please enter or select a raw material used.");
+        }
         const q = Number(row.qty);
         if (!Number.isFinite(q) || q <= 0) {
-          throw new Error(`Enter a valid quantity used for ${mat.name}.`);
+          throw new Error(
+            `Enter a valid quantity used for ${mat?.name ?? cleanName}.`
+          );
         }
         return {
           warehouseId: rawYard.id,
-          materialId: mat.id,
-          unitCode: mat.unit.code,
+          ...(mat ? { materialId: mat.id } : { materialName: cleanName }),
+          unitCode: mat?.unit.code || row.unitCode || "MT",
           quantityConsumed: String(q),
-          ...(mat.defaultPurchaseRate ? { unitCost: mat.defaultPurchaseRate } : {}),
+          ...(mat?.defaultPurchaseRate ? { unitCost: mat.defaultPurchaseRate } : {}),
         };
       });
 
       const preparedOutputs = outputs.map((row) => {
+        const cleanName = row.materialName.trim();
         const mat =
-          fgMaterials.find((m) => m.id === row.materialId) ?? fgMaterials[0];
-        if (!mat) throw new Error("Please select a finished aggregate/product.");
+          (row.materialId
+            ? fgMaterials.find((m) => m.id === row.materialId)
+            : undefined) ??
+          (cleanName
+            ? fgMaterials.find(
+                (m) => m.name.toLowerCase() === cleanName.toLowerCase()
+              )
+            : undefined);
+        if (!mat && !cleanName) {
+          throw new Error("Please enter or select an output aggregate/product.");
+        }
         const q = Number(row.qty);
         if (!Number.isFinite(q) || q <= 0) {
-          throw new Error(`Enter a valid quantity produced for ${mat.name}.`);
+          throw new Error(
+            `Enter a valid quantity produced for ${mat?.name ?? cleanName}.`
+          );
         }
         return {
           warehouseId: fgYard.id,
-          materialId: mat.id,
-          unitCode: mat.unit.code,
+          ...(mat ? { materialId: mat.id } : { materialName: cleanName }),
+          unitCode: mat?.unit.code || row.unitCode || "CFT",
           quantityProduced: String(q),
-          isByProduct: /dust/i.test(mat.name),
+          isByProduct: /dust/i.test(mat?.name ?? cleanName),
         };
       });
 
@@ -386,10 +411,13 @@ function ProductionContent({
       setLabourCount("");
       setDieselUsed("");
       setDailyNote("");
-      setInputs([{ materialId: "", qty: "" }]);
-      setOutputs([{ materialId: "", qty: "" }]);
+      setInputs([{ materialId: "", materialName: "", unitCode: "MT", qty: "" }]);
+      setOutputs([{ materialId: "", materialName: "", unitCode: "CFT", qty: "" }]);
       qc.invalidateQueries({ queryKey: ["crusher-production"] });
       qc.invalidateQueries({ queryKey: ["crusher-inv"] });
+      qc.invalidateQueries({ queryKey: ["crusher-master"] });
+      qc.invalidateQueries({ queryKey: ["crusher-materials-list"] });
+      qc.invalidateQueries({ queryKey: ["crusher-dashboard"] });
       qc.invalidateQueries({ queryKey: ["fuel"] });
       qc.invalidateQueries({ queryKey: ["crusher-fleet"] });
       qc.invalidateQueries({ queryKey: ["crusher-executive-dash"] });
@@ -626,7 +654,12 @@ function ProductionContent({
                 </div>
                 <button
                   type="button"
-                  onClick={() => setInputs([...inputs, { materialId: "", qty: "" }])}
+                  onClick={() =>
+                    setInputs([
+                      ...inputs,
+                      { materialId: "", materialName: "", unitCode: "MT", qty: "" },
+                    ])
+                  }
                   className="inline-flex items-center gap-1 rounded-lg border border-amber-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-amber-800 hover:bg-amber-50"
                 >
                   <Plus className="h-3 w-3" />
@@ -636,39 +669,59 @@ function ProductionContent({
 
               <div className="space-y-2.5">
                 {inputs.map((inp, idx) => {
-                  const selectedMat =
-                    rawMaterials.find((m) => m.id === inp.materialId) ??
-                    rawMaterials[0];
+                  const selectedMat = inp.materialId
+                    ? rawMaterials.find((m) => m.id === inp.materialId)
+                    : undefined;
+                  const unitLabel = selectedMat?.unit.code || inp.unitCode || "MT";
                   return (
-                    <div key={idx} className="flex items-center gap-2">
+                    <div key={idx} className="flex items-start gap-2">
+                      <div className="flex-1">
+                        <MaterialAutocompleteInput
+                          materials={rawMaterials}
+                          selectedMaterialId={inp.materialId}
+                          value={inp.materialName}
+                          placeholder="Type raw material (e.g. Soling, Boulder)..."
+                          className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs"
+                          onChange={({ materialId: nextId, materialName: nextName, material }) => {
+                            const next = [...inputs];
+                            next[idx] = {
+                              ...next[idx],
+                              materialId: nextId,
+                              materialName: nextName,
+                              ...(material?.unit?.code ? { unitCode: material.unit.code } : {}),
+                            };
+                            setInputs(next);
+                          }}
+                        />
+                      </div>
                       <select
-                        value={selectedMat?.id ?? ""}
+                        value={unitLabel}
+                        disabled={Boolean(selectedMat)}
                         onChange={(e) => {
                           const next = [...inputs];
-                          next[idx].materialId = e.target.value;
+                          next[idx].unitCode = e.target.value;
                           setInputs(next);
                         }}
-                        className="flex-1 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs"
+                        className="w-16 shrink-0 rounded-xl border border-slate-300 bg-white px-2 py-2 text-xs font-semibold disabled:bg-slate-100"
                       >
-                        {rawMaterials.map((m) => (
-                          <option key={m.id} value={m.id}>
-                            {m.name} ({m.unit.code})
-                          </option>
-                        ))}
+                        <option value="MT">MT</option>
+                        <option value="CFT">CFT</option>
+                        <option value="TON">TON</option>
+                        <option value="CUM">CUM</option>
                       </select>
                       <input
                         type="number"
                         step="0.01"
                         min="0.01"
                         required
-                        placeholder={`Qty (${selectedMat?.unit.code ?? "MT"})`}
+                        placeholder={`Qty (${unitLabel})`}
                         value={inp.qty}
                         onChange={(e) => {
                           const next = [...inputs];
                           next[idx].qty = e.target.value;
                           setInputs(next);
                         }}
-                        className="w-32 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs"
+                        className="w-28 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs"
                       />
                       {inputs.length > 1 && (
                         <button
@@ -702,7 +755,10 @@ function ProductionContent({
                 <button
                   type="button"
                   onClick={() =>
-                    setOutputs([...outputs, { materialId: "", qty: "" }])
+                    setOutputs([
+                      ...outputs,
+                      { materialId: "", materialName: "", unitCode: "CFT", qty: "" },
+                    ])
                   }
                   className="inline-flex items-center gap-1 rounded-lg border border-emerald-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-50"
                 >
@@ -713,39 +769,59 @@ function ProductionContent({
 
               <div className="space-y-2.5">
                 {outputs.map((out, idx) => {
-                  const selectedMat =
-                    fgMaterials.find((m) => m.id === out.materialId) ??
-                    fgMaterials[0];
+                  const selectedMat = out.materialId
+                    ? fgMaterials.find((m) => m.id === out.materialId)
+                    : undefined;
+                  const unitLabel = selectedMat?.unit.code || out.unitCode || "CFT";
                   return (
-                    <div key={idx} className="flex items-center gap-2">
+                    <div key={idx} className="flex items-start gap-2">
+                      <div className="flex-1">
+                        <MaterialAutocompleteInput
+                          materials={fgMaterials}
+                          selectedMaterialId={out.materialId}
+                          value={out.materialName}
+                          placeholder="Type aggregate (e.g. 6mm, 10mm, Dust)..."
+                          className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs"
+                          onChange={({ materialId: nextId, materialName: nextName, material }) => {
+                            const next = [...outputs];
+                            next[idx] = {
+                              ...next[idx],
+                              materialId: nextId,
+                              materialName: nextName,
+                              ...(material?.unit?.code ? { unitCode: material.unit.code } : {}),
+                            };
+                            setOutputs(next);
+                          }}
+                        />
+                      </div>
                       <select
-                        value={selectedMat?.id ?? ""}
+                        value={unitLabel}
+                        disabled={Boolean(selectedMat)}
                         onChange={(e) => {
                           const next = [...outputs];
-                          next[idx].materialId = e.target.value;
+                          next[idx].unitCode = e.target.value;
                           setOutputs(next);
                         }}
-                        className="flex-1 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs"
+                        className="w-16 shrink-0 rounded-xl border border-slate-300 bg-white px-2 py-2 text-xs font-semibold disabled:bg-slate-100"
                       >
-                        {fgMaterials.map((m) => (
-                          <option key={m.id} value={m.id}>
-                            {m.name} ({m.unit.code})
-                          </option>
-                        ))}
+                        <option value="CFT">CFT</option>
+                        <option value="MT">MT</option>
+                        <option value="TON">TON</option>
+                        <option value="CUM">CUM</option>
                       </select>
                       <input
                         type="number"
                         step="0.01"
                         min="0.01"
                         required
-                        placeholder={`Qty (${selectedMat?.unit.code ?? "MT"})`}
+                        placeholder={`Qty (${unitLabel})`}
                         value={out.qty}
                         onChange={(e) => {
                           const next = [...outputs];
                           next[idx].qty = e.target.value;
                           setOutputs(next);
                         }}
-                        className="w-32 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs"
+                        className="w-28 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs"
                       />
                       {outputs.length > 1 && (
                         <button
