@@ -215,7 +215,7 @@ export class InventoryService {
   listMaterials(organizationId: string) {
     return this.prisma.runInTenantTransaction(organizationId, (tx) =>
       tx.material.findMany({
-        where: { organizationId },
+        where: { organizationId, isActive: true },
         include: { unit: { select: { code: true } } },
         orderBy: { code: "asc" },
       })

@@ -44,9 +44,10 @@ export class ProductionService {
           where: {
             organizationId,
             ...(warehouseId ? { warehouseId } : {}),
-            ...(classification
-              ? { material: { classification } }
-              : {}),
+            material: {
+              isActive: true,
+              ...(classification ? { classification } : {}),
+            },
           },
           include: {
             warehouse: { select: { id: true, code: true, name: true, warehouseType: true } },

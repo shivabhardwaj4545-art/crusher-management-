@@ -257,22 +257,22 @@ async function main() {
     }
 
     // 4. Units, Crusher Plant, Warehouses, Categories & Materials
-    const cmUnit = await tx.unitOfMeasure.upsert({
+    await tx.unitOfMeasure.upsert({
       where: { organizationId_code: { organizationId: org.id, code: "CM" } },
       update: { name: "Cubic Meter (m³)" },
       create: { organizationId: org.id, code: "CM", name: "Cubic Meter (m³)" },
     });
-    const mtUnit = await tx.unitOfMeasure.upsert({
+    await tx.unitOfMeasure.upsert({
       where: { organizationId_code: { organizationId: org.id, code: "MT" } },
       update: {},
       create: { organizationId: org.id, code: "MT", name: "Metric Tonne" },
     });
-    const kgUnit = await tx.unitOfMeasure.upsert({
+    await tx.unitOfMeasure.upsert({
       where: { organizationId_code: { organizationId: org.id, code: "KG" } },
       update: {},
       create: { organizationId: org.id, code: "KG", name: "Kilogram" },
     });
-    const ltrUnit = await tx.unitOfMeasure.upsert({
+    await tx.unitOfMeasure.upsert({
       where: { organizationId_code: { organizationId: org.id, code: "LTR" } },
       update: {},
       create: { organizationId: org.id, code: "LTR", name: "Litre" },
@@ -331,291 +331,31 @@ async function main() {
       },
     });
 
-    const catRaw = await tx.materialCategory.upsert({
+    await tx.materialCategory.upsert({
       where: { organizationId_code: { organizationId: org.id, code: "RAW_STONE" } },
       update: {},
       create: { organizationId: org.id, code: "RAW_STONE", name: "Raw Stone & Gravel" },
     });
-    const catAgg = await tx.materialCategory.upsert({
+    await tx.materialCategory.upsert({
       where: { organizationId_code: { organizationId: org.id, code: "AGGREGATES" } },
       update: {},
       create: { organizationId: org.id, code: "AGGREGATES", name: "Crushed Aggregates & Gitty" },
     });
-    const catSand = await tx.materialCategory.upsert({
+    await tx.materialCategory.upsert({
       where: { organizationId_code: { organizationId: org.id, code: "SAND_DUST" } },
       update: {},
       create: { organizationId: org.id, code: "SAND_DUST", name: "Sand & Crusher Dust" },
     });
-    const catFuel = await tx.materialCategory.upsert({
+    await tx.materialCategory.upsert({
       where: { organizationId_code: { organizationId: org.id, code: "FUEL" } },
       update: {},
       create: { organizationId: org.id, code: "FUEL", name: "Fuel & Lubricants" },
     });
 
-    const matAgg20 = await tx.material.upsert({
-      where: { organizationId_code: { organizationId: org.id, code: "AGG-20MM" } },
-      update: {
-        categoryId: catAgg.id,
-        classification: "FINISHED_GOOD",
-        canPurchase: false,
-        canSell: true,
-        canProduceInProd: true,
-        defaultSellingRate: new Prisma.Decimal("780.00"),
-      },
-      create: {
-        organizationId: org.id,
-        unitId: mtUnit.id,
-        categoryId: catAgg.id,
-        code: "AGG-20MM",
-        name: "Aggregate – 20mm [DEMO]",
-        classification: "FINISHED_GOOD",
-        canPurchase: false,
-        canSell: true,
-        canProduceInProd: true,
-        defaultSellingRate: new Prisma.Decimal("780.00"),
-        reorderLevel: new Prisma.Decimal("150"),
-      },
-    });
-
-    const crusherMaterialsSeed = [
-      {
-        code: "SAND-GRAVEL",
-        name: "Sand Gravel [DEMO]",
-        localName: "Baalu Bajri",
-        unitId: mtUnit.id,
-        categoryId: catRaw.id,
-        classification: "RAW_MATERIAL",
-        canPurchase: true,
-        canSell: false,
-        canConsumeInProd: true,
-        canProduceInProd: false,
-        defaultPurchaseRate: "320.00",
-        defaultSellingRate: "0.00",
-        reorder: "250",
-      },
-      {
-        code: "RAW-STONE",
-        name: "Raw Stone [DEMO]",
-        localName: "Kachcha Patthar",
-        unitId: mtUnit.id,
-        categoryId: catRaw.id,
-        classification: "RAW_MATERIAL",
-        canPurchase: true,
-        canSell: false,
-        canConsumeInProd: true,
-        canProduceInProd: false,
-        defaultPurchaseRate: "290.00",
-        defaultSellingRate: "0.00",
-        reorder: "400",
-      },
-      {
-        code: "BOULDERS",
-        name: "Boulders [DEMO]",
-        localName: "Boulder",
-        unitId: mtUnit.id,
-        categoryId: catRaw.id,
-        classification: "RAW_MATERIAL",
-        canPurchase: true,
-        canSell: false,
-        canConsumeInProd: true,
-        canProduceInProd: false,
-        defaultPurchaseRate: "310.00",
-        defaultSellingRate: "0.00",
-        reorder: "300",
-      },
-      {
-        code: "SOLING",
-        name: "Soling [DEMO]",
-        localName: "Soling Stone",
-        unitId: mtUnit.id,
-        categoryId: catRaw.id,
-        classification: "RAW_MATERIAL",
-        canPurchase: true,
-        canSell: true,
-        canConsumeInProd: true,
-        canProduceInProd: false,
-        defaultPurchaseRate: "380.00",
-        defaultSellingRate: "540.00",
-        reorder: "200",
-      },
-      {
-        code: "FG-SAND",
-        name: "Sand [DEMO]",
-        localName: "Washed / Crushed Sand",
-        unitId: cmUnit.id,
-        categoryId: catSand.id,
-        classification: "FINISHED_GOOD",
-        canPurchase: false,
-        canSell: true,
-        canConsumeInProd: false,
-        canProduceInProd: true,
-        defaultPurchaseRate: "0.00",
-        defaultSellingRate: "48.00",
-        reorder: "2000",
-      },
-      {
-        code: "AGG-6MM",
-        name: "Aggregate – 6mm [DEMO]",
-        localName: "6mm Dana",
-        unitId: mtUnit.id,
-        categoryId: catAgg.id,
-        classification: "FINISHED_GOOD",
-        canPurchase: false,
-        canSell: true,
-        canConsumeInProd: false,
-        canProduceInProd: true,
-        defaultPurchaseRate: "0.00",
-        defaultSellingRate: "820.00",
-        reorder: "120",
-      },
-      {
-        code: "AGG-10MM",
-        name: "Aggregate – 10mm [DEMO]",
-        localName: "10mm Gitty",
-        unitId: mtUnit.id,
-        categoryId: catAgg.id,
-        classification: "FINISHED_GOOD",
-        canPurchase: false,
-        canSell: true,
-        canConsumeInProd: false,
-        canProduceInProd: true,
-        defaultPurchaseRate: "0.00",
-        defaultSellingRate: "800.00",
-        reorder: "150",
-      },
-      {
-        code: "AGG-30MM",
-        name: "Aggregate – 30mm [DEMO]",
-        localName: "30mm Gitty",
-        unitId: mtUnit.id,
-        categoryId: catAgg.id,
-        classification: "FINISHED_GOOD",
-        canPurchase: false,
-        canSell: true,
-        canConsumeInProd: false,
-        canProduceInProd: true,
-        defaultPurchaseRate: "0.00",
-        defaultSellingRate: "750.00",
-        reorder: "100",
-      },
-      {
-        code: "FG-MIX-GITTY",
-        name: "Mix Gitty [DEMO]",
-        localName: "GSB / Mix Gitty",
-        unitId: mtUnit.id,
-        categoryId: catAgg.id,
-        classification: "FINISHED_GOOD",
-        canPurchase: false,
-        canSell: true,
-        canConsumeInProd: false,
-        canProduceInProd: true,
-        defaultPurchaseRate: "0.00",
-        defaultSellingRate: "690.00",
-        reorder: "120",
-      },
-      {
-        code: "FG-DUST",
-        name: "Dust [DEMO]",
-        localName: "Crusher Dust",
-        unitId: mtUnit.id,
-        categoryId: catSand.id,
-        classification: "FINISHED_GOOD",
-        canPurchase: false,
-        canSell: true,
-        canConsumeInProd: false,
-        canProduceInProd: true,
-        defaultPurchaseRate: "0.00",
-        defaultSellingRate: "520.00",
-        reorder: "200",
-      },
-      {
-        code: "FG-6MM-GITTY",
-        name: "6mm Gitty [DEMO]",
-        localName: "6mm Chips (Separate SKU)",
-        unitId: mtUnit.id,
-        categoryId: catAgg.id,
-        classification: "FINISHED_GOOD",
-        canPurchase: false,
-        canSell: true,
-        canConsumeInProd: false,
-        canProduceInProd: true,
-        defaultPurchaseRate: "0.00",
-        defaultSellingRate: "840.00",
-        reorder: "100",
-      },
-      {
-        code: "FUEL-DIESEL",
-        name: "High Speed Diesel [DEMO]",
-        localName: "HSD Diesel",
-        unitId: ltrUnit.id,
-        categoryId: catFuel.id,
-        classification: "CONSUMABLE",
-        canPurchase: true,
-        canSell: false,
-        canConsumeInProd: true,
-        canProduceInProd: false,
-        defaultPurchaseRate: "91.50",
-        defaultSellingRate: "0.00",
-        reorder: "500",
-      },
-    ];
-
-    const seededMatByCode: Record<string, string> = {};
-    for (const m of crusherMaterialsSeed) {
-      const mat = await tx.material.upsert({
-        where: { organizationId_code: { organizationId: org.id, code: m.code } },
-        update: {
-          categoryId: m.categoryId,
-          localName: m.localName,
-          classification: m.classification,
-          canPurchase: m.canPurchase,
-          canSell: m.canSell,
-          canConsumeInProd: m.canConsumeInProd,
-          canProduceInProd: m.canProduceInProd,
-        },
-        create: {
-          organizationId: org.id,
-          unitId: m.unitId,
-          categoryId: m.categoryId,
-          code: m.code,
-          name: m.name,
-          localName: m.localName,
-          classification: m.classification,
-          canPurchase: m.canPurchase,
-          canSell: m.canSell,
-          canConsumeInProd: m.canConsumeInProd,
-          canProduceInProd: m.canProduceInProd,
-          defaultPurchaseRate: new Prisma.Decimal(m.defaultPurchaseRate),
-          defaultSellingRate: new Prisma.Decimal(m.defaultSellingRate),
-          reorderLevel: new Prisma.Decimal(m.reorder),
-        },
-      });
-      seededMatByCode[m.code] = mat.id;
-    }
-
-    // Verified unit conversion example (MT <-> KG only; never unverified volume-to-weight)
-    await tx.materialUnitConversion.upsert({
-      where: {
-        materialId_fromUnitId_toUnitId: {
-          materialId: matAgg20.id,
-          fromUnitId: mtUnit.id,
-          toUnitId: kgUnit.id,
-        },
-      },
-      update: {},
-      create: {
-        organizationId: org.id,
-        materialId: matAgg20.id,
-        fromUnitId: mtUnit.id,
-        toUnitId: kgUnit.id,
-        conversionFactor: new Prisma.Decimal("1000.000000"),
-        densityNote: "Exact SI mass conversion (1 MT = 1000 KG)",
-        isApproved: true,
-      },
-    });
+    // Materials are NOT predefined: operators add all crusher materials manually.
 
     // 4b. Own Material Sources (Section 6.4)
-    const srcOwn1 = await tx.materialSource.upsert({
+    await tx.materialSource.upsert({
       where: { organizationId_code: { organizationId: org.id, code: "SRC-OWN-01" } },
       update: {},
       create: {
@@ -634,7 +374,7 @@ async function main() {
         royaltyUnitCode: "MT",
       },
     });
-    const srcLease1 = await tx.materialSource.upsert({
+    await tx.materialSource.upsert({
       where: { organizationId_code: { organizationId: org.id, code: "SRC-LEASE-01" } },
       update: {},
       create: {
@@ -653,93 +393,6 @@ async function main() {
         permitValidUntil: new Date("2027-06-30"),
         royaltyRatePerUnit: new Prisma.Decimal("55.00"),
         royaltyUnitCode: "MT",
-      },
-    });
-
-    for (const link of [
-      { sourceId: srcOwn1.id, matCode: "RAW-STONE" },
-      { sourceId: srcOwn1.id, matCode: "BOULDERS" },
-      { sourceId: srcLease1.id, matCode: "SAND-GRAVEL" },
-      { sourceId: srcLease1.id, matCode: "SOLING" },
-    ]) {
-      const mId = seededMatByCode[link.matCode];
-      if (mId) {
-        await tx.materialSourceItem.upsert({
-          where: { sourceId_materialId: { sourceId: link.sourceId, materialId: mId } },
-          update: {},
-          create: {
-            organizationId: org.id,
-            sourceId: link.sourceId,
-            materialId: mId,
-          },
-        });
-      }
-    }
-
-    // Seed initial Raw Material stock at WH-CRUSH-RAW
-    if (seededMatByCode["RAW-STONE"]) {
-      await tx.inventoryBalance.upsert({
-        where: {
-          organizationId_warehouseId_materialId: {
-            organizationId: org.id,
-            warehouseId: whCrusherRaw.id,
-            materialId: seededMatByCode["RAW-STONE"],
-          },
-        },
-        update: {},
-        create: {
-          organizationId: org.id,
-          warehouseId: whCrusherRaw.id,
-          materialId: seededMatByCode["RAW-STONE"],
-          quantityOnHand: new Prisma.Decimal("1800.0000"),
-        },
-      });
-    }
-    if (seededMatByCode["SAND-GRAVEL"]) {
-      await tx.inventoryBalance.upsert({
-        where: {
-          organizationId_warehouseId_materialId: {
-            organizationId: org.id,
-            warehouseId: whCrusherRaw.id,
-            materialId: seededMatByCode["SAND-GRAVEL"],
-          },
-        },
-        update: {},
-        create: {
-          organizationId: org.id,
-          warehouseId: whCrusherRaw.id,
-          materialId: seededMatByCode["SAND-GRAVEL"],
-          quantityOnHand: new Prisma.Decimal("950.0000"),
-        },
-      });
-    }
-
-    await tx.material.upsert({
-      where: { organizationId_code: { organizationId: org.id, code: "SAND-M" } },
-      update: {},
-      create: {
-        organizationId: org.id,
-        unitId: mtUnit.id,
-        code: "SAND-M",
-        name: "Manufactured Sand (M-Sand) [DEMO]",
-        classification: "FINISHED_GOOD",
-        reorderLevel: new Prisma.Decimal("100"),
-      },
-    });
-    await tx.inventoryBalance.upsert({
-      where: {
-        organizationId_warehouseId_materialId: {
-          organizationId: org.id,
-          warehouseId: whCrusher.id,
-          materialId: matAgg20.id,
-        },
-      },
-      update: {},
-      create: {
-        organizationId: org.id,
-        warehouseId: whCrusher.id,
-        materialId: matAgg20.id,
-        quantityOnHand: new Prisma.Decimal("2840.0000"),
       },
     });
 
@@ -1133,36 +786,7 @@ async function main() {
       });
     }
 
-    if ((await tx.crusherDispatch.count({ where: { organizationId: org.id } })) === 0) {
-      const tk = await tx.weighbridgeTicket.create({
-        data: {
-          organizationId: org.id,
-          warehouseId: whCrusher.id,
-          materialId: matAgg20.id,
-          ticketNumber: "WB-26-001",
-          vehicleNumber: "KA01AK1024",
-          tareWeight: new Prisma.Decimal("11.2000"),
-          grossWeight: new Prisma.Decimal("31.8000"),
-          netWeight: new Prisma.Decimal("20.6000"),
-          status: "COMPLETED",
-          operatorId: ownerUser.id,
-          completedAt: new Date(),
-        },
-      });
-      await tx.crusherDispatch.create({
-        data: {
-          organizationId: org.id,
-          ticketId: tk.id,
-          warehouseId: whCrusher.id,
-          materialId: matAgg20.id,
-          customerName: "Metro Rail Infra Corp [DEMO]",
-          quantity: new Prisma.Decimal("20.6000"),
-          unitRate: new Prisma.Decimal("780.00"),
-          status: "POSTED",
-          createdById: ownerUser.id,
-        },
-      });
-    }
+    // Weighbridge & sourcing/production/order demo entries are omitted when no materials are pre-seeded.
 
     if ((await tx.approvalRequest.count({ where: { organizationId: org.id } })) === 0) {
       await tx.approvalRequest.create({
@@ -1208,182 +832,7 @@ async function main() {
       });
     }
 
-    // 9. Crusher Phase 2 Demo Sourcing, Trip, Purchase Invoice & Payment
-    if ((await tx.sourcingRecord.count({ where: { organizationId: org.id } })) === 0) {
-      const rawStoneId = seededMatByCode["RAW-STONE"];
-      const sandGravelId = seededMatByCode["SAND-GRAVEL"];
-      const todaySeed = new Date(new Date().toISOString().slice(0, 10));
-
-      const s1 = await tx.sourcingRecord.create({
-        data: {
-          organizationId: org.id,
-          crusherPlantId: crusherPlant.id,
-          referenceNo: "SRC-DEMO-001",
-          sourcingMode: "SUPPLIER_DELIVERY",
-          procurementType: "RAW_STONE",
-          supplierId: supQuarry.id,
-          warehouseId: whCrusherRaw.id,
-          status: "RECEIVED",
-          purchaseDate: todaySeed,
-          deliveryDate: todaySeed,
-          sourceLocation: "Chikkaballapur Quarry",
-          vehicleNumber: "KA40B2211",
-          driverName: "Manju [DEMO]",
-          transportCharges: new Prisma.Decimal("4500.00"),
-          loadingCharges: new Prisma.Decimal("1200.00"),
-          royaltyCharges: new Prisma.Decimal("3250.00"),
-          materialValue: new Prisma.Decimal("14500.00"),
-          totalAcquisitionCost: new Prisma.Decimal("23450.00"),
-          royaltyChallanNo: "ROY-CH-26-01",
-          createdById: ownerUser.id,
-          receivedById: ownerUser.id,
-          receivedAt: new Date(),
-          items: {
-            create: rawStoneId
-              ? [
-                  {
-                    organizationId: org.id,
-                    materialId: rawStoneId,
-                    unitCode: "MT",
-                    orderedQty: new Prisma.Decimal("50.0000"),
-                    receivedQty: new Prisma.Decimal("50.0000"),
-                    unitRate: new Prisma.Decimal("290.00"),
-                    lineTotal: new Prisma.Decimal("14500.00"),
-                  },
-                ]
-              : [],
-          },
-        },
-      });
-
-      await tx.purchaseInvoice.create({
-        data: {
-          organizationId: org.id,
-          supplierId: supQuarry.id,
-          sourcingRecordId: s1.id,
-          invoiceNumber: "NQ-26-104",
-          invoiceDate: todaySeed,
-          subtotal: new Prisma.Decimal("14500.00"),
-          taxAmount: new Prisma.Decimal("0.00"),
-          otherCharges: new Prisma.Decimal("8950.00"),
-          totalAmount: new Prisma.Decimal("23450.00"),
-          paidAmount: new Prisma.Decimal("10000.00"),
-          status: "PARTIAL",
-          createdById: ownerUser.id,
-        },
-      });
-
-      const pickupTrip = await tx.vehicleTrip.create({
-        data: {
-          organizationId: org.id,
-          crusherPlantId: crusherPlant.id,
-          tripNumber: "TRP-DEMO-001",
-          vehicleId: tipperVeh.id,
-          vehicleNumber: "KA01AK1024",
-          vehicleOwnership: "COMPANY",
-          driverName: "Raju [DEMO]",
-          tripPurpose: "SELF_PICKUP",
-          sourceLocation: "Kanakapura Pit",
-          destinationLocation: "Primary Crusher Plant",
-          materialId: sandGravelId,
-          quantityCarried: new Prisma.Decimal("24.0000"),
-          unitCode: "MT",
-          startOdometer: new Prisma.Decimal("48210"),
-          endOdometer: new Prisma.Decimal("48268"),
-          distanceTravelled: new Prisma.Decimal("58"),
-          fuelIssuedLitres: new Prisma.Decimal("25"),
-          driverExpenses: new Prisma.Decimal("400.00"),
-          tollCharges: new Prisma.Decimal("220.00"),
-          status: "COMPLETED",
-          createdById: ownerUser.id,
-        },
-      });
-
-      await tx.sourcingRecord.create({
-        data: {
-          organizationId: org.id,
-          crusherPlantId: crusherPlant.id,
-          referenceNo: "SRC-DEMO-002",
-          sourcingMode: "SELF_PICKUP",
-          procurementType: "SAND_GRAVEL",
-          supplierId: supQuarry.id,
-          warehouseId: whCrusherRaw.id,
-          tripId: pickupTrip.id,
-          status: "RECEIVED",
-          purchaseDate: todaySeed,
-          deliveryDate: todaySeed,
-          sourceLocation: "Kanakapura Pit",
-          vehicleNumber: "KA01AK1024",
-          driverName: "Raju [DEMO]",
-          loadingCharges: new Prisma.Decimal("600.00"),
-          otherCharges: new Prisma.Decimal("620.00"),
-          materialValue: new Prisma.Decimal("7680.00"),
-          totalAcquisitionCost: new Prisma.Decimal("8900.00"),
-          createdById: ownerUser.id,
-          receivedById: ownerUser.id,
-          receivedAt: new Date(),
-          items: {
-            create: sandGravelId
-              ? [
-                  {
-                    organizationId: org.id,
-                    materialId: sandGravelId,
-                    unitCode: "MT",
-                    orderedQty: new Prisma.Decimal("24.0000"),
-                    receivedQty: new Prisma.Decimal("24.0000"),
-                    unitRate: new Prisma.Decimal("320.00"),
-                    lineTotal: new Prisma.Decimal("7680.00"),
-                  },
-                ]
-              : [],
-          },
-        },
-      });
-
-      await tx.sourcingRecord.create({
-        data: {
-          organizationId: org.id,
-          crusherPlantId: crusherPlant.id,
-          referenceNo: "SRC-DEMO-003",
-          sourcingMode: "OWN_SOURCE",
-          procurementType: "RAW_STONE",
-          sourceId: srcOwn1.id,
-          warehouseId: whCrusherRaw.id,
-          status: "RECEIVED",
-          purchaseDate: todaySeed,
-          deliveryDate: todaySeed,
-          sourceLocation: "Ramanagara Quarry Pit-1",
-          vehicleNumber: "KA01AK1024",
-          driverName: "Raju [DEMO]",
-          royaltyCharges: new Prisma.Decimal("2600.00"),
-          extractionExpenses: new Prisma.Decimal("3400.00"),
-          labourExpenses: new Prisma.Decimal("1500.00"),
-          transportCharges: new Prisma.Decimal("1800.00"),
-          materialValue: new Prisma.Decimal("0.00"),
-          totalAcquisitionCost: new Prisma.Decimal("9300.00"),
-          excavatorHours: new Prisma.Decimal("4.50"),
-          royaltyChallanNo: "OWN-ROY-019",
-          createdById: ownerUser.id,
-          receivedById: ownerUser.id,
-          receivedAt: new Date(),
-          items: {
-            create: rawStoneId
-              ? [
-                  {
-                    organizationId: org.id,
-                    materialId: rawStoneId,
-                    unitCode: "MT",
-                    orderedQty: new Prisma.Decimal("40.0000"),
-                    receivedQty: new Prisma.Decimal("40.0000"),
-                    unitRate: new Prisma.Decimal("0.00"),
-                    lineTotal: new Prisma.Decimal("0.00"),
-                  },
-                ]
-              : [],
-          },
-        },
-      });
-    }
+    // Material-dependent demo sourcing records are skipped because materials are added manually.
 
     // 10. Crusher Phase 3 Demo Drivers, Fleet Docs, Machinery Logs & Fuel Tank/Issues
     const drv1 = await tx.driver.upsert({
@@ -1596,165 +1045,8 @@ async function main() {
       });
     }
 
-    // 8. Phase 4 Demo Finished Balances, Production Batch, Stock Reservation & Adjustment
-    for (const fgSeed of [
-      { code: "FG-SAND", qty: "640.0000" },
-      { code: "AGG-6MM", qty: "320.0000" },
-      { code: "AGG-10MM", qty: "880.0000" },
-      { code: "FG-DUST", qty: "410.0000" },
-    ]) {
-      const matId = seededMatByCode[fgSeed.code];
-      if (matId) {
-        await tx.inventoryBalance.upsert({
-          where: {
-            organizationId_warehouseId_materialId: {
-              organizationId: org.id,
-              warehouseId: whCrusher.id,
-              materialId: matId,
-            },
-          },
-          update: {},
-          create: {
-            organizationId: org.id,
-            warehouseId: whCrusher.id,
-            materialId: matId,
-            quantityOnHand: new Prisma.Decimal(fgSeed.qty),
-          },
-        });
-      }
-    }
-
-    if (
-      seededMatByCode["RAW-STONE"] &&
-      seededMatByCode["AGG-10MM"] &&
-      seededMatByCode["FG-DUST"] &&
-      (await tx.crusherProductionBatch.count({ where: { organizationId: org.id } })) === 0
-    ) {
-      const todaySeed = new Date(new Date().toISOString().slice(0, 10));
-      await tx.crusherProductionBatch.create({
-        data: {
-          organizationId: org.id,
-          crusherPlantId: crusherPlant.id,
-          machineryId: machDg.id,
-          batchNumber: "PROD-DEMO-001",
-          cadence: "DAILY",
-          productionDate: todaySeed,
-          shift: "DAY",
-          supervisorName: "Basavaraj [DEMO]",
-          startTime: "08:00",
-          endTime: "16:30",
-          crusherRunningHours: new Prisma.Decimal("7.50"),
-          electricityKwh: new Prisma.Decimal("620.00"),
-          dgRunningHours: new Prisma.Decimal("2.00"),
-          dieselConsumedLitres: new Prisma.Decimal("42.00"),
-          labourCount: 10,
-          labourCost: new Prisma.Decimal("6500.00"),
-          utilityFuelCost: new Prisma.Decimal("8200.00"),
-          machineryMaintCost: new Prisma.Decimal("1500.00"),
-          rawMaterialCost: new Prisma.Decimal("64000.00"),
-          totalBatchCost: new Prisma.Decimal("80200.00"),
-          costAllocationMethod: "PROPORTIONAL_OUTPUT_QTY",
-          downtimeMinutes: 20,
-          qualityRemarks: "Clean 20mm & 10mm grading [DEMO]",
-          hasMixedUnits: false,
-          totalInputWeightMt: new Prisma.Decimal("200.0000"),
-          totalOutputWeightMt: new Prisma.Decimal("192.0000"),
-          lossWeightMt: new Prisma.Decimal("8.0000"),
-          yieldPercent: new Prisma.Decimal("96.00"),
-          status: "INVENTORY_POSTED",
-          postedById: ownerUser.id,
-          postedAt: new Date(),
-          createdById: ownerUser.id,
-          inputs: {
-            create: [
-              {
-                organizationId: org.id,
-                warehouseId: whCrusherRaw.id,
-                materialId: seededMatByCode["RAW-STONE"],
-                unitCode: "MT",
-                quantityConsumed: new Prisma.Decimal("200.0000"),
-                unitCost: new Prisma.Decimal("320.00"),
-                totalCost: new Prisma.Decimal("64000.00"),
-                weightMt: new Prisma.Decimal("200.0000"),
-              },
-            ],
-          },
-          outputs: {
-            create: [
-              {
-                organizationId: org.id,
-                warehouseId: whCrusher.id,
-                materialId: matAgg20.id,
-                unitCode: "MT",
-                quantityProduced: new Prisma.Decimal("96.0000"),
-                isByProduct: false,
-                allocationSharePct: new Prisma.Decimal("60.00"),
-                allocatedUnitCost: new Prisma.Decimal("501.25"),
-                allocatedTotalCost: new Prisma.Decimal("48120.00"),
-                weightMt: new Prisma.Decimal("96.0000"),
-              },
-              {
-                organizationId: org.id,
-                warehouseId: whCrusher.id,
-                materialId: seededMatByCode["AGG-10MM"],
-                unitCode: "MT",
-                quantityProduced: new Prisma.Decimal("64.0000"),
-                isByProduct: false,
-                allocationSharePct: new Prisma.Decimal("40.00"),
-                allocatedUnitCost: new Prisma.Decimal("501.25"),
-                allocatedTotalCost: new Prisma.Decimal("32080.00"),
-                weightMt: new Prisma.Decimal("64.0000"),
-              },
-              {
-                organizationId: org.id,
-                warehouseId: whCrusher.id,
-                materialId: seededMatByCode["FG-DUST"],
-                unitCode: "MT",
-                quantityProduced: new Prisma.Decimal("32.0000"),
-                isByProduct: true,
-                allocationSharePct: new Prisma.Decimal("0.00"),
-                allocatedUnitCost: new Prisma.Decimal("0.00"),
-                allocatedTotalCost: new Prisma.Decimal("0.00"),
-                weightMt: new Prisma.Decimal("32.0000"),
-              },
-            ],
-          },
-        },
-      });
-
-      await tx.stockReservation.create({
-        data: {
-          organizationId: org.id,
-          warehouseId: whCrusher.id,
-          materialId: matAgg20.id,
-          referenceType: "CUSTOMER_ORDER",
-          referenceId: "ORD-DEMO-101",
-          reservedQty: new Prisma.Decimal("30.0000"),
-          remarks: "Reserved for Metro Builders NH-27 dispatch [DEMO]",
-          createdById: ownerUser.id,
-        },
-      });
-
-      await tx.stockAdjustment.create({
-        data: {
-          organizationId: org.id,
-          adjustmentNumber: "ADJ-DEMO-001",
-          warehouseId: whCrusherRaw.id,
-          materialId: seededMatByCode["RAW-STONE"],
-          adjustmentType: "RECONCILIATION",
-          systemQtySnapshot: new Prisma.Decimal("1800.0000"),
-          physicalQty: new Prisma.Decimal("1785.0000"),
-          deltaQty: new Prisma.Decimal("-15.0000"),
-          reason: "Moisture & quarry hopper shrinkage reconciliation [DEMO]",
-          status: "PENDING_APPROVAL",
-          requestedById: ownerUser.id,
-        },
-      });
-    }
-
-    // 9. Phase 5 Demo Standard Price List, Rate Rule, Customer Orders, Rate Approval & Dispatch
-    if ((await tx.priceList.count({ where: { organizationId: org.id } })) === 0) {
-      const todaySeed = new Date(new Date().toISOString().slice(0, 10));
+    // 8-9. Production, stock & order demos are omitted so materials stay empty until added manually.
+    if ((await tx.rateApprovalRule.count({ where: { organizationId: org.id } })) === 0) {
       await tx.rateApprovalRule.create({
         data: {
           organizationId: org.id,
@@ -1764,186 +1056,6 @@ async function main() {
           maxAutoDiscountPct: new Prisma.Decimal("3.00"),
           approverRoleCode: "CRUSHER_MANAGER",
           isActive: true,
-        },
-      });
-
-      const plItems: Array<{
-        materialId: string;
-        unitCode: string;
-        standardRate: Prisma.Decimal;
-        minimumRate: Prisma.Decimal;
-        taxPercent: Prisma.Decimal;
-      }> = [
-        {
-          materialId: matAgg20.id,
-          unitCode: "MT",
-          standardRate: new Prisma.Decimal("820.00"),
-          minimumRate: new Prisma.Decimal("760.00"),
-          taxPercent: new Prisma.Decimal("5.00"),
-        },
-      ];
-      if (seededMatByCode["AGG-10MM"]) {
-        plItems.push({
-          materialId: seededMatByCode["AGG-10MM"],
-          unitCode: "MT",
-          standardRate: new Prisma.Decimal("800.00"),
-          minimumRate: new Prisma.Decimal("740.00"),
-          taxPercent: new Prisma.Decimal("5.00"),
-        });
-      }
-      if (seededMatByCode["FG-SAND"]) {
-        plItems.push({
-          materialId: seededMatByCode["FG-SAND"],
-          unitCode: "MT",
-          standardRate: new Prisma.Decimal("920.00"),
-          minimumRate: new Prisma.Decimal("850.00"),
-          taxPercent: new Prisma.Decimal("5.00"),
-        });
-      }
-
-      await tx.priceList.create({
-        data: {
-          organizationId: org.id,
-          crusherPlantId: crusherPlant.id,
-          name: "Standard Plant Price List Q4 2026 [DEMO]",
-          customerCategory: "ALL",
-          effectiveDate: todaySeed,
-          createdById: ownerUser.id,
-          items: { create: plItems },
-        },
-      });
-
-      const approvedOrd = await tx.customerOrder.create({
-        data: {
-          organizationId: org.id,
-          crusherPlantId: crusherPlant.id,
-          orderNumber: "ORD-DEMO-101",
-          customerId: custMetro.id,
-          orderDate: todaySeed,
-          deliveryLocation: "NH-27 Flyover Package-2",
-          paymentTerms: "CREDIT",
-          status: "PARTIAL_DISPATCH",
-          salesOperatorName: "Ramesh [DEMO]",
-          createdById: ownerUser.id,
-          items: {
-            create: [
-              {
-                materialId: matAgg20.id,
-                unitCode: "MT",
-                orderedQty: new Prisma.Decimal("250.0000"),
-                fulfilledQty: new Prisma.Decimal("30.0000"),
-                standardRate: new Prisma.Decimal("820.00"),
-                requestedRate: new Prisma.Decimal("820.00"),
-                approvedRate: new Prisma.Decimal("820.00"),
-                rateLockedAt: new Date(),
-                rateStatus: "AUTO_APPROVED",
-                taxPercent: new Prisma.Decimal("5.00"),
-              },
-            ],
-          },
-        },
-        include: { items: true },
-      });
-
-      await tx.salesDispatch.create({
-        data: {
-          organizationId: org.id,
-          crusherPlantId: crusherPlant.id,
-          dispatchNumber: "DSP-DEMO-001",
-          challanNumber: "DC-DEMO-001",
-          orderId: approvedOrd.id,
-          customerId: custMetro.id,
-          dispatchDate: todaySeed,
-          vehicleId: tipperVeh.id,
-          vehicleNumber: tipperVeh.registrationNo,
-          vehicleOwnership: "COMPANY",
-          driverName: "Raju Gowda [DEMO]",
-          measurementMethod: "DIGITAL_WEIGHBRIDGE",
-          grossWeight: new Prisma.Decimal("42.5000"),
-          tareWeight: new Prisma.Decimal("12.5000"),
-          netWeight: new Prisma.Decimal("30.0000"),
-          destination: "NH-27 Flyover Package-2",
-          transportCharges: new Prisma.Decimal("2400.00"),
-          status: "DISPATCHED",
-          stockPosted: true,
-          invoicedFlag: false,
-          createdById: ownerUser.id,
-          items: {
-            create: [
-              {
-                orderItemId: approvedOrd.items[0].id,
-                warehouseId: whCrusher.id,
-                materialId: matAgg20.id,
-                unitCode: "MT",
-                orderedQty: new Prisma.Decimal("250.0000"),
-                loadedQty: new Prisma.Decimal("30.0000"),
-                dispatchedQty: new Prisma.Decimal("30.0000"),
-                approvedRate: new Prisma.Decimal("820.00"),
-                lineAmount: new Prisma.Decimal("24600.00"),
-                taxPercent: new Prisma.Decimal("5.00"),
-                taxAmount: new Prisma.Decimal("1230.00"),
-                totalLineAmount: new Prisma.Decimal("25830.00"),
-              },
-            ],
-          },
-        },
-      });
-
-      // Pending special rate request order for owner approval demo
-      const pendingOrd = await tx.customerOrder.create({
-        data: {
-          organizationId: org.id,
-          crusherPlantId: crusherPlant.id,
-          orderNumber: "ORD-DEMO-102",
-          customerId: custApex.id,
-          orderDate: todaySeed,
-          deliveryLocation: "Electronic City RMC Batching Plant",
-          paymentTerms: "CREDIT",
-          status: "PENDING_RATE_APPROVAL",
-          salesOperatorName: "Ramesh [DEMO]",
-          createdById: ownerUser.id,
-          items: {
-            create: [
-              {
-                materialId: matAgg20.id,
-                unitCode: "MT",
-                orderedQty: new Prisma.Decimal("500.0000"),
-                standardRate: new Prisma.Decimal("820.00"),
-                requestedRate: new Prisma.Decimal("770.00"),
-                rateStatus: "PENDING_APPROVAL",
-                taxPercent: new Prisma.Decimal("5.00"),
-                remarks: "Bulk 500 MT monthly commitment discount request [DEMO]",
-              },
-            ],
-          },
-        },
-        include: { items: true },
-      });
-
-      await tx.rateApprovalRequest.create({
-        data: {
-          organizationId: org.id,
-          orderId: pendingOrd.id,
-          orderItemId: pendingOrd.items[0].id,
-          customerId: custApex.id,
-          materialId: matAgg20.id,
-          requestedQty: new Prisma.Decimal("500.0000"),
-          standardRate: new Prisma.Decimal("820.00"),
-          requestedRate: new Prisma.Decimal("770.00"),
-          discountPercent: new Prisma.Decimal("6.10"),
-          reason: "Bulk 500 MT monthly commitment discount request [DEMO]",
-          status: "PENDING",
-          requestedById: ownerUser.id,
-          history: {
-            create: {
-              organizationId: org.id,
-              action: "REQUESTED",
-              previousRate: new Prisma.Decimal("820.00"),
-              newRate: new Prisma.Decimal("770.00"),
-              actorId: ownerUser.id,
-              comment: "Initial sales quote submitted",
-            },
-          },
         },
       });
     }

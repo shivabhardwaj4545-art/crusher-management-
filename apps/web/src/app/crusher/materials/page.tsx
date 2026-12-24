@@ -509,7 +509,14 @@ function MaterialsContent({ canManage }: { canManage: boolean }) {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {filtered.map((m) => (
+                {filtered.length === 0 ? (
+                  <tr>
+                    <td colSpan={6} className="px-4 py-8 text-center text-xs text-slate-500">
+                      No materials added yet. Click &quot;+ Add Material&quot; above or type any material name during Purchases, Sourcing, or Production to add it manually.
+                    </td>
+                  </tr>
+                ) : (
+                  filtered.map((m) => (
                   <tr key={m.id} className="hover:bg-slate-50/60">
                     <td className="px-4 py-3">
                       <p className="font-semibold text-slate-900">
@@ -607,7 +614,8 @@ function MaterialsContent({ canManage }: { canManage: boolean }) {
                       )}
                     </td>
                   </tr>
-                ))}
+                ))
+                )}
               </tbody>
             </table>
           </div>
