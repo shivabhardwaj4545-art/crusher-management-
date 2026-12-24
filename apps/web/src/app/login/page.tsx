@@ -72,7 +72,7 @@ export default function LoginPage() {
   return (
     <div className="grid min-h-screen w-full lg:grid-cols-2">
       {/* Left Partition: Clean 3-Department Summary (Desktop only) */}
-      <div className="hidden flex-col justify-between bg-gradient-to-br from-[#073D54] via-[#0F7097] to-[#135D7C] p-12 text-white lg:flex">
+      <div className="hidden flex-col justify-between bg-gradient-to-br from-[#09435B] via-[#0D5C7D] to-[#0F7097] p-12 text-white lg:flex">
         <div className="flex items-center gap-3.5">
           <div className="flex h-12 w-12 items-center justify-center rounded-full border-2 border-[#F58E26] bg-white p-0.5 shadow-md">
             <CrusherLogo className="h-full w-full" />

@@ -36,7 +36,7 @@ async function main() {
       create: {
         organizationId: org.id,
         code: "CRUSH",
-        name: "JB Electronics Crushers & Aggregates",
+        name: "Jadumoni Stone Crusher",
         gstin: "29AABCA5678G1Z2",
         pan: "AABCA5678G",
         stateCode: "29",
@@ -257,10 +257,10 @@ async function main() {
     }
 
     // 4. Units, Crusher Plant, Warehouses, Categories & Materials
-    const m3Unit = await tx.unitOfMeasure.upsert({
-      where: { organizationId_code: { organizationId: org.id, code: "M3" } },
-      update: {},
-      create: { organizationId: org.id, code: "M3", name: "Cubic Metre (m³)" },
+    const cmUnit = await tx.unitOfMeasure.upsert({
+      where: { organizationId_code: { organizationId: org.id, code: "CM" } },
+      update: { name: "Cubic Meter (m³)" },
+      create: { organizationId: org.id, code: "CM", name: "Cubic Meter (m³)" },
     });
     const mtUnit = await tx.unitOfMeasure.upsert({
       where: { organizationId_code: { organizationId: org.id, code: "MT" } },
@@ -272,35 +272,10 @@ async function main() {
       update: {},
       create: { organizationId: org.id, code: "KG", name: "Kilogram" },
     });
-    const cftUnit = await tx.unitOfMeasure.upsert({
-      where: { organizationId_code: { organizationId: org.id, code: "CFT" } },
-      update: {},
-      create: { organizationId: org.id, code: "CFT", name: "Cubic Feet (CFT)" },
-    });
     const ltrUnit = await tx.unitOfMeasure.upsert({
       where: { organizationId_code: { organizationId: org.id, code: "LTR" } },
       update: {},
       create: { organizationId: org.id, code: "LTR", name: "Litre" },
-    });
-    await tx.unitOfMeasure.upsert({
-      where: { organizationId_code: { organizationId: org.id, code: "PCS" } },
-      update: {},
-      create: { organizationId: org.id, code: "PCS", name: "Pieces" },
-    });
-    const bagUnit = await tx.unitOfMeasure.upsert({
-      where: { organizationId_code: { organizationId: org.id, code: "BAG" } },
-      update: {},
-      create: { organizationId: org.id, code: "BAG", name: "50kg Bag" },
-    });
-    await tx.unitOfMeasure.upsert({
-      where: { organizationId_code: { organizationId: org.id, code: "LOAD" } },
-      update: {},
-      create: { organizationId: org.id, code: "LOAD", name: "Truckload" },
-    });
-    const mtrUnit = await tx.unitOfMeasure.upsert({
-      where: { organizationId_code: { organizationId: org.id, code: "MTR" } },
-      update: {},
-      create: { organizationId: org.id, code: "MTR", name: "Metre" },
     });
 
     const crusherPlant = await tx.crusherPlant.upsert({
@@ -377,20 +352,6 @@ async function main() {
       create: { organizationId: org.id, code: "FUEL", name: "Fuel & Lubricants" },
     });
 
-    const matCement = await tx.material.upsert({
-      where: { organizationId_code: { organizationId: org.id, code: "CEM-OPC53" } },
-      update: {},
-      create: {
-        organizationId: org.id,
-        unitId: bagUnit.id,
-        code: "CEM-OPC53",
-        name: "OPC 53 Grade Cement [DEMO]",
-        classification: "RAW_MATERIAL",
-        canPurchase: true,
-        canSell: false,
-        reorderLevel: new Prisma.Decimal("200"),
-      },
-    });
     const matAgg20 = await tx.material.upsert({
       where: { organizationId_code: { organizationId: org.id, code: "AGG-20MM" } },
       update: {
@@ -413,18 +374,6 @@ async function main() {
         canProduceInProd: true,
         defaultSellingRate: new Prisma.Decimal("780.00"),
         reorderLevel: new Prisma.Decimal("150"),
-      },
-    });
-    const matCable = await tx.material.upsert({
-      where: { organizationId_code: { organizationId: org.id, code: "EL-XLPE-11KV" } },
-      update: {},
-      create: {
-        organizationId: org.id,
-        unitId: mtrUnit.id,
-        code: "EL-XLPE-11KV",
-        name: "11kV XLPE Armoured Cable [DEMO]",
-        classification: "RAW_MATERIAL",
-        reorderLevel: new Prisma.Decimal("500"),
       },
     });
 
@@ -493,7 +442,7 @@ async function main() {
         code: "FG-SAND",
         name: "Sand [DEMO]",
         localName: "Washed / Crushed Sand",
-        unitId: cftUnit.id,
+        unitId: cmUnit.id,
         categoryId: catSand.id,
         classification: "FINISHED_GOOD",
         canPurchase: false,
@@ -664,7 +613,6 @@ async function main() {
         isApproved: true,
       },
     });
-    void m3Unit;
 
     // 4b. Own Material Sources (Section 6.4)
     const srcOwn1 = await tx.materialSource.upsert({
@@ -778,35 +726,6 @@ async function main() {
         reorderLevel: new Prisma.Decimal("100"),
       },
     });
-    await tx.material.upsert({
-      where: { organizationId_code: { organizationId: org.id, code: "STEEL-TMT" } },
-      update: {},
-      create: {
-        organizationId: org.id,
-        unitId: mtUnit.id,
-        code: "STEEL-TMT",
-        name: "TMT Steel Rebar Fe500 [DEMO]",
-        classification: "RAW_MATERIAL",
-        reorderLevel: new Prisma.Decimal("20"),
-      },
-    });
-
-    await tx.inventoryBalance.upsert({
-      where: {
-        organizationId_warehouseId_materialId: {
-          organizationId: org.id,
-          warehouseId: whCivil.id,
-          materialId: matCement.id,
-        },
-      },
-      update: {},
-      create: {
-        organizationId: org.id,
-        warehouseId: whCivil.id,
-        materialId: matCement.id,
-        quantityOnHand: new Prisma.Decimal("1450.0000"),
-      },
-    });
     await tx.inventoryBalance.upsert({
       where: {
         organizationId_warehouseId_materialId: {
@@ -821,22 +740,6 @@ async function main() {
         warehouseId: whCrusher.id,
         materialId: matAgg20.id,
         quantityOnHand: new Prisma.Decimal("2840.0000"),
-      },
-    });
-    await tx.inventoryBalance.upsert({
-      where: {
-        organizationId_warehouseId_materialId: {
-          organizationId: org.id,
-          warehouseId: whCivil.id,
-          materialId: matCable.id,
-        },
-      },
-      update: {},
-      create: {
-        organizationId: org.id,
-        warehouseId: whCivil.id,
-        materialId: matCable.id,
-        quantityOnHand: new Prisma.Decimal("3200.0000"),
       },
     });
 

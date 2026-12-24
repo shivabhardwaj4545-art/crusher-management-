@@ -81,11 +81,23 @@ export async function resolveOrCreateMaterialInTx(
     return existing;
   }
 
-  const desiredUnitCode = (input.unitCode || "MT").trim().toUpperCase();
+  const rawUnitCode = (input.unitCode || "MT").trim().toUpperCase();
+  const desiredUnitCode =
+    rawUnitCode === "CUM" || rawUnitCode === "M3" ? "CM" : rawUnitCode;
   let unit = await tx.unitOfMeasure.findFirst({
     where: { organizationId, code: { equals: desiredUnitCode, mode: "insensitive" } },
     select: { id: true, code: true, name: true },
   });
+  if (!unit && (desiredUnitCode === "CM" || desiredUnitCode === "MT")) {
+    unit = await tx.unitOfMeasure.create({
+      data: {
+        organizationId,
+        code: desiredUnitCode,
+        name: desiredUnitCode === "CM" ? "Cubic Meter (m³)" : "Metric Tonne",
+      },
+      select: { id: true, code: true, name: true },
+    });
+  }
   if (!unit) {
     unit = await tx.unitOfMeasure.findFirst({
       where: { organizationId },

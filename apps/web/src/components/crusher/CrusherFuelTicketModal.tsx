@@ -265,16 +265,16 @@ export function CrusherFuelTicketModal({
         </div>
       ) : (
         /* Standard Fuel Ticket Card Layout */
-        <div className="w-full rounded-xl border-2 border-[#091D2E] bg-white p-5">
+        <div className="w-full rounded-xl border-2 border-[#09435B] bg-white p-5">
           <div className="flex items-center justify-between border-b border-slate-200 pb-4">
             <div className="flex items-center gap-3">
               <CrusherLogo className="h-10 w-10" />
               <div>
-                <h2 className="text-base font-extrabold text-[#091D2E]">
-                  JB Electronics · Fuel Issue Ticket
+                <h2 className="text-base font-extrabold text-[#09435B]">
+                  {resolvedFirmName} · Fuel Issue Ticket
                 </h2>
                 <p className="text-xs text-slate-500">
-                  {resolvedFirmName} — Diesel &amp; Petrol Issue Voucher
+                  Diesel &amp; Petrol Issue Voucher · JB Electronics ERP
                 </p>
               </div>
             </div>

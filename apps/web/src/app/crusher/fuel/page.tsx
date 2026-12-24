@@ -657,7 +657,7 @@ function FuelContent({
         {/* Header + Action Buttons */}
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-5 shadow-xs print:hidden">
           <div className="flex items-center gap-3">
-            <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-[#091D2E] text-[#F58E26]">
+            <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-[#09435B] text-[#F58E26]">
               <Fuel className="h-5 w-5" />
             </div>
             <div>
@@ -719,26 +719,26 @@ function FuelContent({
 
         {/* KPI Strip */}
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          <div className="rounded-2xl border border-[#0F7097]/30 bg-[#091D2E] p-4 text-white shadow-xs">
-            <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+          <div className="rounded-2xl border border-[#136586] bg-[#09435B] p-4 text-white shadow-xs">
+            <p className="text-[11px] font-bold uppercase tracking-wider text-sky-100/80">
               Diesel Tank Stock
             </p>
             <p className="mt-1 text-2xl font-extrabold text-[#F58E26] tabular-nums">
               {isLoading ? "—" : `${dieselStock.toLocaleString("en-IN")} L`}
             </p>
-            <p className="mt-0.5 text-[11px] text-slate-400">
+            <p className="mt-0.5 text-[11px] text-sky-100/75">
               {(fuel?.tanks ?? []).filter((t) => !isPetrol(t.fuelType)).length}{" "}
               Diesel tank(s)
             </p>
           </div>
-          <div className="rounded-2xl border border-[#0F7097]/30 bg-[#091D2E] p-4 text-white shadow-xs">
-            <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+          <div className="rounded-2xl border border-[#136586] bg-[#09435B] p-4 text-white shadow-xs">
+            <p className="text-[11px] font-bold uppercase tracking-wider text-sky-100/80">
               Petrol Tank Stock
             </p>
-            <p className="mt-1 text-2xl font-extrabold text-sky-300 tabular-nums">
+            <p className="mt-1 text-2xl font-extrabold text-sky-200 tabular-nums">
               {isLoading ? "—" : `${petrolStock.toLocaleString("en-IN")} L`}
             </p>
-            <p className="mt-0.5 text-[11px] text-slate-400">
+            <p className="mt-0.5 text-[11px] text-sky-100/75">
               {(fuel?.tanks ?? []).filter((t) => isPetrol(t.fuelType)).length}{" "}
               Petrol tank(s)
             </p>
@@ -1118,7 +1118,7 @@ function FuelContent({
                     onClick={() => setITargetType("VEHICLE")}
                     className={`rounded-md px-2.5 py-1 ${
                       iTargetType === "VEHICLE"
-                        ? "bg-[#091D2E] text-white"
+                        ? "bg-[#09435B] text-white"
                         : "text-slate-600 hover:text-slate-900"
                     }`}
                   >
@@ -1129,7 +1129,7 @@ function FuelContent({
                     onClick={() => setITargetType("MACHINERY")}
                     className={`rounded-md px-2.5 py-1 ${
                       iTargetType === "MACHINERY"
-                        ? "bg-[#091D2E] text-white"
+                        ? "bg-[#09435B] text-white"
                         : "text-slate-600 hover:text-slate-900"
                     }`}
                   >
@@ -1573,7 +1573,7 @@ function FuelContent({
                           setIIssuedAt(getLocalDateTimeValue());
                           setModal("ticket");
                         }}
-                        className="flex-1 rounded-lg bg-[#091D2E] px-2.5 py-1.5 text-[11px] font-bold text-[#F58E26] hover:bg-[#0F7097] hover:text-white"
+                        className="flex-1 rounded-lg bg-[#09435B] px-2.5 py-1.5 text-[11px] font-bold text-[#F58E26] hover:bg-[#0F7097] hover:text-white"
                       >
                         Issue Ticket
                       </button>
@@ -1939,7 +1939,7 @@ export default function CrusherFuelPage() {
           canCreate={hasCrusherPermission(user.permissions, "fuel", "create")}
           issuerName={
             !user.fullName || user.fullName === "aiKODX Owner"
-              ? "JB Electronics"
+              ? "Jadumoni Stone Crusher"
               : user.fullName
           }
         />

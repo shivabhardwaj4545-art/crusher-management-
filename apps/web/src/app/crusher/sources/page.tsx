@@ -495,9 +495,10 @@ function SourcesContent({
                   title="Unit"
                 >
                   <option value="MT">MT</option>
-                  <option value="CFT">CFT</option>
-                  <option value="TON">TON</option>
-                  <option value="CUM">CUM</option>
+                  <option value="CM">CM (m³)</option>
+                  {activeUnitCode && !["MT", "CM"].includes(activeUnitCode) && (
+                    <option value={activeUnitCode}>{activeUnitCode}</option>
+                  )}
                 </select>
               </div>
             </div>

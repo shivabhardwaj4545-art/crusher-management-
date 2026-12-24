@@ -89,10 +89,15 @@ function MaterialsContent({ canManage }: { canManage: boolean }) {
     queryFn: () => apiFetch<MaterialRow[]>("/api/v1/crusher-master/materials"),
   });
 
-  const { data: units = [] } = useQuery<UnitRow[]>({
+  const { data: rawUnits = [] } = useQuery<UnitRow[]>({
     queryKey: ["units"],
     queryFn: () => apiFetch<UnitRow[]>("/api/v1/inventory/units"),
   });
+
+  const units = useMemo(() => {
+    const primary = rawUnits.filter((u) => ["MT", "CM", "LTR"].includes(u.code));
+    return primary.length > 0 ? primary : rawUnits;
+  }, [rawUnits]);
 
   const { data: categories = [] } = useQuery<CategoryRow[]>({
     queryKey: ["crusher-master", "categories"],
@@ -263,7 +268,7 @@ function MaterialsContent({ canManage }: { canManage: boolean }) {
             <input
               type="text"
               required
-              placeholder="Unit Code (e.g. BRASS)"
+              placeholder="Unit Code (e.g. CM)"
               value={unitCode}
               onChange={(e) => setUnitCode(e.target.value)}
               className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs"
@@ -271,7 +276,7 @@ function MaterialsContent({ canManage }: { canManage: boolean }) {
             <input
               type="text"
               required
-              placeholder="Unit Name (e.g. Brass 100 CFT)"
+              placeholder="Unit Name (e.g. Cubic Meter (CM))"
               value={unitName}
               onChange={(e) => setUnitName(e.target.value)}
               className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs"

@@ -275,24 +275,24 @@ function DashboardInner({ user }: { user: CrusherMeUser }) {
 
   return (
     <div className="space-y-5">
-      {/* Dark Command Centre Banner */}
-      <div className="relative overflow-hidden rounded-2xl border border-[#0F7097]/30 bg-gradient-to-r from-[#071928] via-[#0B263B] to-[#08384E] px-6 py-5 text-white shadow-md">
+      {/* Command Centre Banner */}
+      <div className="relative overflow-hidden rounded-2xl border border-[#0F7097]/35 bg-gradient-to-r from-[#09435B] via-[#0D5A79] to-[#0F7097] px-6 py-5 text-white shadow-md">
         <div className="pointer-events-none absolute -top-20 -right-12 h-56 w-56 rounded-full bg-[#F58E26]/15 blur-3xl" />
         <div className="relative flex flex-wrap items-center justify-between gap-4">
           <div className="space-y-1">
             <div className="inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-widest text-[#F58E26]">
               <span className="h-1.5 w-1.5 rounded-full bg-[#F58E26]" />
-              OPERATIONS COMMAND CENTRE
+              JADUMONI STONE CRUSHER · COMMAND CENTRE
             </div>
             <h1 className="text-xl font-extrabold tracking-tight text-white sm:text-2xl">
               {greeting},{" "}
               {user.fullName === "aiKODX Owner"
-                ? "JB Electronics"
+                ? "Jadumoni Stone Crusher"
                 : user.fullName || user.email || "Administrator"}
               .
             </h1>
-            <p className="text-xs text-slate-300">
-              Production, dispatch, customer ledger, GST, sourcing, fuel &amp; compliance brought together for Jadumoni Stone Crusher.
+            <p className="text-xs text-sky-100/90">
+              Production, dispatch, customer ledger, GST, sourcing, fuel &amp; compliance powered by JB Electronics.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2.5">
@@ -387,36 +387,36 @@ function DashboardInner({ user }: { user: CrusherMeUser }) {
         </div>
       </div>
 
-      {/* 6 Dark Navy Metric Cards (Reference Layout + JB Saffron Orange Numbers) */}
+      {/* 6 Metric Cards (#09435B Teal Navy + JB Saffron Orange Numbers) */}
       <div className="grid grid-cols-2 gap-3 md:grid-cols-3 lg:grid-cols-6">
         <Link
           href="/crusher/sales"
-          className="group rounded-xl border border-[#0F7097]/35 bg-[#091D2E] p-4 text-white shadow-xs transition hover:-translate-y-0.5 hover:border-[#F58E26]"
+          className="group rounded-xl border border-[#136586] bg-[#09435B] p-4 text-white shadow-xs transition hover:-translate-y-0.5 hover:border-[#F58E26]"
         >
-          <div className="flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-slate-400">
+          <div className="flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-sky-100/80">
             <span>Sales Dispatched</span>
-            <Truck className="h-3.5 w-3.5 text-[#0F7097] group-hover:text-[#F58E26]" />
+            <Truck className="h-3.5 w-3.5 text-sky-300 group-hover:text-[#F58E26]" />
           </div>
           <div className="mt-2 text-2xl font-extrabold text-[#F58E26] tabular-nums">
             ₹{Number(f?.todaySalesRs ?? 0).toLocaleString("en-IN")}
           </div>
-          <div className="mt-1 text-[11px] text-slate-400">
+          <div className="mt-1 text-[11px] text-sky-100/75">
             {o?.dispatchTripsToday ?? 0} trips • {o?.finishedSoldTodayQty ?? "0"} sold
           </div>
         </Link>
 
         <Link
           href="/crusher/payments"
-          className="group rounded-xl border border-[#0F7097]/35 bg-[#091D2E] p-4 text-white shadow-xs transition hover:-translate-y-0.5 hover:border-[#F58E26]"
+          className="group rounded-xl border border-[#136586] bg-[#09435B] p-4 text-white shadow-xs transition hover:-translate-y-0.5 hover:border-[#F58E26]"
         >
-          <div className="flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-slate-400">
+          <div className="flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-sky-100/80">
             <span>Collections</span>
-            <Wallet className="h-3.5 w-3.5 text-[#0F7097] group-hover:text-[#F58E26]" />
+            <Wallet className="h-3.5 w-3.5 text-sky-300 group-hover:text-[#F58E26]" />
           </div>
           <div className="mt-2 text-2xl font-extrabold text-[#F58E26] tabular-nums">
             ₹{Number(f?.todayCollectionsRs ?? 0).toLocaleString("en-IN")}
           </div>
-          <div className="mt-1 text-[11px] text-slate-400">
+          <div className="mt-1 text-[11px] text-sky-100/75">
             Cash ₹{Number(f?.cashCollectionsRs ?? 0).toLocaleString("en-IN")} · Bank ₹
             {Number(f?.bankCollectionsRs ?? 0).toLocaleString("en-IN")}
           </div>
@@ -424,64 +424,64 @@ function DashboardInner({ user }: { user: CrusherMeUser }) {
 
         <Link
           href="/crusher/customer-ledger?filter=DUE"
-          className="group rounded-xl border border-[#0F7097]/35 bg-[#091D2E] p-4 text-white shadow-xs transition hover:-translate-y-0.5 hover:border-[#F58E26]"
+          className="group rounded-xl border border-[#136586] bg-[#09435B] p-4 text-white shadow-xs transition hover:-translate-y-0.5 hover:border-[#F58E26]"
         >
-          <div className="flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-slate-400">
+          <div className="flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-sky-100/80">
             <span>Receivables Due</span>
             <BookOpen className="h-3.5 w-3.5 text-[#F58E26]" />
           </div>
           <div className="mt-2 text-2xl font-extrabold text-[#F58E26] tabular-nums">
             ₹{Number(f?.outstandingCustomerRs ?? 0).toLocaleString("en-IN")}
           </div>
-          <div className="mt-1 text-[11px] text-slate-400">
+          <div className="mt-1 text-[11px] text-sky-100/75">
             {dueCustomers.length} customer(s) due
           </div>
         </Link>
 
         <Link
           href="/crusher/production"
-          className="group rounded-xl border border-[#0F7097]/35 bg-[#091D2E] p-4 text-white shadow-xs transition hover:-translate-y-0.5 hover:border-[#F58E26]"
+          className="group rounded-xl border border-[#136586] bg-[#09435B] p-4 text-white shadow-xs transition hover:-translate-y-0.5 hover:border-[#F58E26]"
         >
-          <div className="flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-slate-400">
+          <div className="flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-sky-100/80">
             <span>Production Output</span>
-            <Factory className="h-3.5 w-3.5 text-[#0F7097] group-hover:text-[#F58E26]" />
+            <Factory className="h-3.5 w-3.5 text-sky-300 group-hover:text-[#F58E26]" />
           </div>
           <div className="mt-2 text-2xl font-extrabold text-[#F58E26] tabular-nums">
             {o?.productionTodayQty ?? "0"}
           </div>
-          <div className="mt-1 text-[11px] text-slate-400">
+          <div className="mt-1 text-[11px] text-sky-100/75">
             Raw in: {o?.rawReceivedTodayQty ?? "0"}
           </div>
         </Link>
 
         <Link
           href="/crusher/finished-inventory"
-          className="group rounded-xl border border-[#0F7097]/35 bg-[#091D2E] p-4 text-white shadow-xs transition hover:-translate-y-0.5 hover:border-[#F58E26]"
+          className="group rounded-xl border border-[#136586] bg-[#09435B] p-4 text-white shadow-xs transition hover:-translate-y-0.5 hover:border-[#F58E26]"
         >
-          <div className="flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-slate-400">
+          <div className="flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-sky-100/80">
             <span>Finished Stock</span>
-            <FileSpreadsheet className="h-3.5 w-3.5 text-[#0F7097] group-hover:text-[#F58E26]" />
+            <FileSpreadsheet className="h-3.5 w-3.5 text-sky-300 group-hover:text-[#F58E26]" />
           </div>
           <div className="mt-2 text-2xl font-extrabold text-[#F58E26] tabular-nums">
             {Number(o?.finishedStockQty ?? 0).toFixed(0)}
           </div>
-          <div className="mt-1 text-[11px] text-slate-400">
+          <div className="mt-1 text-[11px] text-sky-100/75">
             Raw yard: {Number(o?.rawStockQty ?? 0).toFixed(0)}
           </div>
         </Link>
 
         <Link
           href="/crusher/fuel"
-          className="group rounded-xl border border-[#0F7097]/35 bg-[#091D2E] p-4 text-white shadow-xs transition hover:-translate-y-0.5 hover:border-[#F58E26]"
+          className="group rounded-xl border border-[#136586] bg-[#09435B] p-4 text-white shadow-xs transition hover:-translate-y-0.5 hover:border-[#F58E26]"
         >
-          <div className="flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-slate-400">
+          <div className="flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-sky-100/80">
             <span>Diesel &amp; Staff</span>
-            <Fuel className="h-3.5 w-3.5 text-[#0F7097] group-hover:text-[#F58E26]" />
+            <Fuel className="h-3.5 w-3.5 text-sky-300 group-hover:text-[#F58E26]" />
           </div>
           <div className="mt-2 text-2xl font-extrabold text-[#F58E26] tabular-nums">
             {o?.availableDieselL ?? "0"} L
           </div>
-          <div className="mt-1 text-[11px] text-slate-400">
+          <div className="mt-1 text-[11px] text-sky-100/75">
             Staff: {o?.employeesPresentToday ?? 0}/{o?.employeesTotal ?? 0} present
           </div>
         </Link>
@@ -492,7 +492,7 @@ function DashboardInner({ user }: { user: CrusherMeUser }) {
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
           <Link
             href="/crusher/customer-ledger"
-            className="group flex flex-col justify-between rounded-2xl border-2 border-[#0F7097] bg-gradient-to-br from-[#073D54] via-[#0B5675] to-[#0F7097] p-4 text-white shadow-sm transition hover:shadow-md"
+            className="group flex flex-col justify-between rounded-2xl border-2 border-[#0F7097] bg-gradient-to-br from-[#09435B] via-[#0D5B7A] to-[#0F7097] p-4 text-white shadow-sm transition hover:shadow-md"
           >
             <div className="flex items-start justify-between gap-2">
               <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-white/15 text-[#FFD09B]">
@@ -586,7 +586,7 @@ function DashboardInner({ user }: { user: CrusherMeUser }) {
         <div className="grid grid-cols-1 gap-3 lg:grid-cols-3">
           <Link
             href="/crusher/fuel?action=ticket"
-            className="group flex flex-wrap items-center justify-between gap-3 rounded-2xl border-2 border-[#F58E26] bg-gradient-to-r from-[#091D2E] via-[#0B324B] to-[#0F7097] p-4 text-white shadow-sm transition hover:shadow-md"
+            className="group flex flex-wrap items-center justify-between gap-3 rounded-2xl border-2 border-[#F58E26] bg-gradient-to-r from-[#09435B] via-[#0C5775] to-[#0F7097] p-4 text-white shadow-sm transition hover:shadow-md"
           >
             <div className="flex items-center gap-3.5">
               <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#F58E26] text-white shadow-xs">
@@ -641,7 +641,7 @@ function DashboardInner({ user }: { user: CrusherMeUser }) {
                 </p>
               </div>
             </div>
-            <span className="inline-flex items-center gap-1 rounded-xl bg-[#091D2E] px-3 py-1.5 text-xs font-extrabold text-[#F58E26] transition group-hover:bg-[#0F7097] group-hover:text-white">
+            <span className="inline-flex items-center gap-1 rounded-xl bg-[#09435B] px-3 py-1.5 text-xs font-extrabold text-[#F58E26] transition group-hover:bg-[#0F7097] group-hover:text-white">
               Set Rates
               <ArrowRight className="h-3.5 w-3.5 transition group-hover:translate-x-0.5" />
             </span>
@@ -649,10 +649,10 @@ function DashboardInner({ user }: { user: CrusherMeUser }) {
 
           <Link
             href="/crusher/vehicle-documents"
-            className="group flex flex-wrap items-center justify-between gap-3 rounded-2xl border-2 border-[#091D2E]/25 bg-white p-4 shadow-xs transition hover:border-[#0F7097] hover:bg-sky-50/40"
+            className="group flex flex-wrap items-center justify-between gap-3 rounded-2xl border-2 border-[#09435B]/25 bg-white p-4 shadow-xs transition hover:border-[#0F7097] hover:bg-sky-50/40"
           >
             <div className="flex items-center gap-3.5">
-              <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#091D2E] text-[#F58E26] shadow-xs">
+              <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#09435B] text-[#F58E26] shadow-xs">
                 <FileCheck2 className="h-5 w-5" />
               </div>
               <div>
@@ -1069,7 +1069,7 @@ function DashboardInner({ user }: { user: CrusherMeUser }) {
                                 ? "bg-emerald-600 text-white"
                                 : isDirty
                                   ? "bg-[#F58E26] text-white hover:bg-[#e07d1b]"
-                                  : "bg-[#091D2E] text-white hover:bg-[#0F7097]"
+                                  : "bg-[#09435B] text-white hover:bg-[#0F7097]"
                             }`}
                           >
                             {justSaved ? (
@@ -1367,16 +1367,16 @@ function DepartmentQuickHome({ user }: { user: CrusherMeUser }) {
 
   return (
     <div className="space-y-6">
-      <div className="relative overflow-hidden rounded-2xl border border-[#0F7097]/30 bg-gradient-to-r from-[#071928] via-[#0B263B] to-[#08384E] p-6 text-white shadow-md">
+      <div className="relative overflow-hidden rounded-2xl border border-[#0F7097]/35 bg-gradient-to-r from-[#09435B] via-[#0D5A79] to-[#0F7097] p-6 text-white shadow-md">
         <div className="pointer-events-none absolute -top-20 -right-12 h-56 w-56 rounded-full bg-[#F58E26]/15 blur-3xl" />
         <p className="inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-widest text-[#F58E26]">
           <span className="h-1.5 w-1.5 rounded-full bg-[#F58E26]" />
-          {roleLabel} Workspace
+          JADUMONI STONE CRUSHER · {roleLabel} WORKSPACE
         </p>
         <h1 className="mt-1 text-2xl font-extrabold text-white">
           Welcome,{" "}
           {user.fullName === "aiKODX Owner"
-            ? "JB Electronics"
+            ? "Jadumoni Stone Crusher"
             : user.fullName || user.email}
         </h1>
         <p className="mt-1 text-xs text-slate-300">

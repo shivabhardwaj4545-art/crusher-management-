@@ -166,7 +166,7 @@ function ProductionContent({
   >([{ materialId: "", materialName: "", unitCode: "MT", qty: "" }]);
   const [outputs, setOutputs] = useState<
     Array<{ materialId: string; materialName: string; unitCode: string; qty: string }>
-  >([{ materialId: "", materialName: "", unitCode: "CFT", qty: "" }]);
+  >([{ materialId: "", materialName: "", unitCode: "MT", qty: "" }]);
 
   const prodQ = useQuery({
     queryKey: ["crusher-production"],
@@ -339,7 +339,7 @@ function ProductionContent({
         return {
           warehouseId: fgYard.id,
           ...(mat ? { materialId: mat.id } : { materialName: cleanName }),
-          unitCode: mat?.unit.code || row.unitCode || "CFT",
+          unitCode: mat?.unit.code || row.unitCode || "MT",
           quantityProduced: String(q),
           isByProduct: /dust/i.test(mat?.name ?? cleanName),
         };
@@ -412,7 +412,7 @@ function ProductionContent({
       setDieselUsed("");
       setDailyNote("");
       setInputs([{ materialId: "", materialName: "", unitCode: "MT", qty: "" }]);
-      setOutputs([{ materialId: "", materialName: "", unitCode: "CFT", qty: "" }]);
+      setOutputs([{ materialId: "", materialName: "", unitCode: "MT", qty: "" }]);
       qc.invalidateQueries({ queryKey: ["crusher-production"] });
       qc.invalidateQueries({ queryKey: ["crusher-inv"] });
       qc.invalidateQueries({ queryKey: ["crusher-master"] });
@@ -705,9 +705,10 @@ function ProductionContent({
                         className="w-16 shrink-0 rounded-xl border border-slate-300 bg-white px-2 py-2 text-xs font-semibold disabled:bg-slate-100"
                       >
                         <option value="MT">MT</option>
-                        <option value="CFT">CFT</option>
-                        <option value="TON">TON</option>
-                        <option value="CUM">CUM</option>
+                        <option value="CM">CM</option>
+                        {unitLabel && !["MT", "CM"].includes(unitLabel) && (
+                          <option value={unitLabel}>{unitLabel}</option>
+                        )}
                       </select>
                       <input
                         type="number"
@@ -757,7 +758,7 @@ function ProductionContent({
                   onClick={() =>
                     setOutputs([
                       ...outputs,
-                      { materialId: "", materialName: "", unitCode: "CFT", qty: "" },
+                      { materialId: "", materialName: "", unitCode: "MT", qty: "" },
                     ])
                   }
                   className="inline-flex items-center gap-1 rounded-lg border border-emerald-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-50"
@@ -772,7 +773,7 @@ function ProductionContent({
                   const selectedMat = out.materialId
                     ? fgMaterials.find((m) => m.id === out.materialId)
                     : undefined;
-                  const unitLabel = selectedMat?.unit.code || out.unitCode || "CFT";
+                  const unitLabel = selectedMat?.unit.code || out.unitCode || "MT";
                   return (
                     <div key={idx} className="flex items-start gap-2">
                       <div className="flex-1">
@@ -804,10 +805,11 @@ function ProductionContent({
                         }}
                         className="w-16 shrink-0 rounded-xl border border-slate-300 bg-white px-2 py-2 text-xs font-semibold disabled:bg-slate-100"
                       >
-                        <option value="CFT">CFT</option>
                         <option value="MT">MT</option>
-                        <option value="TON">TON</option>
-                        <option value="CUM">CUM</option>
+                        <option value="CM">CM</option>
+                        {unitLabel && !["MT", "CM"].includes(unitLabel) && (
+                          <option value={unitLabel}>{unitLabel}</option>
+                        )}
                       </select>
                       <input
                         type="number"

@@ -136,7 +136,7 @@ function DispatchContent({
   const [lines, setLines] = useState<SlipLineItem[]>([
     {
       materialId: "",
-      unitCode: "CFT",
+      unitCode: "MT",
       rate: "",
       quantity: "",
       amount: "",
@@ -350,7 +350,7 @@ function DispatchContent({
     setLines([
       {
         materialId: "",
-        unitCode: "CFT",
+        unitCode: "MT",
         rate: "",
         quantity: "",
         amount: "",
@@ -421,7 +421,7 @@ function DispatchContent({
             items: validLines.map((l) => ({
               warehouseId: finishedWarehouse.id,
               materialId: l.materialId,
-              unitCode: l.unitCode || "CFT",
+              unitCode: l.unitCode || "MT",
               loadedQty: String(l.quantity),
               dispatchedQty: String(l.quantity),
               lineAmount: String(l.amount),
@@ -460,7 +460,7 @@ function DispatchContent({
     setLines((prev) =>
       prev.map((l, i) => {
         if (i !== idx) return l;
-        const unitCode = mat?.unit?.code || "CFT";
+        const unitCode = mat?.unit?.code || "MT";
         const stdRate = Number(mat?.defaultSellingRate || 0);
         const rateStr = stdRate > 0 ? String(stdRate) : "";
         const qty = Number(l.quantity || 0);
@@ -797,7 +797,7 @@ function DispatchContent({
                     ...prev,
                     {
                       materialId: "",
-                      unitCode: "CFT",
+                      unitCode: "MT",
                       rate: "",
                       quantity: "",
                       amount: "",

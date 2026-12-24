@@ -81,7 +81,7 @@ export function CrusherSlipPrintShell({
                 onClick={() => onFormatChange("80mm")}
                 className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 transition ${
                   format === "80mm"
-                    ? "bg-[#091D2E] text-[#F58E26] shadow-xs"
+                    ? "bg-[#09435B] text-[#F58E26] shadow-xs"
                     : "text-slate-600 hover:text-slate-900"
                 }`}
               >
@@ -107,7 +107,7 @@ export function CrusherSlipPrintShell({
             <button
               type="button"
               onClick={onPrint}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-[#091D2E] px-3 py-1.5 text-xs font-bold text-[#F58E26] hover:bg-[#0F7097] hover:text-white"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[#09435B] px-3 py-1.5 text-xs font-bold text-[#F58E26] hover:bg-[#0F7097] hover:text-white"
             >
               <Printer className="h-3.5 w-3.5" />
               Print {format === "80mm" ? "80mm" : "Slip"}

@@ -503,9 +503,9 @@ export function CrusherShell({
     );
 
   const SidebarBody = (
-    <div className="flex h-full flex-col bg-[#081A28] text-slate-200 border-r border-white/10">
+    <div className="flex h-full flex-col bg-[#09435B] text-slate-100 border-r border-white/15">
       <div
-        className={`flex h-14 items-center border-b border-white/10 ${collapsed ? "justify-center px-2" : "justify-between px-4"
+        className={`flex h-14 items-center border-b border-white/15 ${collapsed ? "justify-center px-2" : "justify-between px-4"
           }`}
       >
         <div className="flex items-center gap-3 overflow-hidden">
@@ -515,10 +515,10 @@ export function CrusherShell({
           {!collapsed && (
             <div className="truncate">
               <p className="text-sm font-bold tracking-tight text-white">
-                JB Electronics
+                Jadumoni Stone Crusher
               </p>
-              <p className="text-[10px] font-medium text-sky-300/75">
-                Crusher Operations ERP
+              <p className="text-[10px] font-medium text-sky-200/85">
+                JB Electronics ERP
               </p>
             </div>
           )}
@@ -614,7 +614,7 @@ export function CrusherShell({
 
   const rawName = user.fullName || user.email;
   const displayName =
-    rawName === "aiKODX Owner" ? "JB Electronics" : rawName;
+    rawName === "aiKODX Owner" ? "Jadumoni Stone Crusher" : rawName;
   const roleLabel = user.roles?.[0] ?? "USER";
 
   return (

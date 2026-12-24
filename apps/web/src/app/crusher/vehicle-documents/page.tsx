@@ -476,7 +476,7 @@ function VehicleDocumentsContent({ canManage }: { canManage: boolean }) {
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
         <div className="flex items-center gap-3">
-          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#091D2E] text-[#F58E26]">
+          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#09435B] text-[#F58E26]">
             <FileCheck2 className="h-5 w-5" />
           </div>
           <div>
@@ -497,7 +497,7 @@ function VehicleDocumentsContent({ canManage }: { canManage: boolean }) {
               onClick={() => setViewMode("grouped")}
               className={`rounded-lg px-3 py-1.5 ${
                 viewMode === "grouped"
-                  ? "bg-[#091D2E] text-white"
+                  ? "bg-[#09435B] text-white"
                   : "text-slate-600 hover:text-slate-900"
               }`}
             >
@@ -508,7 +508,7 @@ function VehicleDocumentsContent({ canManage }: { canManage: boolean }) {
               onClick={() => setViewMode("list")}
               className={`rounded-lg px-3 py-1.5 ${
                 viewMode === "list"
-                  ? "bg-[#091D2E] text-white"
+                  ? "bg-[#09435B] text-white"
                   : "text-slate-600 hover:text-slate-900"
               }`}
             >
@@ -720,7 +720,7 @@ function VehicleDocumentsContent({ canManage }: { canManage: boolean }) {
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 bg-slate-50 px-5 py-3">
                     <div className="flex flex-wrap items-center gap-2.5">
-                      <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#091D2E] text-[#F58E26]">
+                      <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#09435B] text-[#F58E26]">
                         <Truck className="h-4 w-4" />
                       </div>
                       <div>
