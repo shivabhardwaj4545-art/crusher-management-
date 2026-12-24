@@ -93,6 +93,34 @@ function truncateText(str: string, maxChars: number): string {
 }
 
 /**
+ * Estimates rendered width in points for standard PDF Type1 Helvetica / Helvetica-Bold
+ * before PDF literal escaping so right-alignment does not double-count backslashes or clip caps.
+ */
+function estimatePdfTextWidth(text: string, size: number, bold: boolean): number {
+  const display = String(text ?? "")
+    .replace(/₹/g, "Rs.")
+    .replace(/[^\x20-\x7E]/g, " ");
+  let units = 0;
+  for (let i = 0; i < display.length; i++) {
+    const ch = display[i];
+    if (ch === " ") {
+      units += 0.28;
+    } else if (".,:;!'|iIljtfr".includes(ch)) {
+      units += bold ? 0.33 : 0.30;
+    } else if ("MWm%&@".includes(ch)) {
+      units += bold ? 0.88 : 0.84;
+    } else if (ch >= "A" && ch <= "Z") {
+      units += bold ? 0.71 : 0.67;
+    } else if (ch >= "0" && ch <= "9") {
+      units += 0.56;
+    } else {
+      units += bold ? 0.56 : 0.51;
+    }
+  }
+  return units * size;
+}
+
+/**
  * Generates a real, multi-page A4 binary PDF document (PDF 1.4 with standard Type1 Helvetica fonts)
  * so users can download complete Customer History directly as a `.pdf` file without external deps.
  */
@@ -151,9 +179,8 @@ export function buildCustomerHistoryPdfBlob(data: PdfCustomerHistoryInput): Blob
     bold = false,
     rgb = "0.1 0.12 0.16"
   ) => {
-    const clean = pdfClean(text);
-    const approxWidth = clean.length * size * (bold ? 0.51 : 0.47);
-    drawText(clean, Math.max(leftMargin, rightX - approxWidth), yPos, size, bold, rgb);
+    const approxWidth = estimatePdfTextWidth(text, size, bold);
+    drawText(text, Math.max(leftMargin, rightX - approxWidth), yPos, size, bold, rgb);
   };
 
   const drawLine = (x1: number, y1: number, x2: number, y2: number, lw = 0.6, rgb = "0.8 0.84 0.88") => {
@@ -514,34 +541,35 @@ export interface MonthlyRecordPdfInput {
 }
 
 /**
- * Generates a complete monthly Sales + Purchase + Credit Record PDF report.
+ * Generates a complete monthly Sales + Purchase + Credit Record PDF report in A4 Landscape
+ * so multi-column currency tables never overlap or clip.
  */
 export function buildMonthlyRecordPdfBlob(data: MonthlyRecordPdfInput): Blob {
-  const pageWidth = 595.28;
-  const pageHeight = 841.89;
-  const leftMargin = 30;
-  const rightEdge = pageWidth - 30;
-  const bottomMargin = 40;
+  const pageWidth = 841.89;
+  const pageHeight = 595.28;
+  const leftMargin = 28;
+  const rightEdge = pageWidth - 28;
+  const bottomMargin = 36;
 
   const pages: string[][] = [];
   let cmds: string[] = [];
-  let y = pageHeight - 36;
+  let y = pageHeight - 28;
 
   const startNewPage = (continued = false) => {
     if (cmds.length > 0) pages.push(cmds);
     cmds = [];
     if (continued) {
       cmds.push("0.035 0.263 0.357 rg");
-      cmds.push(`${leftMargin} ${pageHeight - 34} ${rightEdge - leftMargin} 20 re f`);
+      cmds.push(`${leftMargin} ${pageHeight - 32} ${rightEdge - leftMargin} 20 re f`);
       cmds.push("BT /F2 8.5 Tf 1 1 1 rg");
       cmds.push(
-        `1 0 0 1 ${leftMargin + 8} ${pageHeight - 27} Tm (${pdfClean(
+        `1 0 0 1 ${leftMargin + 10} ${pageHeight - 25} Tm (${pdfClean(
           `${data.firm.firmName} - Monthly Record (${data.monthLabel})`
         )}) Tj ET`
       );
-      y = pageHeight - 50;
+      y = pageHeight - 46;
     } else {
-      y = pageHeight - 34;
+      y = pageHeight - 28;
     }
   };
 
@@ -571,9 +599,8 @@ export function buildMonthlyRecordPdfBlob(data: MonthlyRecordPdfInput): Blob {
     bold = false,
     rgb = "0.1 0.12 0.16"
   ) => {
-    const clean = pdfClean(text);
-    const approxWidth = clean.length * size * (bold ? 0.51 : 0.47);
-    drawText(clean, Math.max(leftMargin, rightX - approxWidth), yPos, size, bold, rgb);
+    const approxWidth = estimatePdfTextWidth(text, size, bold);
+    drawText(text, Math.max(leftMargin, rightX - approxWidth), yPos, size, bold, rgb);
   };
 
   const drawLine = (x1: number, y1: number, x2: number, y2: number, lw = 0.6, rgb = "0.8 0.84 0.88") => {
@@ -587,27 +614,27 @@ export function buildMonthlyRecordPdfBlob(data: MonthlyRecordPdfInput): Blob {
   cmds.push("0.961 0.557 0.149 rg");
   cmds.push(`${leftMargin} ${y - 49} ${rightEdge - leftMargin} 3 re f`);
 
-  drawText(data.firm.firmName.toUpperCase(), leftMargin + 12, y - 14, 13.5, true, "1 1 1");
+  drawText(data.firm.firmName.toUpperCase(), leftMargin + 14, y - 14, 15, true, "1 1 1");
   drawText(
     `${data.firm.address} | ${data.firm.contactPhones}${data.firm.gstin ? ` | GSTIN: ${data.firm.gstin}` : ""}`,
-    leftMargin + 12,
-    y - 29,
-    8,
+    leftMargin + 14,
+    y - 30,
+    8.5,
     false,
     "0.88 0.94 0.98"
   );
-  drawRightText("MONTHLY SALES, PURCHASE & CREDIT", rightEdge - 10, y - 14, 9.5, true, "1 0.85 0.65");
+  drawRightText("MONTHLY SALES, PURCHASE & CREDIT", rightEdge - 14, y - 14, 10.5, true, "1 0.85 0.65");
   drawRightText(
     `${data.monthLabel} (${data.dateFrom} to ${data.dateTo})`,
-    rightEdge - 10,
-    y - 29,
-    8,
+    rightEdge - 14,
+    y - 30,
+    8.5,
     false,
     "0.88 0.94 0.98"
   );
   y -= 62;
 
-  // Monthly Executive Summary Box
+  // Monthly Executive Summary Box (4 wide KPI cards across 785.89pt)
   cmds.push("0.97 0.98 0.99 rg");
   cmds.push(`${leftMargin} ${y - 44} ${rightEdge - leftMargin} 44 re f`);
   cmds.push("0.6 w 0.82 0.86 0.9 RG");
@@ -641,12 +668,21 @@ export function buildMonthlyRecordPdfBlob(data: MonthlyRecordPdfInput): Blob {
     },
   ];
   kpis.forEach((k, idx) => {
-    const kx = leftMargin + idx * kpiW + 7;
-    drawText(k.label, kx, y - 12, 6.8, true, "0.4 0.45 0.52");
-    drawText(k.val, kx, y - 26, 8.5, true, k.rgb);
-    drawText(k.sub, kx, y - 37, 6.8, false, "0.42 0.46 0.52");
+    const kx = leftMargin + idx * kpiW + 12;
+    drawText(k.label, kx, y - 12, 7.2, true, "0.4 0.45 0.52");
+    drawText(k.val, kx, y - 26, 9.5, true, k.rgb);
+    drawText(k.sub, kx, y - 37, 7, false, "0.42 0.46 0.52");
   });
   y -= 58;
+
+  // Shared column anchors for Sales & Purchases (90pt width per currency column)
+  const colDateX = leftMargin + 4;
+  const colRefX = leftMargin + 70;
+  const colPartyX = leftMargin + 178;
+  const colMatX = leftMargin + 362;
+  const colTotalRightX = rightEdge - 184;
+  const colPaidRightX = rightEdge - 94;
+  const colDueRightX = rightEdge - 4;
 
   // SECTION 1: SALES RECORD
   ensureSpace(46);
@@ -656,13 +692,13 @@ export function buildMonthlyRecordPdfBlob(data: MonthlyRecordPdfInput): Blob {
   y -= 12;
 
   const drawSalesHeader = () => {
-    drawText("Date", leftMargin + 2, y, 7.5, true);
-    drawText("Slip / Challan", leftMargin + 56, y, 7.5, true);
-    drawText("Customer & Vehicle", leftMargin + 136, y, 7.5, true);
-    drawText("Material & Qty", leftMargin + 258, y, 7.5, true);
-    drawRightText("Total", rightEdge - 92, y, 7.5, true);
-    drawRightText("Paid", rightEdge - 46, y, 7.5, true);
-    drawRightText("Due", rightEdge - 2, y, 7.5, true);
+    drawText("Date", colDateX, y, 7.8, true);
+    drawText("Slip / Challan", colRefX, y, 7.8, true);
+    drawText("Customer & Vehicle", colPartyX, y, 7.8, true);
+    drawText("Material & Qty", colMatX, y, 7.8, true);
+    drawRightText("Total", colTotalRightX, y, 7.8, true);
+    drawRightText("Paid", colPaidRightX, y, 7.8, true);
+    drawRightText("Due", colDueRightX, y, 7.8, true);
     y -= 4;
     drawLine(leftMargin, y, rightEdge, y, 0.7, "0.7 0.75 0.8");
     y -= 11;
@@ -678,26 +714,27 @@ export function buildMonthlyRecordPdfBlob(data: MonthlyRecordPdfInput): Blob {
         startNewPage(true);
         drawSalesHeader();
       }
-      drawText(s.date, leftMargin + 2, y, 7.5);
-      drawText(truncateText(`${s.serialNo}/${s.challanNumber}`, 16), leftMargin + 56, y, 7.5, true);
-      drawText(truncateText(`${s.customerName} (${s.vehicleNumber})`, 25), leftMargin + 136, y, 7.5);
-      drawText(truncateText(s.materialsSummary, 31), leftMargin + 258, y, 7.2);
-      drawRightText(fmtAmt(s.totalAmountRs), rightEdge - 92, y, 7.5, true);
-      drawRightText(fmtAmt(s.paidAmountRs), rightEdge - 46, y, 7.5);
+      drawText(s.date, colDateX, y, 7.6);
+      drawText(truncateText(`${s.serialNo}/${s.challanNumber}`, 20), colRefX, y, 7.6, true);
+      drawText(truncateText(`${s.customerName} (${s.vehicleNumber})`, 34), colPartyX, y, 7.6);
+      drawText(truncateText(s.materialsSummary, 38), colMatX, y, 7.5);
+      drawRightText(fmtAmt(s.totalAmountRs), colTotalRightX, y, 7.6, true);
+      drawRightText(fmtAmt(s.paidAmountRs), colPaidRightX, y, 7.6);
       drawRightText(
         fmtAmt(s.balanceDueRs),
-        rightEdge - 2,
+        colDueRightX,
         y,
-        7.5,
+        7.6,
         true,
         Number(s.balanceDueRs) > 0 ? "0.75 0.1 0.1" : "0.1 0.12 0.16"
       );
       y -= 12.5;
     }
+    ensureSpace(18);
     drawLine(leftMargin, y + 3, rightEdge, y + 3, 0.5, "0.78 0.82 0.86");
     y -= 6;
-    drawText(`Sales Totals (Taxable ${fmtAmt(data.summary.salesTaxableRs)} + GST ${fmtAmt(data.summary.salesGstRs)})`, leftMargin + 2, y, 7.8, true);
-    drawRightText(fmtAmt(data.summary.salesTotalRs), rightEdge - 92, y, 8, true, "0.035 0.263 0.357");
+    drawText(`Sales Totals (Taxable ${fmtAmt(data.summary.salesTaxableRs)} + GST ${fmtAmt(data.summary.salesGstRs)})`, colDateX, y, 8, true);
+    drawRightText(fmtAmt(data.summary.salesTotalRs), colTotalRightX, y, 8, true, "0.035 0.263 0.357");
     y -= 18;
   }
 
@@ -709,13 +746,13 @@ export function buildMonthlyRecordPdfBlob(data: MonthlyRecordPdfInput): Blob {
   y -= 12;
 
   const drawPurchaseHeader = () => {
-    drawText("Date", leftMargin + 2, y, 7.5, true);
-    drawText("Ref / Mode", leftMargin + 56, y, 7.5, true);
-    drawText("Supplier / Source", leftMargin + 142, y, 7.5, true);
-    drawText("Material & Qty", leftMargin + 258, y, 7.5, true);
-    drawRightText("Total Cost", rightEdge - 92, y, 7.5, true);
-    drawRightText("Paid", rightEdge - 46, y, 7.5, true);
-    drawRightText("Due", rightEdge - 2, y, 7.5, true);
+    drawText("Date", colDateX, y, 7.8, true);
+    drawText("Ref / Mode", colRefX, y, 7.8, true);
+    drawText("Supplier / Source", colPartyX, y, 7.8, true);
+    drawText("Material & Qty", colMatX, y, 7.8, true);
+    drawRightText("Total Cost", colTotalRightX, y, 7.8, true);
+    drawRightText("Paid", colPaidRightX, y, 7.8, true);
+    drawRightText("Due", colDueRightX, y, 7.8, true);
     y -= 4;
     drawLine(leftMargin, y, rightEdge, y, 0.7, "0.7 0.75 0.8");
     y -= 11;
@@ -731,43 +768,50 @@ export function buildMonthlyRecordPdfBlob(data: MonthlyRecordPdfInput): Blob {
         startNewPage(true);
         drawPurchaseHeader();
       }
-      drawText(p.date, leftMargin + 2, y, 7.5);
-      drawText(truncateText(`${p.referenceNo}`, 16), leftMargin + 56, y, 7.5, true);
-      drawText(truncateText(p.supplierOrSource, 23), leftMargin + 142, y, 7.5);
-      drawText(truncateText(p.materialsSummary, 31), leftMargin + 258, y, 7.2);
-      drawRightText(fmtAmt(p.totalCostRs), rightEdge - 92, y, 7.5, true);
-      drawRightText(fmtAmt(p.paidAmountRs), rightEdge - 46, y, 7.5);
+      drawText(p.date, colDateX, y, 7.6);
+      drawText(truncateText(`${p.referenceNo}`, 20), colRefX, y, 7.6, true);
+      drawText(truncateText(p.supplierOrSource, 34), colPartyX, y, 7.6);
+      drawText(truncateText(p.materialsSummary, 38), colMatX, y, 7.5);
+      drawRightText(fmtAmt(p.totalCostRs), colTotalRightX, y, 7.6, true);
+      drawRightText(fmtAmt(p.paidAmountRs), colPaidRightX, y, 7.6);
       drawRightText(
         fmtAmt(p.payableDueRs),
-        rightEdge - 2,
+        colDueRightX,
         y,
-        7.5,
+        7.6,
         true,
         Number(p.payableDueRs) > 0 ? "0.75 0.1 0.1" : "0.1 0.12 0.16"
       );
       y -= 12.5;
     }
+    ensureSpace(18);
     drawLine(leftMargin, y + 3, rightEdge, y + 3, 0.5, "0.78 0.82 0.86");
     y -= 6;
-    drawText(`Purchases Total (Material ${fmtAmt(data.summary.purchasesMaterialRs)})`, leftMargin + 2, y, 7.8, true);
-    drawRightText(fmtAmt(data.summary.purchasesTotalCostRs), rightEdge - 92, y, 8, true, "0.035 0.263 0.357");
+    drawText(`Purchases Total (Material ${fmtAmt(data.summary.purchasesMaterialRs)})`, colDateX, y, 8, true);
+    drawRightText(fmtAmt(data.summary.purchasesTotalCostRs), colTotalRightX, y, 8, true, "0.035 0.263 0.357");
     y -= 18;
   }
 
-  // SECTION 3: CUSTOMER CREDIT & RECEIPTS
+  // SECTION 3: CREDIT RECORD — CUSTOMER BALANCES
   ensureSpace(46);
-  drawText(`3. CREDIT RECORD — CUSTOMER BALANCES (${data.customerCreditSummary.length} ACCOUNTS)`, leftMargin, y, 10, true, "0.035 0.263 0.357");
+  drawText(`3. CREDIT RECORD - CUSTOMER BALANCES (${data.customerCreditSummary.length} ACCOUNTS)`, leftMargin, y, 10, true, "0.035 0.263 0.357");
   y -= 8;
   drawLine(leftMargin, y, rightEdge, y, 1, "0.035 0.263 0.357");
   y -= 12;
 
+  const ccOpenX = rightEdge - 400;
+  const ccBillX = rightEdge - 300;
+  const ccCashX = rightEdge - 200;
+  const ccBankX = rightEdge - 100;
+  const ccDueX = rightEdge - 4;
+
   const drawCreditHeader = () => {
-    drawText("Customer (Code & Phone)", leftMargin + 2, y, 7.5, true);
-    drawRightText("Opening Due", rightEdge - 236, y, 7.5, true);
-    drawRightText("Month Billed", rightEdge - 170, y, 7.5, true);
-    drawRightText("Cash Paid", rightEdge - 110, y, 7.5, true);
-    drawRightText("Bank/UPI", rightEdge - 54, y, 7.5, true);
-    drawRightText("Closing Due", rightEdge - 2, y, 7.5, true);
+    drawText("Customer (Code & Phone)", colDateX, y, 7.8, true);
+    drawRightText("Opening Due", ccOpenX, y, 7.8, true);
+    drawRightText("Month Billed", ccBillX, y, 7.8, true);
+    drawRightText("Cash Paid", ccCashX, y, 7.8, true);
+    drawRightText("Bank/UPI", ccBankX, y, 7.8, true);
+    drawRightText("Closing Due", ccDueX, y, 7.8, true);
     y -= 4;
     drawLine(leftMargin, y, rightEdge, y, 0.7, "0.7 0.75 0.8");
     y -= 11;
@@ -784,25 +828,26 @@ export function buildMonthlyRecordPdfBlob(data: MonthlyRecordPdfInput): Blob {
         drawCreditHeader();
       }
       const label = c.phone ? `${c.name} (${c.phone})` : `${c.name} (${c.code})`;
-      drawText(truncateText(label, 38), leftMargin + 2, y, 7.5, true);
-      drawRightText(fmtAmt(c.openingDueRs), rightEdge - 236, y, 7.5);
-      drawRightText(fmtAmt(c.monthSalesRs), rightEdge - 170, y, 7.5);
-      drawRightText(fmtAmt(c.monthCashPaidRs), rightEdge - 110, y, 7.5);
-      drawRightText(fmtAmt(c.monthBankUpiPaidRs), rightEdge - 54, y, 7.5);
+      drawText(truncateText(label, 52), colDateX, y, 7.6, true);
+      drawRightText(fmtAmt(c.openingDueRs), ccOpenX, y, 7.6);
+      drawRightText(fmtAmt(c.monthSalesRs), ccBillX, y, 7.6);
+      drawRightText(fmtAmt(c.monthCashPaidRs), ccCashX, y, 7.6);
+      drawRightText(fmtAmt(c.monthBankUpiPaidRs), ccBankX, y, 7.6);
       drawRightText(
         fmtAmt(c.closingDueRs),
-        rightEdge - 2,
+        ccDueX,
         y,
-        7.5,
+        7.6,
         true,
         Number(c.closingDueRs) > 0 ? "0.75 0.1 0.1" : "0.04 0.45 0.28"
       );
       y -= 12.5;
     }
+    ensureSpace(18);
     drawLine(leftMargin, y + 3, rightEdge, y + 3, 0.5, "0.78 0.82 0.86");
     y -= 6;
-    drawText("Total Customer Pending Credit Due", leftMargin + 2, y, 7.8, true);
-    drawRightText(fmtAmt(data.summary.totalCustomerCreditDueRs), rightEdge - 2, y, 8.2, true, "0.75 0.1 0.1");
+    drawText("Total Customer Pending Credit Due", colDateX, y, 8, true);
+    drawRightText(fmtAmt(data.summary.totalCustomerCreditDueRs), ccDueX, y, 8.2, true, "0.75 0.1 0.1");
     y -= 18;
   }
 
@@ -814,11 +859,11 @@ export function buildMonthlyRecordPdfBlob(data: MonthlyRecordPdfInput): Blob {
   y -= 12;
 
   const drawReceiptHeader = () => {
-    drawText("Date", leftMargin + 2, y, 7.5, true);
-    drawText("Receipt #", leftMargin + 60, y, 7.5, true);
-    drawText("Customer", leftMargin + 148, y, 7.5, true);
-    drawText("Mode & Ref", leftMargin + 315, y, 7.5, true);
-    drawRightText("Amount", rightEdge - 2, y, 7.5, true);
+    drawText("Date", colDateX, y, 7.8, true);
+    drawText("Receipt #", colRefX, y, 7.8, true);
+    drawText("Customer", colPartyX, y, 7.8, true);
+    drawText("Mode & Ref", colMatX, y, 7.8, true);
+    drawRightText("Amount", colDueRightX, y, 7.8, true);
     y -= 4;
     drawLine(leftMargin, y, rightEdge, y, 0.7, "0.7 0.75 0.8");
     y -= 11;
@@ -834,11 +879,11 @@ export function buildMonthlyRecordPdfBlob(data: MonthlyRecordPdfInput): Blob {
         startNewPage(true);
         drawReceiptHeader();
       }
-      drawText(r.date, leftMargin + 2, y, 7.5);
-      drawText(r.paymentNumber, leftMargin + 60, y, 7.5, true);
-      drawText(truncateText(r.customerName, 30), leftMargin + 148, y, 7.5);
-      drawText(truncateText(`${r.paymentMethod}${r.transactionRef ? ` (${r.transactionRef})` : ""}`, 28), leftMargin + 315, y, 7.5);
-      drawRightText(fmtAmt(r.amountRs), rightEdge - 2, y, 7.5, true);
+      drawText(r.date, colDateX, y, 7.6);
+      drawText(r.paymentNumber, colRefX, y, 7.6, true);
+      drawText(truncateText(r.customerName, 34), colPartyX, y, 7.6);
+      drawText(truncateText(`${r.paymentMethod}${r.transactionRef ? ` (${r.transactionRef})` : ""}`, 46), colMatX, y, 7.6);
+      drawRightText(fmtAmt(r.amountRs), colDueRightX, y, 7.6, true);
       y -= 12.5;
     }
     y -= 8;
@@ -851,20 +896,31 @@ export function buildMonthlyRecordPdfBlob(data: MonthlyRecordPdfInput): Blob {
     drawLine(leftMargin, y, rightEdge, y, 1, "0.035 0.263 0.357");
     y -= 12;
 
-    drawText("Supplier", leftMargin + 2, y, 7.5, true);
-    drawRightText("Month Billed", rightEdge - 160, y, 7.5, true);
-    drawRightText("Month Paid", rightEdge - 80, y, 7.5, true);
-    drawRightText("Payable Due", rightEdge - 2, y, 7.5, true);
+    const scBillX = rightEdge - 200;
+    const scPaidX = rightEdge - 100;
+    const scDueX = rightEdge - 4;
+
+    drawText("Supplier", colDateX, y, 7.8, true);
+    drawRightText("Month Billed", scBillX, y, 7.8, true);
+    drawRightText("Month Paid", scPaidX, y, 7.8, true);
+    drawRightText("Payable Due", scDueX, y, 7.8, true);
     y -= 4;
     drawLine(leftMargin, y, rightEdge, y, 0.7, "0.7 0.75 0.8");
     y -= 11;
 
     for (const sc of data.supplierCreditSummary) {
       ensureSpace(16);
-      drawText(truncateText(`${sc.name}${sc.phone ? ` (${sc.phone})` : ""}`, 46), leftMargin + 2, y, 7.5, true);
-      drawRightText(fmtAmt(sc.monthPurchasesRs), rightEdge - 160, y, 7.5);
-      drawRightText(fmtAmt(sc.monthPaidRs), rightEdge - 80, y, 7.5);
-      drawRightText(fmtAmt(sc.closingPayableDueRs), rightEdge - 2, y, 7.5, true);
+      drawText(truncateText(`${sc.name}${sc.phone ? ` (${sc.phone})` : ""}`, 68), colDateX, y, 7.6, true);
+      drawRightText(fmtAmt(sc.monthPurchasesRs), scBillX, y, 7.6);
+      drawRightText(fmtAmt(sc.monthPaidRs), scPaidX, y, 7.6);
+      drawRightText(
+        fmtAmt(sc.closingPayableDueRs),
+        scDueX,
+        y,
+        7.6,
+        true,
+        Number(sc.closingPayableDueRs) > 0 ? "0.75 0.1 0.1" : "0.1 0.12 0.16"
+      );
       y -= 12.5;
     }
   }
@@ -872,9 +928,9 @@ export function buildMonthlyRecordPdfBlob(data: MonthlyRecordPdfInput): Blob {
   pages.push(cmds);
   const totalPages = pages.length;
   pages.forEach((pCmds, idx) => {
-    const fText = `Page ${idx + 1} of ${totalPages} - ${pdfClean(data.firm.firmName)} (${data.monthLabel})`;
+    const fText = pdfClean(`Page ${idx + 1} of ${totalPages} - ${data.firm.firmName} (${data.monthLabel})`);
     pCmds.push("BT /F1 7.5 Tf 0.45 0.5 0.55 rg");
-    pCmds.push(`1 0 0 1 ${leftMargin} 20 Tm (${fText}) Tj ET`);
+    pCmds.push(`1 0 0 1 ${leftMargin} 18 Tm (${fText}) Tj ET`);
   });
 
   return assemblePdfBlob(pages, pageWidth, pageHeight);
