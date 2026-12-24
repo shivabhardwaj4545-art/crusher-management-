@@ -4,6 +4,7 @@ import React, { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Download, Printer, RefreshCw } from "lucide-react";
 import { CrusherShell } from "@/components/crusher/CrusherShell";
+import { MonthlyRecordDownloadCard } from "@/components/crusher/MonthlyRecordDownloadCard";
 import { apiFetch } from "@/lib/api";
 
 const REPORT_SUITES = [
@@ -85,6 +86,11 @@ function ReportsInner() {
             <RefreshCw className="h-4 w-4" />
           </button>
         </div>
+      </div>
+
+      {/* 1-Click Monthly Sales, Purchases & Credit Download */}
+      <div className="print:hidden">
+        <MonthlyRecordDownloadCard compact />
       </div>
 
       {/* Suite Selector + Date Range */}

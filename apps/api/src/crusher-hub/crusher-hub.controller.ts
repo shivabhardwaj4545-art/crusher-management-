@@ -327,6 +327,16 @@ export class CrusherHubController {
     res.send(out.csv);
   }
 
+  @Get("monthly-record")
+  @RequirePermission("reports", "read")
+  @Header("Cache-Control", "private, no-store")
+  getMonthlyRecord(
+    @Req() req: Request & { user: AuthenticatedUser },
+    @Query("month") month?: string
+  ) {
+    return this.svc.getMonthlyRecord(req.user.organizationId, month);
+  }
+
   @Get("audit-logs")
   @RequirePermission("audit", "read")
   @Header("Cache-Control", "private, no-store")

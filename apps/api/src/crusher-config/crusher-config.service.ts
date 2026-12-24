@@ -277,7 +277,6 @@ export class CrusherConfigService {
         where: {
           organizationId,
           isActive: true,
-          code: { notIn: ["CEM-OPC53", "EL-XLPE-11KV", "STEEL-TMT"] },
           ...(classification ? { classification } : {}),
         },
         include: {

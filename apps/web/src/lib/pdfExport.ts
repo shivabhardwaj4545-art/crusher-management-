@@ -382,6 +382,10 @@ export function buildCustomerHistoryPdfBlob(data: PdfCustomerHistoryInput): Blob
     pCmds.push(`1 0 0 1 ${leftMargin} 20 Tm (${fText}) Tj ET`);
   });
 
+  return assemblePdfBlob(pages, pageWidth, pageHeight);
+}
+
+function assemblePdfBlob(pages: string[][], pageWidth: number, pageHeight: number): Blob {
   // Assemble valid PDF 1.4 byte structure
   const objects: string[] = [];
   objects.push("<< /Type /Catalog /Pages 2 0 R >>"); // 1
@@ -417,4 +421,587 @@ export function buildCustomerHistoryPdfBlob(data: PdfCustomerHistoryInput): Blob
   pdfStr += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xrefOffset}\n%%EOF`;
 
   return new Blob([pdfStr], { type: "application/pdf" });
+}
+
+export interface MonthlyRecordPdfInput {
+  month: string;
+  monthLabel: string;
+  dateFrom: string;
+  dateTo: string;
+  firm: {
+    firmName: string;
+    address: string;
+    contactPhones: string;
+    gstin?: string | null;
+  };
+  summary: {
+    salesCount: number;
+    salesTaxableRs: string;
+    salesGstRs: string;
+    salesTotalRs: string;
+    collectionsCount: number;
+    cashCollectedRs: string;
+    bankUpiCollectedRs: string;
+    totalCollectedRs: string;
+    purchasesCount: number;
+    purchasesMaterialRs: string;
+    purchasesTotalCostRs: string;
+    supplierPaidInMonthRs: string;
+    totalCustomerCreditDueRs: string;
+    totalSupplierPayableDueRs: string;
+  };
+  salesRecords: Array<{
+    date: string;
+    serialNo: string;
+    dispatchNumber: string;
+    challanNumber: string;
+    transitDocNo: string;
+    customerName: string;
+    vehicleNumber: string;
+    driverName: string;
+    materialsSummary: string;
+    subtotalRs: string;
+    gstRs: string;
+    transportRoyaltyRs: string;
+    totalAmountRs: string;
+    paidAmountRs: string;
+    balanceDueRs: string;
+    status: string;
+  }>;
+  purchaseRecords: Array<{
+    date: string;
+    referenceNo: string;
+    sourcingMode: string;
+    supplierOrSource: string;
+    vehicleNumber: string;
+    royaltyChallanNo: string;
+    materialsSummary: string;
+    materialValueRs: string;
+    extraChargesRs: string;
+    taxRs: string;
+    totalCostRs: string;
+    paidAmountRs: string;
+    payableDueRs: string;
+    status: string;
+  }>;
+  customerCreditSummary: Array<{
+    code: string;
+    name: string;
+    phone: string;
+    openingDueRs: string;
+    monthSalesRs: string;
+    monthCashPaidRs: string;
+    monthBankUpiPaidRs: string;
+    monthTotalPaidRs: string;
+    closingDueRs: string;
+  }>;
+  paymentReceipts: Array<{
+    date: string;
+    paymentNumber: string;
+    customerName: string;
+    paymentMethod: string;
+    transactionRef: string;
+    amountRs: string;
+  }>;
+  supplierCreditSummary: Array<{
+    code: string;
+    name: string;
+    phone: string;
+    monthPurchasesRs: string;
+    monthPaidRs: string;
+    closingPayableDueRs: string;
+  }>;
+}
+
+/**
+ * Generates a complete monthly Sales + Purchase + Credit Record PDF report.
+ */
+export function buildMonthlyRecordPdfBlob(data: MonthlyRecordPdfInput): Blob {
+  const pageWidth = 595.28;
+  const pageHeight = 841.89;
+  const leftMargin = 30;
+  const rightEdge = pageWidth - 30;
+  const bottomMargin = 40;
+
+  const pages: string[][] = [];
+  let cmds: string[] = [];
+  let y = pageHeight - 36;
+
+  const startNewPage = (continued = false) => {
+    if (cmds.length > 0) pages.push(cmds);
+    cmds = [];
+    if (continued) {
+      cmds.push("0.035 0.263 0.357 rg");
+      cmds.push(`${leftMargin} ${pageHeight - 34} ${rightEdge - leftMargin} 20 re f`);
+      cmds.push("BT /F2 8.5 Tf 1 1 1 rg");
+      cmds.push(
+        `1 0 0 1 ${leftMargin + 8} ${pageHeight - 27} Tm (${pdfClean(
+          `${data.firm.firmName} - Monthly Record (${data.monthLabel})`
+        )}) Tj ET`
+      );
+      y = pageHeight - 50;
+    } else {
+      y = pageHeight - 34;
+    }
+  };
+
+  const ensureSpace = (needed: number) => {
+    if (y - needed < bottomMargin) {
+      startNewPage(true);
+    }
+  };
+
+  const drawText = (
+    text: string,
+    x: number,
+    yPos: number,
+    size = 8.5,
+    bold = false,
+    rgb = "0.1 0.12 0.16"
+  ) => {
+    cmds.push(`BT /${bold ? "F2" : "F1"} ${size} Tf ${rgb} rg`);
+    cmds.push(`1 0 0 1 ${x.toFixed(2)} ${yPos.toFixed(2)} Tm (${pdfClean(text)}) Tj ET`);
+  };
+
+  const drawRightText = (
+    text: string,
+    rightX: number,
+    yPos: number,
+    size = 8.5,
+    bold = false,
+    rgb = "0.1 0.12 0.16"
+  ) => {
+    const clean = pdfClean(text);
+    const approxWidth = clean.length * size * (bold ? 0.51 : 0.47);
+    drawText(clean, Math.max(leftMargin, rightX - approxWidth), yPos, size, bold, rgb);
+  };
+
+  const drawLine = (x1: number, y1: number, x2: number, y2: number, lw = 0.6, rgb = "0.8 0.84 0.88") => {
+    cmds.push(`${lw} w ${rgb} RG ${x1.toFixed(2)} ${y1.toFixed(2)} m ${x2.toFixed(2)} ${y2.toFixed(2)} l S`);
+  };
+
+  // Page 1 Header (#09435B + #F58E26 accent)
+  startNewPage(false);
+  cmds.push("0.035 0.263 0.357 rg");
+  cmds.push(`${leftMargin} ${y - 46} ${rightEdge - leftMargin} 50 re f`);
+  cmds.push("0.961 0.557 0.149 rg");
+  cmds.push(`${leftMargin} ${y - 49} ${rightEdge - leftMargin} 3 re f`);
+
+  drawText(data.firm.firmName.toUpperCase(), leftMargin + 12, y - 14, 13.5, true, "1 1 1");
+  drawText(
+    `${data.firm.address} | ${data.firm.contactPhones}${data.firm.gstin ? ` | GSTIN: ${data.firm.gstin}` : ""}`,
+    leftMargin + 12,
+    y - 29,
+    8,
+    false,
+    "0.88 0.94 0.98"
+  );
+  drawRightText("MONTHLY SALES, PURCHASE & CREDIT", rightEdge - 10, y - 14, 9.5, true, "1 0.85 0.65");
+  drawRightText(
+    `${data.monthLabel} (${data.dateFrom} to ${data.dateTo})`,
+    rightEdge - 10,
+    y - 29,
+    8,
+    false,
+    "0.88 0.94 0.98"
+  );
+  y -= 62;
+
+  // Monthly Executive Summary Box
+  cmds.push("0.97 0.98 0.99 rg");
+  cmds.push(`${leftMargin} ${y - 44} ${rightEdge - leftMargin} 44 re f`);
+  cmds.push("0.6 w 0.82 0.86 0.9 RG");
+  cmds.push(`${leftMargin} ${y - 44} ${rightEdge - leftMargin} 44 re S`);
+
+  const kpiW = (rightEdge - leftMargin) / 4;
+  const kpis = [
+    {
+      label: `SALES (${data.summary.salesCount} SLIPS)`,
+      val: fmtAmt(data.summary.salesTotalRs),
+      sub: `GST: ${fmtAmt(data.summary.salesGstRs)}`,
+      rgb: "0.035 0.263 0.357",
+    },
+    {
+      label: `PURCHASES (${data.summary.purchasesCount} REC)`,
+      val: fmtAmt(data.summary.purchasesTotalCostRs),
+      sub: `Paid: ${fmtAmt(data.summary.supplierPaidInMonthRs)}`,
+      rgb: "0.08 0.12 0.18",
+    },
+    {
+      label: `COLLECTED (${data.summary.collectionsCount} RCP)`,
+      val: fmtAmt(data.summary.totalCollectedRs),
+      sub: `Cash: ${fmtAmt(data.summary.cashCollectedRs)}`,
+      rgb: "0.04 0.45 0.28",
+    },
+    {
+      label: "TOTAL CREDIT DUE",
+      val: fmtAmt(data.summary.totalCustomerCreditDueRs),
+      sub: `Sup Due: ${fmtAmt(data.summary.totalSupplierPayableDueRs)}`,
+      rgb: Number(data.summary.totalCustomerCreditDueRs) > 0 ? "0.75 0.1 0.1" : "0.08 0.12 0.18",
+    },
+  ];
+  kpis.forEach((k, idx) => {
+    const kx = leftMargin + idx * kpiW + 7;
+    drawText(k.label, kx, y - 12, 6.8, true, "0.4 0.45 0.52");
+    drawText(k.val, kx, y - 26, 8.5, true, k.rgb);
+    drawText(k.sub, kx, y - 37, 6.8, false, "0.42 0.46 0.52");
+  });
+  y -= 58;
+
+  // SECTION 1: SALES RECORD
+  ensureSpace(46);
+  drawText(`1. SALES RECORD (${data.salesRecords.length} DISPATCH SLIPS)`, leftMargin, y, 10, true, "0.035 0.263 0.357");
+  y -= 8;
+  drawLine(leftMargin, y, rightEdge, y, 1, "0.035 0.263 0.357");
+  y -= 12;
+
+  const drawSalesHeader = () => {
+    drawText("Date", leftMargin + 2, y, 7.5, true);
+    drawText("Slip / Challan", leftMargin + 56, y, 7.5, true);
+    drawText("Customer & Vehicle", leftMargin + 136, y, 7.5, true);
+    drawText("Material & Qty", leftMargin + 258, y, 7.5, true);
+    drawRightText("Total", rightEdge - 92, y, 7.5, true);
+    drawRightText("Paid", rightEdge - 46, y, 7.5, true);
+    drawRightText("Due", rightEdge - 2, y, 7.5, true);
+    y -= 4;
+    drawLine(leftMargin, y, rightEdge, y, 0.7, "0.7 0.75 0.8");
+    y -= 11;
+  };
+  drawSalesHeader();
+
+  if (data.salesRecords.length === 0) {
+    drawText("No sales dispatches recorded for this month.", leftMargin + 4, y, 8, false, "0.45 0.5 0.55");
+    y -= 16;
+  } else {
+    for (const s of data.salesRecords) {
+      if (y - 22 < bottomMargin) {
+        startNewPage(true);
+        drawSalesHeader();
+      }
+      drawText(s.date, leftMargin + 2, y, 7.5);
+      drawText(truncateText(`${s.serialNo}/${s.challanNumber}`, 16), leftMargin + 56, y, 7.5, true);
+      drawText(truncateText(`${s.customerName} (${s.vehicleNumber})`, 25), leftMargin + 136, y, 7.5);
+      drawText(truncateText(s.materialsSummary, 31), leftMargin + 258, y, 7.2);
+      drawRightText(fmtAmt(s.totalAmountRs), rightEdge - 92, y, 7.5, true);
+      drawRightText(fmtAmt(s.paidAmountRs), rightEdge - 46, y, 7.5);
+      drawRightText(
+        fmtAmt(s.balanceDueRs),
+        rightEdge - 2,
+        y,
+        7.5,
+        true,
+        Number(s.balanceDueRs) > 0 ? "0.75 0.1 0.1" : "0.1 0.12 0.16"
+      );
+      y -= 12.5;
+    }
+    drawLine(leftMargin, y + 3, rightEdge, y + 3, 0.5, "0.78 0.82 0.86");
+    y -= 6;
+    drawText(`Sales Totals (Taxable ${fmtAmt(data.summary.salesTaxableRs)} + GST ${fmtAmt(data.summary.salesGstRs)})`, leftMargin + 2, y, 7.8, true);
+    drawRightText(fmtAmt(data.summary.salesTotalRs), rightEdge - 92, y, 8, true, "0.035 0.263 0.357");
+    y -= 18;
+  }
+
+  // SECTION 2: PURCHASE & SOURCING RECORD
+  ensureSpace(46);
+  drawText(`2. PURCHASE & SOURCING RECORD (${data.purchaseRecords.length} ENTRIES)`, leftMargin, y, 10, true, "0.035 0.263 0.357");
+  y -= 8;
+  drawLine(leftMargin, y, rightEdge, y, 1, "0.035 0.263 0.357");
+  y -= 12;
+
+  const drawPurchaseHeader = () => {
+    drawText("Date", leftMargin + 2, y, 7.5, true);
+    drawText("Ref / Mode", leftMargin + 56, y, 7.5, true);
+    drawText("Supplier / Source", leftMargin + 142, y, 7.5, true);
+    drawText("Material & Qty", leftMargin + 258, y, 7.5, true);
+    drawRightText("Total Cost", rightEdge - 92, y, 7.5, true);
+    drawRightText("Paid", rightEdge - 46, y, 7.5, true);
+    drawRightText("Due", rightEdge - 2, y, 7.5, true);
+    y -= 4;
+    drawLine(leftMargin, y, rightEdge, y, 0.7, "0.7 0.75 0.8");
+    y -= 11;
+  };
+  drawPurchaseHeader();
+
+  if (data.purchaseRecords.length === 0) {
+    drawText("No purchases or quarry sourcing recorded for this month.", leftMargin + 4, y, 8, false, "0.45 0.5 0.55");
+    y -= 16;
+  } else {
+    for (const p of data.purchaseRecords) {
+      if (y - 22 < bottomMargin) {
+        startNewPage(true);
+        drawPurchaseHeader();
+      }
+      drawText(p.date, leftMargin + 2, y, 7.5);
+      drawText(truncateText(`${p.referenceNo}`, 16), leftMargin + 56, y, 7.5, true);
+      drawText(truncateText(p.supplierOrSource, 23), leftMargin + 142, y, 7.5);
+      drawText(truncateText(p.materialsSummary, 31), leftMargin + 258, y, 7.2);
+      drawRightText(fmtAmt(p.totalCostRs), rightEdge - 92, y, 7.5, true);
+      drawRightText(fmtAmt(p.paidAmountRs), rightEdge - 46, y, 7.5);
+      drawRightText(
+        fmtAmt(p.payableDueRs),
+        rightEdge - 2,
+        y,
+        7.5,
+        true,
+        Number(p.payableDueRs) > 0 ? "0.75 0.1 0.1" : "0.1 0.12 0.16"
+      );
+      y -= 12.5;
+    }
+    drawLine(leftMargin, y + 3, rightEdge, y + 3, 0.5, "0.78 0.82 0.86");
+    y -= 6;
+    drawText(`Purchases Total (Material ${fmtAmt(data.summary.purchasesMaterialRs)})`, leftMargin + 2, y, 7.8, true);
+    drawRightText(fmtAmt(data.summary.purchasesTotalCostRs), rightEdge - 92, y, 8, true, "0.035 0.263 0.357");
+    y -= 18;
+  }
+
+  // SECTION 3: CUSTOMER CREDIT & RECEIPTS
+  ensureSpace(46);
+  drawText(`3. CREDIT RECORD — CUSTOMER BALANCES (${data.customerCreditSummary.length} ACCOUNTS)`, leftMargin, y, 10, true, "0.035 0.263 0.357");
+  y -= 8;
+  drawLine(leftMargin, y, rightEdge, y, 1, "0.035 0.263 0.357");
+  y -= 12;
+
+  const drawCreditHeader = () => {
+    drawText("Customer (Code & Phone)", leftMargin + 2, y, 7.5, true);
+    drawRightText("Opening Due", rightEdge - 236, y, 7.5, true);
+    drawRightText("Month Billed", rightEdge - 170, y, 7.5, true);
+    drawRightText("Cash Paid", rightEdge - 110, y, 7.5, true);
+    drawRightText("Bank/UPI", rightEdge - 54, y, 7.5, true);
+    drawRightText("Closing Due", rightEdge - 2, y, 7.5, true);
+    y -= 4;
+    drawLine(leftMargin, y, rightEdge, y, 0.7, "0.7 0.75 0.8");
+    y -= 11;
+  };
+  drawCreditHeader();
+
+  if (data.customerCreditSummary.length === 0) {
+    drawText("No active customer credit balances or monthly customer transactions.", leftMargin + 4, y, 8, false, "0.45 0.5 0.55");
+    y -= 16;
+  } else {
+    for (const c of data.customerCreditSummary) {
+      if (y - 20 < bottomMargin) {
+        startNewPage(true);
+        drawCreditHeader();
+      }
+      const label = c.phone ? `${c.name} (${c.phone})` : `${c.name} (${c.code})`;
+      drawText(truncateText(label, 38), leftMargin + 2, y, 7.5, true);
+      drawRightText(fmtAmt(c.openingDueRs), rightEdge - 236, y, 7.5);
+      drawRightText(fmtAmt(c.monthSalesRs), rightEdge - 170, y, 7.5);
+      drawRightText(fmtAmt(c.monthCashPaidRs), rightEdge - 110, y, 7.5);
+      drawRightText(fmtAmt(c.monthBankUpiPaidRs), rightEdge - 54, y, 7.5);
+      drawRightText(
+        fmtAmt(c.closingDueRs),
+        rightEdge - 2,
+        y,
+        7.5,
+        true,
+        Number(c.closingDueRs) > 0 ? "0.75 0.1 0.1" : "0.04 0.45 0.28"
+      );
+      y -= 12.5;
+    }
+    drawLine(leftMargin, y + 3, rightEdge, y + 3, 0.5, "0.78 0.82 0.86");
+    y -= 6;
+    drawText("Total Customer Pending Credit Due", leftMargin + 2, y, 7.8, true);
+    drawRightText(fmtAmt(data.summary.totalCustomerCreditDueRs), rightEdge - 2, y, 8.2, true, "0.75 0.1 0.1");
+    y -= 18;
+  }
+
+  // SECTION 4: PAYMENT RECEIPTS & SUPPLIER CREDITS
+  ensureSpace(46);
+  drawText(`4. MONTHLY PAYMENT RECEIPTS (${data.paymentReceipts.length})`, leftMargin, y, 10, true, "0.035 0.263 0.357");
+  y -= 8;
+  drawLine(leftMargin, y, rightEdge, y, 1, "0.035 0.263 0.357");
+  y -= 12;
+
+  const drawReceiptHeader = () => {
+    drawText("Date", leftMargin + 2, y, 7.5, true);
+    drawText("Receipt #", leftMargin + 60, y, 7.5, true);
+    drawText("Customer", leftMargin + 148, y, 7.5, true);
+    drawText("Mode & Ref", leftMargin + 315, y, 7.5, true);
+    drawRightText("Amount", rightEdge - 2, y, 7.5, true);
+    y -= 4;
+    drawLine(leftMargin, y, rightEdge, y, 0.7, "0.7 0.75 0.8");
+    y -= 11;
+  };
+  drawReceiptHeader();
+
+  if (data.paymentReceipts.length === 0) {
+    drawText("No payment receipts collected in this month.", leftMargin + 4, y, 8, false, "0.45 0.5 0.55");
+    y -= 16;
+  } else {
+    for (const r of data.paymentReceipts) {
+      if (y - 18 < bottomMargin) {
+        startNewPage(true);
+        drawReceiptHeader();
+      }
+      drawText(r.date, leftMargin + 2, y, 7.5);
+      drawText(r.paymentNumber, leftMargin + 60, y, 7.5, true);
+      drawText(truncateText(r.customerName, 30), leftMargin + 148, y, 7.5);
+      drawText(truncateText(`${r.paymentMethod}${r.transactionRef ? ` (${r.transactionRef})` : ""}`, 28), leftMargin + 315, y, 7.5);
+      drawRightText(fmtAmt(r.amountRs), rightEdge - 2, y, 7.5, true);
+      y -= 12.5;
+    }
+    y -= 8;
+  }
+
+  if (data.supplierCreditSummary.length > 0) {
+    ensureSpace(44);
+    drawText(`5. SUPPLIER CREDIT / PAYABLE BALANCES (${data.supplierCreditSummary.length})`, leftMargin, y, 10, true, "0.035 0.263 0.357");
+    y -= 8;
+    drawLine(leftMargin, y, rightEdge, y, 1, "0.035 0.263 0.357");
+    y -= 12;
+
+    drawText("Supplier", leftMargin + 2, y, 7.5, true);
+    drawRightText("Month Billed", rightEdge - 160, y, 7.5, true);
+    drawRightText("Month Paid", rightEdge - 80, y, 7.5, true);
+    drawRightText("Payable Due", rightEdge - 2, y, 7.5, true);
+    y -= 4;
+    drawLine(leftMargin, y, rightEdge, y, 0.7, "0.7 0.75 0.8");
+    y -= 11;
+
+    for (const sc of data.supplierCreditSummary) {
+      ensureSpace(16);
+      drawText(truncateText(`${sc.name}${sc.phone ? ` (${sc.phone})` : ""}`, 46), leftMargin + 2, y, 7.5, true);
+      drawRightText(fmtAmt(sc.monthPurchasesRs), rightEdge - 160, y, 7.5);
+      drawRightText(fmtAmt(sc.monthPaidRs), rightEdge - 80, y, 7.5);
+      drawRightText(fmtAmt(sc.closingPayableDueRs), rightEdge - 2, y, 7.5, true);
+      y -= 12.5;
+    }
+  }
+
+  pages.push(cmds);
+  const totalPages = pages.length;
+  pages.forEach((pCmds, idx) => {
+    const fText = `Page ${idx + 1} of ${totalPages} - ${pdfClean(data.firm.firmName)} (${data.monthLabel})`;
+    pCmds.push("BT /F1 7.5 Tf 0.45 0.5 0.55 rg");
+    pCmds.push(`1 0 0 1 ${leftMargin} 20 Tm (${fText}) Tj ET`);
+  });
+
+  return assemblePdfBlob(pages, pageWidth, pageHeight);
+}
+
+function csvCell(v: unknown): string {
+  const s = v === null || v === undefined ? "" : String(v);
+  return s.includes(",") || s.includes('"') || s.includes("\n")
+    ? `"${s.replace(/"/g, '""')}"`
+    : s;
+}
+
+export function buildMonthlyRecordCsv(data: MonthlyRecordPdfInput): string {
+  const lines: string[] = [
+    `${csvCell(data.firm.firmName)} - Monthly Sales, Purchase & Credit Record (${data.monthLabel})`,
+    `Period,${data.dateFrom} to ${data.dateTo}`,
+    "",
+    "SUMMARY",
+    "Total Sales (INR),GST (INR),Total Collected (INR),Cash Collected (INR),Total Purchases (INR),Supplier Paid (INR),Customer Credit Due (INR),Supplier Payable Due (INR)",
+    [
+      data.summary.salesTotalRs,
+      data.summary.salesGstRs,
+      data.summary.totalCollectedRs,
+      data.summary.cashCollectedRs,
+      data.summary.purchasesTotalCostRs,
+      data.summary.supplierPaidInMonthRs,
+      data.summary.totalCustomerCreditDueRs,
+      data.summary.totalSupplierPayableDueRs,
+    ]
+      .map(csvCell)
+      .join(","),
+    "",
+    "1. SALES RECORD",
+    "Date,Sl. No,Dispatch #,Challan #,T.P. No,Customer,Vehicle,Driver,Materials,Taxable (INR),GST (INR),Transport/Royalty (INR),Total (INR),Paid (INR),Balance Due (INR),Status",
+    ...data.salesRecords.map((s) =>
+      [
+        s.date,
+        s.serialNo,
+        s.dispatchNumber,
+        s.challanNumber,
+        s.transitDocNo,
+        s.customerName,
+        s.vehicleNumber,
+        s.driverName,
+        s.materialsSummary,
+        s.subtotalRs,
+        s.gstRs,
+        s.transportRoyaltyRs,
+        s.totalAmountRs,
+        s.paidAmountRs,
+        s.balanceDueRs,
+        s.status,
+      ]
+        .map(csvCell)
+        .join(",")
+    ),
+    "",
+    "2. PURCHASE & SOURCING RECORD",
+    "Date,Reference #,Mode,Supplier / Own Source,Vehicle #,Royalty / T.P. #,Materials,Material Value (INR),Extra Charges (INR),Tax (INR),Total Cost (INR),Paid (INR),Payable Due (INR),Status",
+    ...data.purchaseRecords.map((p) =>
+      [
+        p.date,
+        p.referenceNo,
+        p.sourcingMode,
+        p.supplierOrSource,
+        p.vehicleNumber,
+        p.royaltyChallanNo,
+        p.materialsSummary,
+        p.materialValueRs,
+        p.extraChargesRs,
+        p.taxRs,
+        p.totalCostRs,
+        p.paidAmountRs,
+        p.payableDueRs,
+        p.status,
+      ]
+        .map(csvCell)
+        .join(",")
+    ),
+    "",
+    "3. CUSTOMER CREDIT RECORD",
+    "Customer Code,Customer Name,Phone,Opening Due (INR),Month Sales (INR),Month Cash Paid (INR),Month Bank/UPI Paid (INR),Total Paid (INR),Closing Credit Due (INR)",
+    ...data.customerCreditSummary.map((c) =>
+      [
+        c.code,
+        c.name,
+        c.phone,
+        c.openingDueRs,
+        c.monthSalesRs,
+        c.monthCashPaidRs,
+        c.monthBankUpiPaidRs,
+        c.monthTotalPaidRs,
+        c.closingDueRs,
+      ]
+        .map(csvCell)
+        .join(",")
+    ),
+    "",
+    "4. CUSTOMER PAYMENT RECEIPTS",
+    "Date,Receipt #,Customer,Payment Method,Reference / UTR,Amount (INR)",
+    ...data.paymentReceipts.map((r) =>
+      [
+        r.date,
+        r.paymentNumber,
+        r.customerName,
+        r.paymentMethod,
+        r.transactionRef,
+        r.amountRs,
+      ]
+        .map(csvCell)
+        .join(",")
+    ),
+    "",
+    "5. SUPPLIER CREDIT / PAYABLE SUMMARY",
+    "Supplier Code,Supplier Name,Phone,Month Purchases (INR),Month Paid (INR),Closing Payable Due (INR)",
+    ...data.supplierCreditSummary.map((sc) =>
+      [
+        sc.code,
+        sc.name,
+        sc.phone,
+        sc.monthPurchasesRs,
+        sc.monthPaidRs,
+        sc.closingPayableDueRs,
+      ]
+        .map(csvCell)
+        .join(",")
+    ),
+  ];
+  return lines.join("\r\n");
 }

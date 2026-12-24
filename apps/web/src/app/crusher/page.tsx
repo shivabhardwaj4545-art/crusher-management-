@@ -36,6 +36,7 @@ import {
   hasCrusherPermission,
   type CrusherMeUser,
 } from "@/components/crusher/CrusherShell";
+import { MonthlyRecordDownloadCard } from "@/components/crusher/MonthlyRecordDownloadCard";
 import { apiFetch } from "@/lib/api";
 
 interface ExecutiveDashboardData {
@@ -696,6 +697,9 @@ function DashboardInner({ user }: { user: CrusherMeUser }) {
             </Link>
           ))}
         </div>
+
+        {/* 1-Click Monthly Complete Record Download (Sales, Purchases & Credit) */}
+        <MonthlyRecordDownloadCard />
       </div>
 
       {/* Customers With Pending Balance to be Paid */}

@@ -225,4 +225,179 @@ describe("Crusher Phase 8: Civil Transfers, GPS Telemetry, Reports & Executive D
     expect(out.csv).toContain("301,DSP-1,SC-301,2026-12-16");
     expect(out.csv).toContain("16500.00");
   });
+
+  it("getMonthlyRecord compiles sales, purchases, payment receipts, and customer credit balances for a given month", async () => {
+    const inventory = { postMovementInTx: vi.fn() } as unknown as InventoryService;
+    const outbox = { enqueueInTx: vi.fn(), publishAfterCommit: vi.fn() } as unknown as OutboxService;
+
+    const prisma = {
+      runInTenantTransaction: vi.fn(async (_orgId, fn) =>
+        fn({
+          firmProfile: {
+            findUnique: vi.fn().mockResolvedValue({
+              firmName: "Jadumoni Stone Crusher",
+              address: "Dipa, Lower Siang",
+              contactPhones: "7002435921",
+              gstin: null,
+            }),
+          },
+          salesDispatch: {
+            findMany: vi.fn().mockResolvedValue([
+              {
+                dispatchDate: new Date("2026-12-10T00:00:00.000Z"),
+                serialNo: "305",
+                dispatchNumber: "DSP-305",
+                supplyChallanNo: "SC-305",
+                challanNumber: "CH-305",
+                transitDocNo: "TP-1",
+                vehicleNumber: "AR-01-1234",
+                driverName: "Raju",
+                status: "INVOICED",
+                transportCharges: new Prisma.Decimal("0"),
+                royaltyCharges: new Prisma.Decimal("0"),
+                customer: { id: "c-1", name: "ABC Infra", code: "CUST-1" },
+                items: [
+                  {
+                    lineAmount: new Prisma.Decimal("10000"),
+                    discountAmount: new Prisma.Decimal("0"),
+                    taxAmount: new Prisma.Decimal("500"),
+                    totalLineAmount: new Prisma.Decimal("10500"),
+                    dispatchedQty: new Prisma.Decimal("20"),
+                    unitCode: "MT",
+                    approvedRate: new Prisma.Decimal("500"),
+                    material: { name: "20mm Aggregate", code: "AGG-20MM" },
+                  },
+                ],
+                invoiceAllocations: [
+                  {
+                    invoice: {
+                      invoiceNumber: "INV-305",
+                      totalAmount: new Prisma.Decimal("10500"),
+                      paidAmount: new Prisma.Decimal("3000"),
+                      taxAmount: new Prisma.Decimal("500"),
+                      status: "PARTIAL",
+                    },
+                  },
+                ],
+              },
+            ]),
+          },
+          sourcingRecord: {
+            findMany: vi.fn().mockResolvedValue([
+              {
+                purchaseDate: new Date("2026-12-08T00:00:00.000Z"),
+                referenceNo: "SRC-101",
+                sourcingMode: "SUPPLIER_DELIVERY",
+                sourceLocation: null,
+                vehicleNumber: "AR-01-5555",
+                royaltyChallanNo: "RC-1",
+                transitDocNo: null,
+                status: "RECEIVED",
+                materialValue: new Prisma.Decimal("6000"),
+                transportCharges: new Prisma.Decimal("500"),
+                loadingCharges: new Prisma.Decimal("0"),
+                royaltyCharges: new Prisma.Decimal("0"),
+                extractionExpenses: new Prisma.Decimal("0"),
+                labourExpenses: new Prisma.Decimal("0"),
+                otherCharges: new Prisma.Decimal("0"),
+                taxAmount: new Prisma.Decimal("0"),
+                totalAcquisitionCost: new Prisma.Decimal("6500"),
+                supplier: { id: "s-1", name: "Quarry Traders" },
+                source: null,
+                items: [
+                  {
+                    receivedQty: new Prisma.Decimal("30"),
+                    unitCode: "MT",
+                    itemDescription: "Boulder",
+                    material: { name: "Boulders", code: "BOULDERS" },
+                  },
+                ],
+                purchaseInvoice: {
+                  invoiceNumber: "PI-101",
+                  totalAmount: new Prisma.Decimal("6500"),
+                  paidAmount: new Prisma.Decimal("2000"),
+                  creditedAmount: new Prisma.Decimal("0"),
+                  status: "PARTIAL",
+                },
+              },
+            ]),
+          },
+          businessParty: {
+            findMany: vi
+              .fn()
+              .mockResolvedValueOnce([
+                {
+                  id: "c-1",
+                  code: "CUST-1",
+                  name: "ABC Infra",
+                  businessName: "ABC Infra",
+                  phone: "9999999999",
+                  openingBalance: new Prisma.Decimal("5000"),
+                },
+              ])
+              .mockResolvedValueOnce([
+                { id: "s-1", code: "SUP-1", name: "Quarry Traders", phone: "8888888888" },
+              ]),
+          },
+          invoice: {
+            findMany: vi.fn().mockResolvedValue([
+              {
+                customerId: "c-1",
+                totalAmount: new Prisma.Decimal("10500"),
+                paidAmount: new Prisma.Decimal("3000"),
+                taxAmount: new Prisma.Decimal("500"),
+                createdAt: new Date("2026-12-10T10:00:00.000Z"),
+              },
+            ]),
+          },
+          customerPayment: {
+            findMany: vi.fn().mockResolvedValue([
+              {
+                paymentDate: new Date("2026-12-10T00:00:00.000Z"),
+                paymentNumber: "RCP-305",
+                customerId: "c-1",
+                paymentMethod: "CASH",
+                transactionRef: null,
+                amountReceived: new Prisma.Decimal("3000"),
+                customer: { id: "c-1", name: "ABC Infra" },
+              },
+            ]),
+          },
+          salesReturn: { findMany: vi.fn().mockResolvedValue([]) },
+          purchaseInvoice: {
+            findMany: vi.fn().mockResolvedValue([
+              {
+                supplierId: "s-1",
+                invoiceDate: new Date("2026-12-08T00:00:00.000Z"),
+                totalAmount: new Prisma.Decimal("6500"),
+                paidAmount: new Prisma.Decimal("2000"),
+                creditedAmount: new Prisma.Decimal("0"),
+              },
+            ]),
+          },
+          supplierPayment: {
+            findMany: vi.fn().mockResolvedValue([
+              {
+                supplierId: "s-1",
+                amount: new Prisma.Decimal("2000"),
+                method: "CASH",
+                paymentDate: new Date("2026-12-08T00:00:00.000Z"),
+              },
+            ]),
+          },
+        })
+      ),
+    } as never;
+
+    const svc = new CrusherHubService(prisma, inventory, outbox);
+    const rec = await svc.getMonthlyRecord("org-1", "2026-12");
+
+    expect(rec.month).toBe("2026-12");
+    expect(rec.salesRecords).toHaveLength(1);
+    expect(rec.salesRecords[0].balanceDueRs).toBe("7500.00");
+    expect(rec.purchaseRecords).toHaveLength(1);
+    expect(rec.purchaseRecords[0].payableDueRs).toBe("4500.00");
+    expect(rec.summary.totalCustomerCreditDueRs).toBe("12500.00");
+    expect(rec.summary.totalSupplierPayableDueRs).toBe("4500.00");
+  });
 });

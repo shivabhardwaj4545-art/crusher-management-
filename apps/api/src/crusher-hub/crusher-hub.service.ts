@@ -1309,6 +1309,443 @@ export class CrusherHubService {
     };
   }
 
+  async getMonthlyRecord(organizationId: string, monthParam?: string) {
+    const now = new Date();
+    const fallbackMonth = `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, "0")}`;
+    const rawMonth = (monthParam || "").trim();
+    const match = /^(\d{4})-(0[1-9]|1[0-2])$/.exec(rawMonth);
+    const month = match ? rawMonth : fallbackMonth;
+    const year = Number(month.slice(0, 4));
+    const monIdx = Number(month.slice(5, 7)) - 1;
+    const lastDay = new Date(Date.UTC(year, monIdx + 1, 0)).getUTCDate();
+    const dateFrom = `${month}-01`;
+    const dateTo = `${month}-${String(lastDay).padStart(2, "0")}`;
+    const startUtc = new Date(`${dateFrom}T00:00:00.000Z`);
+    const endUtc = new Date(`${dateTo}T23:59:59.999Z`);
+    const monthLabel = new Date(Date.UTC(year, monIdx, 1)).toLocaleDateString("en-IN", {
+      month: "long",
+      year: "numeric",
+      timeZone: "UTC",
+    });
+
+    return this.prisma.runInTenantTransaction(organizationId, async (tx) => {
+      const [
+        firmProfile,
+        dispatches,
+        sourcingRecords,
+        customers,
+        invoices,
+        customerPayments,
+        salesReturns,
+        suppliers,
+        purchaseInvoices,
+        supplierPayments,
+      ] = await Promise.all([
+        tx.firmProfile.findUnique({ where: { organizationId } }),
+        tx.salesDispatch.findMany({
+          where: {
+            organizationId,
+            status: { not: "CANCELLED" },
+            dispatchDate: { gte: startUtc, lte: endUtc },
+          },
+          include: {
+            customer: { select: { id: true, name: true, code: true } },
+            items: {
+              include: {
+                material: { select: { name: true, code: true } },
+              },
+            },
+            invoiceAllocations: {
+              include: {
+                invoice: {
+                  select: {
+                    invoiceNumber: true,
+                    totalAmount: true,
+                    paidAmount: true,
+                    taxAmount: true,
+                    status: true,
+                  },
+                },
+              },
+            },
+          },
+          orderBy: [{ dispatchDate: "asc" }, { createdAt: "asc" }],
+        }),
+        tx.sourcingRecord.findMany({
+          where: {
+            organizationId,
+            status: { not: "CANCELLED" },
+            purchaseDate: { gte: startUtc, lte: endUtc },
+          },
+          include: {
+            supplier: { select: { id: true, name: true } },
+            source: { select: { name: true } },
+            items: {
+              include: {
+                material: { select: { name: true, code: true } },
+              },
+            },
+            purchaseInvoice: {
+              select: {
+                invoiceNumber: true,
+                totalAmount: true,
+                paidAmount: true,
+                creditedAmount: true,
+                status: true,
+              },
+            },
+          },
+          orderBy: [{ purchaseDate: "asc" }, { createdAt: "asc" }],
+        }),
+        tx.businessParty.findMany({
+          where: { organizationId, isCustomer: true },
+          select: {
+            id: true,
+            code: true,
+            name: true,
+            businessName: true,
+            phone: true,
+            openingBalance: true,
+          },
+          orderBy: { name: "asc" },
+        }),
+        tx.invoice.findMany({
+          where: {
+            organizationId,
+            status: { notIn: ["CANCELLED", "VOID"] },
+            createdAt: { lte: endUtc },
+          },
+          select: {
+            customerId: true,
+            totalAmount: true,
+            paidAmount: true,
+            taxAmount: true,
+            createdAt: true,
+          },
+        }),
+        tx.customerPayment.findMany({
+          where: {
+            organizationId,
+            status: "POSTED",
+            paymentDate: { lte: endUtc },
+          },
+          include: {
+            customer: { select: { id: true, name: true } },
+          },
+          orderBy: [{ paymentDate: "asc" }, { createdAt: "asc" }],
+        }),
+        tx.salesReturn.findMany({
+          where: {
+            organizationId,
+            createdAt: { lte: endUtc },
+          },
+          select: {
+            customerId: true,
+            totalCreditAmount: true,
+            createdAt: true,
+          },
+        }),
+        tx.businessParty.findMany({
+          where: { organizationId, isSupplier: true },
+          select: {
+            id: true,
+            code: true,
+            name: true,
+            phone: true,
+          },
+          orderBy: { name: "asc" },
+        }),
+        tx.purchaseInvoice.findMany({
+          where: {
+            organizationId,
+            status: { not: "CANCELLED" },
+            invoiceDate: { lte: endUtc },
+          },
+          select: {
+            supplierId: true,
+            invoiceDate: true,
+            totalAmount: true,
+            paidAmount: true,
+            creditedAmount: true,
+          },
+        }),
+        tx.supplierPayment.findMany({
+          where: {
+            organizationId,
+            paymentDate: { gte: startUtc, lte: endUtc },
+          },
+          select: {
+            supplierId: true,
+            amount: true,
+            method: true,
+            paymentDate: true,
+          },
+        }),
+      ]);
+
+      const firm = {
+        firmName: firmProfile?.firmName || "JADUMONI STONE CRUSHER",
+        address: firmProfile?.address || "DIPA, DIST.- LOWER SIANG (A.P.)",
+        contactPhones: firmProfile?.contactPhones || "Mob.- 7002435921, 8822885116",
+        gstin: firmProfile?.gstin || null,
+      };
+
+      const salesRecords = dispatches.map((d) => {
+        const itemsSubtotal = d.items.reduce(
+          (s, i) => s.plus(i.lineAmount).minus(i.discountAmount),
+          new Prisma.Decimal(0)
+        );
+        const gstDec = d.items.reduce((s, i) => s.plus(i.taxAmount), new Prisma.Decimal(0));
+        const extraCharges = new Prisma.Decimal(d.transportCharges).plus(d.royaltyCharges);
+        const dispatchTotal = d.items
+          .reduce((s, i) => s.plus(i.totalLineAmount), new Prisma.Decimal(0))
+          .plus(extraCharges);
+        const linkedInv = d.invoiceAllocations[0]?.invoice ?? null;
+        const paidDec = linkedInv
+          ? Prisma.Decimal.min(dispatchTotal, new Prisma.Decimal(linkedInv.paidAmount))
+          : new Prisma.Decimal(0);
+        const dueDec = Prisma.Decimal.max(new Prisma.Decimal(0), dispatchTotal.minus(paidDec));
+
+        return {
+          date: d.dispatchDate.toISOString().slice(0, 10),
+          serialNo: d.serialNo || d.dispatchNumber,
+          dispatchNumber: d.dispatchNumber,
+          challanNumber: d.supplyChallanNo || d.challanNumber,
+          transitDocNo: d.transitDocNo || "",
+          customerName: d.customer?.name || "Customer",
+          vehicleNumber: d.vehicleNumber,
+          driverName: d.driverName || "",
+          materialsSummary: d.items
+            .map(
+              (i) =>
+                `${i.material?.name || "Material"} (${Number(i.dispatchedQty)} ${i.unitCode} @ ${Number(i.approvedRate)})`
+            )
+            .join("; "),
+          subtotalRs: itemsSubtotal.toFixed(2),
+          gstRs: gstDec.toFixed(2),
+          transportRoyaltyRs: extraCharges.toFixed(2),
+          totalAmountRs: dispatchTotal.toFixed(2),
+          paidAmountRs: paidDec.toFixed(2),
+          balanceDueRs: dueDec.toFixed(2),
+          status: linkedInv?.status || d.status,
+        };
+      });
+
+      const purchaseRecords = sourcingRecords.map((r) => {
+        const extraDec = new Prisma.Decimal(r.transportCharges)
+          .plus(r.loadingCharges)
+          .plus(r.royaltyCharges)
+          .plus(r.extractionExpenses)
+          .plus(r.labourExpenses)
+          .plus(r.otherCharges);
+        const totalCost = new Prisma.Decimal(r.totalAcquisitionCost);
+        const paidDec = r.purchaseInvoice
+          ? new Prisma.Decimal(r.purchaseInvoice.paidAmount)
+          : new Prisma.Decimal(0);
+        const payableDueDec = r.purchaseInvoice
+          ? Prisma.Decimal.max(
+              new Prisma.Decimal(0),
+              new Prisma.Decimal(r.purchaseInvoice.totalAmount)
+                .minus(r.purchaseInvoice.paidAmount)
+                .minus(r.purchaseInvoice.creditedAmount ?? 0)
+            )
+          : new Prisma.Decimal(0);
+
+        return {
+          date: r.purchaseDate.toISOString().slice(0, 10),
+          referenceNo: r.referenceNo,
+          sourcingMode: r.sourcingMode,
+          supplierOrSource:
+            r.supplier?.name || r.source?.name || r.sourceLocation || "Own Quarry",
+          vehicleNumber: r.vehicleNumber || "",
+          royaltyChallanNo: r.royaltyChallanNo || r.transitDocNo || "",
+          materialsSummary: r.items
+            .map(
+              (i) =>
+                `${i.material?.name || i.itemDescription || "Material"} (${Number(i.receivedQty)} ${i.unitCode})`
+            )
+            .join("; "),
+          materialValueRs: new Prisma.Decimal(r.materialValue).toFixed(2),
+          extraChargesRs: extraDec.toFixed(2),
+          taxRs: new Prisma.Decimal(r.taxAmount).toFixed(2),
+          totalCostRs: totalCost.toFixed(2),
+          paidAmountRs: paidDec.toFixed(2),
+          payableDueRs: payableDueDec.toFixed(2),
+          status: r.purchaseInvoice?.status || r.status,
+        };
+      });
+
+      const monthReceipts = customerPayments.filter(
+        (p) => p.paymentDate >= startUtc && p.paymentDate <= endUtc
+      );
+      const paymentReceipts = monthReceipts.map((p) => ({
+        date: p.paymentDate.toISOString().slice(0, 10),
+        paymentNumber: p.paymentNumber,
+        customerName: p.customer?.name || "Customer",
+        paymentMethod: p.paymentMethod,
+        transactionRef: p.transactionRef || "",
+        amountRs: new Prisma.Decimal(p.amountReceived).toFixed(2),
+      }));
+
+      const customerCreditSummary = customers
+        .map((c) => {
+          const custInvs = invoices.filter((i) => i.customerId === c.id);
+          const custPays = customerPayments.filter((p) => p.customerId === c.id);
+          const custRets = salesReturns.filter((r) => r.customerId === c.id);
+
+          const priorInvs = custInvs
+            .filter((i) => i.createdAt < startUtc)
+            .reduce((s, i) => s.plus(i.totalAmount), new Prisma.Decimal(0));
+          const priorPays = custPays
+            .filter((p) => p.paymentDate < startUtc)
+            .reduce((s, p) => s.plus(p.amountReceived), new Prisma.Decimal(0));
+          const priorRets = custRets
+            .filter((r) => r.createdAt < startUtc)
+            .reduce((s, r) => s.plus(r.totalCreditAmount), new Prisma.Decimal(0));
+          const openingDue = new Prisma.Decimal(c.openingBalance)
+            .plus(priorInvs)
+            .minus(priorPays)
+            .minus(priorRets);
+
+          const monthSales = custInvs
+            .filter((i) => i.createdAt >= startUtc && i.createdAt <= endUtc)
+            .reduce((s, i) => s.plus(i.totalAmount), new Prisma.Decimal(0));
+          const monthCash = custPays
+            .filter(
+              (p) =>
+                p.paymentDate >= startUtc &&
+                p.paymentDate <= endUtc &&
+                p.paymentMethod === "CASH"
+            )
+            .reduce((s, p) => s.plus(p.amountReceived), new Prisma.Decimal(0));
+          const monthBankUpi = custPays
+            .filter(
+              (p) =>
+                p.paymentDate >= startUtc &&
+                p.paymentDate <= endUtc &&
+                p.paymentMethod !== "CASH"
+            )
+            .reduce((s, p) => s.plus(p.amountReceived), new Prisma.Decimal(0));
+          const monthRets = custRets
+            .filter((r) => r.createdAt >= startUtc && r.createdAt <= endUtc)
+            .reduce((s, r) => s.plus(r.totalCreditAmount), new Prisma.Decimal(0));
+
+          const monthTotalPaid = monthCash.plus(monthBankUpi);
+          const closingDue = openingDue
+            .plus(monthSales)
+            .minus(monthTotalPaid)
+            .minus(monthRets);
+
+          return {
+            code: c.code,
+            name: c.businessName || c.name,
+            phone: c.phone || "",
+            openingDueRs: openingDue.toFixed(2),
+            monthSalesRs: monthSales.toFixed(2),
+            monthCashPaidRs: monthCash.toFixed(2),
+            monthBankUpiPaidRs: monthBankUpi.toFixed(2),
+            monthTotalPaidRs: monthTotalPaid.toFixed(2),
+            closingDueRs: closingDue.toFixed(2),
+          };
+        })
+        .filter(
+          (row) =>
+            Number(row.monthSalesRs) !== 0 ||
+            Number(row.monthTotalPaidRs) !== 0 ||
+            Math.abs(Number(row.closingDueRs)) > 0.009
+        );
+
+      const supplierCreditSummary = suppliers
+        .map((s) => {
+          const supInvs = purchaseInvoices.filter((p) => p.supplierId === s.id);
+          const monthPurchases = supInvs
+            .filter((p) => p.invoiceDate >= startUtc && p.invoiceDate <= endUtc)
+            .reduce((acc, p) => acc.plus(p.totalAmount), new Prisma.Decimal(0));
+          const monthPaid = supplierPayments
+            .filter((p) => p.supplierId === s.id)
+            .reduce((acc, p) => acc.plus(p.amount), new Prisma.Decimal(0));
+          const closingPayable = supInvs.reduce((acc, p) => {
+            const open = new Prisma.Decimal(p.totalAmount)
+              .minus(p.paidAmount)
+              .minus(p.creditedAmount ?? 0);
+            return open.gt(0) ? acc.plus(open) : acc;
+          }, new Prisma.Decimal(0));
+          return {
+            code: s.code,
+            name: s.name,
+            phone: s.phone || "",
+            monthPurchasesRs: monthPurchases.toFixed(2),
+            monthPaidRs: monthPaid.toFixed(2),
+            closingPayableDueRs: closingPayable.toFixed(2),
+          };
+        })
+        .filter(
+          (row) =>
+            Number(row.monthPurchasesRs) !== 0 ||
+            Number(row.monthPaidRs) !== 0 ||
+            Number(row.closingPayableDueRs) > 0
+        );
+
+      const sumDec = (vals: string[]) =>
+        vals.reduce((acc, v) => acc.plus(v || 0), new Prisma.Decimal(0));
+
+      const salesTaxableRs = sumDec(salesRecords.map((r) => r.subtotalRs));
+      const salesGstRs = sumDec(salesRecords.map((r) => r.gstRs));
+      const salesTotalRs = sumDec(salesRecords.map((r) => r.totalAmountRs));
+      const cashCollectedRs = monthReceipts
+        .filter((p) => p.paymentMethod === "CASH")
+        .reduce((s, p) => s.plus(p.amountReceived), new Prisma.Decimal(0));
+      const bankUpiCollectedRs = monthReceipts
+        .filter((p) => p.paymentMethod !== "CASH")
+        .reduce((s, p) => s.plus(p.amountReceived), new Prisma.Decimal(0));
+      const totalCollectedRs = cashCollectedRs.plus(bankUpiCollectedRs);
+
+      const purchasesMaterialRs = sumDec(purchaseRecords.map((r) => r.materialValueRs));
+      const purchasesTotalCostRs = sumDec(purchaseRecords.map((r) => r.totalCostRs));
+      const supplierPaidInMonthRs = supplierPayments.reduce(
+        (s, p) => s.plus(p.amount),
+        new Prisma.Decimal(0)
+      );
+
+      const totalCustomerCreditDueRs = customerCreditSummary.reduce((s, r) => {
+        const val = new Prisma.Decimal(r.closingDueRs);
+        return val.gt(0) ? s.plus(val) : s;
+      }, new Prisma.Decimal(0));
+      const totalSupplierPayableDueRs = sumDec(
+        supplierCreditSummary.map((r) => r.closingPayableDueRs)
+      );
+
+      return {
+        month,
+        monthLabel,
+        dateFrom,
+        dateTo,
+        firm,
+        summary: {
+          salesCount: salesRecords.length,
+          salesTaxableRs: salesTaxableRs.toFixed(2),
+          salesGstRs: salesGstRs.toFixed(2),
+          salesTotalRs: salesTotalRs.toFixed(2),
+          collectionsCount: paymentReceipts.length,
+          cashCollectedRs: cashCollectedRs.toFixed(2),
+          bankUpiCollectedRs: bankUpiCollectedRs.toFixed(2),
+          totalCollectedRs: totalCollectedRs.toFixed(2),
+          purchasesCount: purchaseRecords.length,
+          purchasesMaterialRs: purchasesMaterialRs.toFixed(2),
+          purchasesTotalCostRs: purchasesTotalCostRs.toFixed(2),
+          supplierPaidInMonthRs: supplierPaidInMonthRs.toFixed(2),
+          totalCustomerCreditDueRs: totalCustomerCreditDueRs.toFixed(2),
+          totalSupplierPayableDueRs: totalSupplierPayableDueRs.toFixed(2),
+        },
+        salesRecords,
+        purchaseRecords,
+        customerCreditSummary,
+        paymentReceipts,
+        supplierCreditSummary,
+      };
+    });
+  }
+
   async listAuditLogs(organizationId: string) {
     return this.prisma.runInTenantTransaction(organizationId, async (tx) => {
       const logs = await tx.auditLog.findMany({
