@@ -9,13 +9,17 @@ import {
   BookOpen,
   CheckCircle2,
   Download,
+  ExternalLink,
   FileSpreadsheet,
+  FileText,
   FileUp,
   History,
   Plus,
   RefreshCw,
+  Search,
   ShieldAlert,
   Sparkles,
+  Trash2,
   Upload,
   Users,
 } from "lucide-react";
@@ -24,7 +28,7 @@ import {
   hasCrusherPermission,
   type CrusherMeUser,
 } from "@/components/crusher/CrusherShell";
-import { apiFetch } from "@/lib/api";
+import { API_BASE_URL, apiFetch, refreshSessionOnce } from "@/lib/api";
 
 type PastImportType =
   | "CUSTOMER_BALANCES"
@@ -61,6 +65,7 @@ interface HistoryResponse {
     invoiceCount: number;
     customerPaymentCount: number;
     purchaseInvoiceCount: number;
+    pastPdfCount?: number;
   };
   history: Array<{
     id: string;
@@ -74,6 +79,94 @@ interface HistoryResponse {
     skippedCount: number;
     errorCount: number;
   }>;
+}
+
+interface PastRecordDocItem {
+  id: string;
+  title: string;
+  category: string;
+  periodLabel: string | null;
+  partyName: string | null;
+  remarks: string | null;
+  fileName: string;
+  fileMimeType: string;
+  fileSizeBytes: number;
+  uploadedByName: string;
+  createdAt: string;
+}
+
+const PDF_CATEGORIES = [
+  { value: "CUSTOMER_LEDGER", label: "Customer Ledger / Statement" },
+  { value: "SALES_REGISTER", label: "Sales / Dispatch Register" },
+  { value: "PURCHASE_REGISTER", label: "Purchase / Sourcing Register" },
+  { value: "GST_STATEMENT", label: "GST / Tax Statement" },
+  { value: "OLD_BILLS", label: "Old Bills & Challans" },
+  { value: "BANK_STATEMENT", label: "Bank / Cash Register" },
+  { value: "OTHER", label: "Other Past Document" },
+] as const;
+
+function readFileAsBase64(file: File): Promise<{
+  fileName: string;
+  fileMimeType: string;
+  fileSizeBytes: number;
+  fileDataBase64: string;
+}> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = String(reader.result || "");
+      const idx = result.indexOf(",");
+      if (idx < 0) {
+        reject(new Error("Failed to read file contents."));
+        return;
+      }
+      resolve({
+        fileName: file.name,
+        fileMimeType: file.type || "application/pdf",
+        fileSizeBytes: file.size,
+        fileDataBase64: result.slice(idx + 1),
+      });
+    };
+    reader.onerror = () => reject(new Error("Failed to read selected file."));
+    reader.readAsDataURL(file);
+  });
+}
+
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+async function openOrDownloadPastDoc(
+  docId: string,
+  fileName: string,
+  download: boolean
+) {
+  const url = `${API_BASE_URL}/api/v1/crusher/finance/past-records/documents/${docId}/file${
+    download ? "?download=1" : ""
+  }`;
+  let res = await fetch(url, { credentials: "include" });
+  if (res.status === 401 && (await refreshSessionOnce())) {
+    res = await fetch(url, { credentials: "include" });
+  }
+  if (!res.ok) {
+    throw new Error(`Could not load PDF/file (${res.status})`);
+  }
+  const blob = await res.blob();
+  const objUrl = URL.createObjectURL(blob);
+  if (download) {
+    const a = document.createElement("a");
+    a.href = objUrl;
+    a.download = fileName || "past-record.pdf";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(objUrl), 5000);
+  } else {
+    window.open(objUrl, "_blank", "noopener,noreferrer");
+    setTimeout(() => URL.revokeObjectURL(objUrl), 60_000);
+  }
 }
 
 const IMPORT_CONFIGS: Record<
@@ -227,7 +320,9 @@ function PastRecordsContent({ user }: { user: CrusherMeUser }) {
   const qc = useQueryClient();
   const canManage = hasCrusherPermission(user.permissions, "crusher", "manage");
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const pdfInputRef = useRef<HTMLInputElement | null>(null);
 
+  const [sectionMode, setSectionMode] = useState<"PDF_VAULT" | "DATA_IMPORT">("PDF_VAULT");
   const [importType, setImportType] = useState<PastImportType>("CUSTOMER_BALANCES");
   const [openingBalanceMode, setOpeningBalanceMode] = useState<OpeningBalanceMode>("SET");
   const [rawText, setRawText] = useState<string>("");
@@ -237,6 +332,22 @@ function PastRecordsContent({ user }: { user: CrusherMeUser }) {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [quickRow, setQuickRow] = useState<Record<string, string>>({});
 
+  // PDF / Scan Vault states
+  const [pdfTitle, setPdfTitle] = useState("");
+  const [pdfCategory, setPdfCategory] = useState<string>("CUSTOMER_LEDGER");
+  const [pdfPeriod, setPdfPeriod] = useState("");
+  const [pdfPartyName, setPdfPartyName] = useState("");
+  const [pdfRemarks, setPdfRemarks] = useState("");
+  const [pdfFile, setPdfFile] = useState<{
+    fileName: string;
+    fileMimeType: string;
+    fileSizeBytes: number;
+    fileDataBase64: string;
+  } | null>(null);
+  const [pdfSearch, setPdfSearch] = useState("");
+  const [pdfFilterCategory, setPdfFilterCategory] = useState("ALL");
+  const [pdfFeedback, setPdfFeedback] = useState<{ ok: boolean; msg: string } | null>(null);
+
   const cfg = IMPORT_CONFIGS[importType];
 
   const historyQ = useQuery({
@@ -244,6 +355,74 @@ function PastRecordsContent({ user }: { user: CrusherMeUser }) {
     enabled: canManage,
     queryFn: () =>
       apiFetch<HistoryResponse>("/api/v1/crusher/finance/past-records/history"),
+  });
+
+  const pdfDocsQ = useQuery({
+    queryKey: ["crusher-past-record-docs", pdfSearch, pdfFilterCategory],
+    enabled: canManage,
+    queryFn: () => {
+      const sp = new URLSearchParams();
+      if (pdfSearch.trim()) sp.set("q", pdfSearch.trim());
+      if (pdfFilterCategory !== "ALL") sp.set("category", pdfFilterCategory);
+      const qs = sp.toString();
+      return apiFetch<PastRecordDocItem[]>(
+        `/api/v1/crusher/finance/past-records/documents${qs ? `?${qs}` : ""}`
+      );
+    },
+  });
+
+  const uploadPdfMut = useMutation({
+    mutationFn: async () => {
+      if (!pdfFile) throw new Error("Please select a PDF or scan image file.");
+      if (!pdfTitle.trim()) throw new Error("Please enter a title for this PDF.");
+      return apiFetch<PastRecordDocItem>(
+        "/api/v1/crusher/finance/past-records/documents",
+        {
+          method: "POST",
+          body: JSON.stringify({
+            title: pdfTitle.trim(),
+            category: pdfCategory,
+            periodLabel: pdfPeriod.trim() || undefined,
+            partyName: pdfPartyName.trim() || undefined,
+            remarks: pdfRemarks.trim() || undefined,
+            fileName: pdfFile.fileName,
+            fileMimeType: pdfFile.fileMimeType,
+            fileDataBase64: pdfFile.fileDataBase64,
+          }),
+        }
+      );
+    },
+    onSuccess: (created) => {
+      setPdfFeedback({
+        ok: true,
+        msg: `Saved "${created.title}" (${created.fileName}) to Past Records PDF Vault.`,
+      });
+      setPdfTitle("");
+      setPdfPeriod("");
+      setPdfPartyName("");
+      setPdfRemarks("");
+      setPdfFile(null);
+      qc.invalidateQueries({ queryKey: ["crusher-past-record-docs"] });
+      qc.invalidateQueries({ queryKey: ["crusher-past-records-history"] });
+    },
+    onError: (err) => {
+      setPdfFeedback({
+        ok: false,
+        msg: err instanceof Error ? err.message : "Failed to upload PDF",
+      });
+    },
+  });
+
+  const deletePdfMut = useMutation({
+    mutationFn: (id: string) =>
+      apiFetch<{ deleted: boolean }>(
+        `/api/v1/crusher/finance/past-records/documents/${id}`,
+        { method: "DELETE" }
+      ),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["crusher-past-record-docs"] });
+      qc.invalidateQueries({ queryKey: ["crusher-past-records-history"] });
+    },
   });
 
   const previewMut = useMutation({
@@ -326,6 +505,25 @@ function PastRecordsContent({ user }: { user: CrusherMeUser }) {
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    if (file.name.toLowerCase().endsWith(".pdf") || file.type === "application/pdf") {
+      if (file.size > 8 * 1024 * 1024) {
+        setErrorMsg("PDF file must be under 8 MB.");
+        e.target.value = "";
+        return;
+      }
+      const parsedPdf = await readFileAsBase64(file);
+      setPdfFile(parsedPdf);
+      if (!pdfTitle.trim()) {
+        setPdfTitle(file.name.replace(/\.[^.]+$/, "").replace(/[_-]+/g, " "));
+      }
+      setSectionMode("PDF_VAULT");
+      setPdfFeedback({
+        ok: true,
+        msg: `PDF "${file.name}" ready below — confirm Title/Category and click Save PDF to Vault.`,
+      });
+      e.target.value = "";
+      return;
+    }
     if (file.size > 5 * 1024 * 1024) {
       setErrorMsg("File must be under 5 MB. Split larger spreadsheets into parts.");
       return;
@@ -336,6 +534,30 @@ function PastRecordsContent({ user }: { user: CrusherMeUser }) {
     setPreviewData(null);
     setCommitResult(null);
     setErrorMsg(null);
+    e.target.value = "";
+  };
+
+  const handleSelectPdfForVault = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setPdfFeedback(null);
+    if (file.size > 8 * 1024 * 1024) {
+      setPdfFeedback({ ok: false, msg: "Selected file must be 8 MB or smaller." });
+      e.target.value = "";
+      return;
+    }
+    try {
+      const parsed = await readFileAsBase64(file);
+      setPdfFile(parsed);
+      if (!pdfTitle.trim()) {
+        setPdfTitle(file.name.replace(/\.[^.]+$/, "").replace(/[_-]+/g, " "));
+      }
+    } catch (err) {
+      setPdfFeedback({
+        ok: false,
+        msg: err instanceof Error ? err.message : "Could not read file",
+      });
+    }
     e.target.value = "";
   };
 
@@ -425,8 +647,9 @@ function PastRecordsContent({ user }: { user: CrusherMeUser }) {
         </div>
 
         {/* Live Record Counters */}
-        <div className="mt-4 grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-6">
+        <div className="mt-4 grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-7">
           {[
+            { label: "Stored PDFs / Scans", value: summary?.pastPdfCount ?? "—" },
             { label: "Total Customers", value: summary?.customerCount ?? "—" },
             { label: "With Opening Bal", value: summary?.customersWithOpening ?? "—" },
             { label: "Customer Receipts", value: summary?.customerPaymentCount ?? "—" },
@@ -449,26 +672,396 @@ function PastRecordsContent({ user }: { user: CrusherMeUser }) {
         </div>
       </div>
 
-      {/* Record Type Selector Tabs */}
-      <div className="flex flex-wrap gap-2">
-        {(Object.keys(IMPORT_CONFIGS) as PastImportType[]).map((key) => {
-          const active = importType === key;
-          return (
-            <button
-              key={key}
-              type="button"
-              onClick={() => handleSelectTab(key)}
-              className={`rounded-xl border px-3.5 py-2 text-xs font-bold transition ${
-                active
-                  ? "border-[#09435B] bg-[#09435B] text-white shadow-xs"
-                  : "border-slate-200 bg-white text-slate-700 hover:border-[#0F7097] hover:text-[#0F7097]"
+      {/* Top Mode Switcher: PDF Archive vs CSV/Excel Data Import */}
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <button
+          type="button"
+          onClick={() => setSectionMode("PDF_VAULT")}
+          className={`flex items-center justify-between rounded-2xl border-2 p-4 text-left transition ${
+            sectionMode === "PDF_VAULT"
+              ? "border-[#09435B] bg-[#09435B] text-white shadow-sm"
+              : "border-slate-200 bg-white text-slate-800 hover:border-[#0F7097]"
+          }`}
+        >
+          <div className="flex items-center gap-3">
+            <div
+              className={`flex h-10 w-10 items-center justify-center rounded-xl ${
+                sectionMode === "PDF_VAULT"
+                  ? "bg-[#F58E26] text-white"
+                  : "bg-[#09435B]/10 text-[#09435B]"
               }`}
             >
-              {IMPORT_CONFIGS[key].label}
-            </button>
-          );
-        })}
+              <FileText className="h-5 w-5" />
+            </div>
+            <div>
+              <div className="text-sm font-extrabold">
+                Upload Past PDF Files &amp; Register Scans
+              </div>
+              <div
+                className={`text-xs ${
+                  sectionMode === "PDF_VAULT" ? "text-sky-100" : "text-slate-500"
+                }`}
+              >
+                Upload old Tally PDFs, ledger PDFs, GST files &amp; bill scans (view &amp; download anytime)
+              </div>
+            </div>
+          </div>
+          <span
+            className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
+              sectionMode === "PDF_VAULT"
+                ? "bg-white/20 text-white"
+                : "bg-slate-100 text-slate-700"
+            }`}
+          >
+            {pdfDocsQ.data?.length ?? summary?.pastPdfCount ?? 0} Files
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setSectionMode("DATA_IMPORT")}
+          className={`flex items-center justify-between rounded-2xl border-2 p-4 text-left transition ${
+            sectionMode === "DATA_IMPORT"
+              ? "border-[#09435B] bg-[#09435B] text-white shadow-sm"
+              : "border-slate-200 bg-white text-slate-800 hover:border-[#0F7097]"
+          }`}
+        >
+          <div className="flex items-center gap-3">
+            <div
+              className={`flex h-10 w-10 items-center justify-center rounded-xl ${
+                sectionMode === "DATA_IMPORT"
+                  ? "bg-[#F58E26] text-white"
+                  : "bg-sky-50 text-[#0F7097]"
+              }`}
+            >
+              <FileSpreadsheet className="h-5 w-5" />
+            </div>
+            <div>
+              <div className="text-sm font-extrabold">
+                Import Balances &amp; Bills Into Ledger (CSV / Excel)
+              </div>
+              <div
+                className={`text-xs ${
+                  sectionMode === "DATA_IMPORT" ? "text-sky-100" : "text-slate-500"
+                }`}
+              >
+                Import Customer Credit Balances, Cash/UPI Receipts, Sales &amp; Purchase rows
+              </div>
+            </div>
+          </div>
+          <span
+            className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
+              sectionMode === "DATA_IMPORT"
+                ? "bg-white/20 text-white"
+                : "bg-slate-100 text-slate-700"
+            }`}
+          >
+            5 Templates
+          </span>
+        </button>
       </div>
+
+      {sectionMode === "PDF_VAULT" ? (
+        <div className="space-y-4">
+          {/* PDF Upload Form */}
+          <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
+              <div>
+                <h2 className="text-base font-extrabold text-slate-900">
+                  Upload Past Record PDF or Scan
+                </h2>
+                <p className="text-xs text-slate-600">
+                  Store previous Tally ledger PDFs, past year sales/purchase registers, old
+                  GST returns, or scanned notebooks (PDF, JPG, PNG, WEBP up to 8 MB).
+                </p>
+              </div>
+              <input
+                ref={pdfInputRef}
+                type="file"
+                accept="application/pdf,image/jpeg,image/png,image/webp,.pdf,.jpg,.jpeg,.png,.webp"
+                className="hidden"
+                onChange={handleSelectPdfForVault}
+              />
+              <button
+                type="button"
+                onClick={() => pdfInputRef.current?.click()}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-[#09435B] px-4 py-2 text-xs font-extrabold text-white hover:bg-[#0F7097]"
+              >
+                <Upload className="h-4 w-4" />
+                {pdfFile ? "Change Selected File" : "Choose PDF / Scan File"}
+              </button>
+            </div>
+
+            {pdfFile && (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2 text-xs">
+                <div className="flex items-center gap-2 font-bold text-emerald-900">
+                  <FileText className="h-4 w-4 text-emerald-700" />
+                  <span>{pdfFile.fileName}</span>
+                  <span className="rounded-full bg-white px-2 py-0.5 text-[10px] text-emerald-800">
+                    {formatBytes(pdfFile.fileSizeBytes)}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setPdfFile(null)}
+                  className="font-semibold text-red-600 hover:underline"
+                >
+                  Remove
+                </button>
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
+              <div className="lg:col-span-2">
+                <label className="mb-1 block text-[11px] font-bold uppercase text-slate-600">
+                  Document Title *
+                </label>
+                <input
+                  type="text"
+                  value={pdfTitle}
+                  onChange={(e) => setPdfTitle(e.target.value)}
+                  placeholder="e.g. JB Electronics Ledger Apr-Nov 2026"
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs text-slate-900 focus:border-[#0F7097] focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="mb-1 block text-[11px] font-bold uppercase text-slate-600">
+                  Category
+                </label>
+                <select
+                  value={pdfCategory}
+                  onChange={(e) => setPdfCategory(e.target.value)}
+                  className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 focus:border-[#0F7097] focus:outline-none"
+                >
+                  {PDF_CATEGORIES.map((c) => (
+                    <option key={c.value} value={c.value}>
+                      {c.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="mb-1 block text-[11px] font-bold uppercase text-slate-600">
+                  Period / FY (Optional)
+                </label>
+                <input
+                  type="text"
+                  value={pdfPeriod}
+                  onChange={(e) => setPdfPeriod(e.target.value)}
+                  placeholder="e.g. FY 2025-26 or Nov 2026"
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs text-slate-900 focus:border-[#0F7097] focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="mb-1 block text-[11px] font-bold uppercase text-slate-600">
+                  Customer / Party (Optional)
+                </label>
+                <input
+                  type="text"
+                  value={pdfPartyName}
+                  onChange={(e) => setPdfPartyName(e.target.value)}
+                  placeholder="e.g. Surya Electrical"
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs text-slate-900 focus:border-[#0F7097] focus:outline-none"
+                />
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-3">
+              <input
+                type="text"
+                value={pdfRemarks}
+                onChange={(e) => setPdfRemarks(e.target.value)}
+                placeholder="Optional notes / register number..."
+                className="min-w-[240px] flex-1 rounded-xl border border-slate-300 px-3 py-2 text-xs text-slate-900 focus:border-[#0F7097] focus:outline-none"
+              />
+              <button
+                type="button"
+                disabled={!pdfFile || !pdfTitle.trim() || uploadPdfMut.isPending}
+                onClick={() => uploadPdfMut.mutate()}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-[#F58E26] px-5 py-2 text-xs font-extrabold text-white shadow-xs hover:bg-[#e07d1b] disabled:opacity-50"
+              >
+                {uploadPdfMut.isPending ? (
+                  <RefreshCw className="h-4 w-4 animate-spin" />
+                ) : (
+                  <CheckCircle2 className="h-4 w-4" />
+                )}
+                Save PDF to Past Records
+              </button>
+            </div>
+
+            {pdfFeedback && (
+              <div
+                className={`rounded-xl border px-4 py-2.5 text-xs font-semibold ${
+                  pdfFeedback.ok
+                    ? "border-emerald-200 bg-emerald-50 text-emerald-900"
+                    : "border-red-200 bg-red-50 text-red-800"
+                }`}
+              >
+                {pdfFeedback.msg}
+              </div>
+            )}
+          </div>
+
+          {/* Searchable Stored PDFs List */}
+          <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <h2 className="text-sm font-extrabold text-slate-900">
+                Uploaded Past PDFs &amp; Register Archive ({pdfDocsQ.data?.length ?? 0})
+              </h2>
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="relative">
+                  <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-slate-400" />
+                  <input
+                    type="text"
+                    value={pdfSearch}
+                    onChange={(e) => setPdfSearch(e.target.value)}
+                    placeholder="Search title, party, period..."
+                    className="w-56 rounded-xl border border-slate-300 pl-8 pr-3 py-1.5 text-xs focus:border-[#0F7097] focus:outline-none"
+                  />
+                </div>
+                <select
+                  value={pdfFilterCategory}
+                  onChange={(e) => setPdfFilterCategory(e.target.value)}
+                  className="rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700"
+                >
+                  <option value="ALL">All Categories</option>
+                  {PDF_CATEGORIES.map((c) => (
+                    <option key={c.value} value={c.value}>
+                      {c.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            {(pdfDocsQ.data?.length ?? 0) === 0 ? (
+              <div className="rounded-xl border border-dashed border-slate-300 p-6 text-center text-xs text-slate-500">
+                No past PDFs uploaded yet. Click <strong>Choose PDF / Scan File</strong> above to upload your old registers or Tally PDFs.
+              </div>
+            ) : (
+              <div className="overflow-x-auto rounded-xl border border-slate-200">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-slate-50 text-[11px] font-bold uppercase text-slate-600">
+                    <tr>
+                      <th className="px-3 py-2.5">Document Title</th>
+                      <th className="px-3 py-2.5">Category</th>
+                      <th className="px-3 py-2.5">Period / Party</th>
+                      <th className="px-3 py-2.5">File</th>
+                      <th className="px-3 py-2.5">Uploaded</th>
+                      <th className="px-3 py-2.5 text-right">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {pdfDocsQ.data?.map((doc) => (
+                      <tr key={doc.id} className="hover:bg-slate-50/70">
+                        <td className="px-3 py-2.5">
+                          <div className="font-bold text-slate-900">{doc.title}</div>
+                          {doc.remarks && (
+                            <div className="text-[11px] text-slate-500">{doc.remarks}</div>
+                          )}
+                        </td>
+                        <td className="px-3 py-2.5">
+                          <span className="rounded-full bg-[#09435B]/10 px-2.5 py-0.5 text-[10px] font-bold text-[#09435B]">
+                            {PDF_CATEGORIES.find((c) => c.value === doc.category)?.label ||
+                              doc.category}
+                          </span>
+                        </td>
+                        <td className="px-3 py-2.5 text-slate-700">
+                          {[doc.periodLabel, doc.partyName].filter(Boolean).join(" • ") ||
+                            "—"}
+                        </td>
+                        <td className="px-3 py-2.5 font-mono text-[11px] text-slate-600">
+                          {doc.fileName} ({formatBytes(doc.fileSizeBytes)})
+                        </td>
+                        <td className="px-3 py-2.5 text-[11px] text-slate-500">
+                          {new Date(doc.createdAt).toLocaleDateString("en-IN")}
+                        </td>
+                        <td className="px-3 py-2.5 text-right">
+                          <div className="inline-flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                openOrDownloadPastDoc(doc.id, doc.fileName, false).catch(
+                                  (e) =>
+                                    setPdfFeedback({
+                                      ok: false,
+                                      msg:
+                                        e instanceof Error ? e.message : "Failed to open",
+                                    })
+                                )
+                              }
+                              className="inline-flex items-center gap-1 rounded-lg border border-[#0F7097]/30 bg-sky-50 px-2.5 py-1 text-[11px] font-bold text-[#09435B] hover:bg-sky-100"
+                            >
+                              <ExternalLink className="h-3 w-3" />
+                              View
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                openOrDownloadPastDoc(doc.id, doc.fileName, true).catch(
+                                  (e) =>
+                                    setPdfFeedback({
+                                      ok: false,
+                                      msg:
+                                        e instanceof Error
+                                          ? e.message
+                                          : "Failed to download",
+                                    })
+                                )
+                              }
+                              className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-bold text-slate-700 hover:bg-slate-100"
+                            >
+                              <Download className="h-3 w-3" />
+                              Download
+                            </button>
+                            <button
+                              type="button"
+                              disabled={deletePdfMut.isPending}
+                              onClick={() => {
+                                if (confirm(`Delete "${doc.title}"?`)) {
+                                  deletePdfMut.mutate(doc.id);
+                                }
+                              }}
+                              className="inline-flex items-center rounded-lg border border-red-200 bg-red-50 p-1 text-red-700 hover:bg-red-100"
+                              title="Delete document"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        </div>
+      ) : (
+        <>
+          {/* Record Type Selector Tabs */}
+          <div className="flex flex-wrap gap-2">
+            {(Object.keys(IMPORT_CONFIGS) as PastImportType[]).map((key) => {
+              const active = importType === key;
+              return (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => handleSelectTab(key)}
+                  className={`rounded-xl border px-3.5 py-2 text-xs font-bold transition ${
+                    active
+                      ? "border-[#09435B] bg-[#09435B] text-white shadow-xs"
+                      : "border-slate-200 bg-white text-slate-700 hover:border-[#0F7097] hover:text-[#0F7097]"
+                  }`}
+                >
+                  {IMPORT_CONFIGS[key].label}
+                </button>
+              );
+            })}
+          </div>
 
       {/* Main Upload / Paste / Quick Entry Workspace */}
       <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs space-y-4">
@@ -501,7 +1094,7 @@ function PastRecordsContent({ user }: { user: CrusherMeUser }) {
             <input
               ref={fileInputRef}
               type="file"
-              accept=".csv,.tsv,.txt,text/csv,text/tab-separated-values"
+              accept=".csv,.tsv,.txt,.pdf,text/csv,text/tab-separated-values,application/pdf"
               className="hidden"
               onChange={handleFileUpload}
             />
@@ -795,6 +1388,8 @@ function PastRecordsContent({ user }: { user: CrusherMeUser }) {
           </div>
         )}
       </div>
+        </>
+      )}
 
       {/* Import Audit History */}
       <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs space-y-3">

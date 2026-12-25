@@ -15,7 +15,7 @@ async function bootstrap() {
     logger: ["error", "warn", "log"],
   });
 
-  app.useBodyParser("json", { limit: "8mb" });
+  app.useBodyParser("json", { limit: "12mb" });
   app.use(cookieParser());
 
   // Remove X-Powered-By banner

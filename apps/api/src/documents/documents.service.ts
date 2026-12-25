@@ -186,3 +186,55 @@ export class DocumentsService {
     return { documentId: doc.id, downloadUrl, expiresInSeconds: 120 };
   }
 }
+
+export function parseUploadedBinaryFile(
+  input: {
+    fileName?: string;
+    fileMimeType?: string;
+    fileDataBase64?: string;
+  },
+  maxBytes = MAX_UPLOAD_BYTES
+): {
+  fileName: string;
+  fileMimeType: string;
+  fileSizeBytes: number;
+  fileData: Uint8Array<ArrayBuffer>;
+} {
+  if (!input.fileDataBase64 || !input.fileName || !input.fileMimeType) {
+    throw new BadRequestException(
+      "File upload requires fileName, fileMimeType, and fileDataBase64"
+    );
+  }
+  const rule = ALLOWED_UPLOAD_TYPES[input.fileMimeType];
+  if (!rule) {
+    throw new BadRequestException(
+      "Only PDF, JPG, PNG, or WEBP files are supported"
+    );
+  }
+  const ext = extname(input.fileName).toLowerCase();
+  if (!rule.extensions.includes(ext)) {
+    throw new BadRequestException(
+      "File extension does not match declared file type"
+    );
+  }
+  const cleanBase64 = input.fileDataBase64.replace(/^data:[^;]+;base64,/, "");
+  const decoded = Buffer.from(cleanBase64, "base64");
+  if (decoded.length === 0 || decoded.length > maxBytes) {
+    const mb = (maxBytes / (1024 * 1024)).toFixed(0);
+    throw new BadRequestException(
+      `Uploaded file must be between 1 byte and ${mb} MB`
+    );
+  }
+  const headerHex = decoded.subarray(0, 8).toString("hex");
+  if (!validateMagicBytes(input.fileMimeType, headerHex)) {
+    throw new BadRequestException(
+      "File content does not match declared file type"
+    );
+  }
+  return {
+    fileName: input.fileName.trim().slice(0, 255),
+    fileMimeType: input.fileMimeType,
+    fileSizeBytes: decoded.length,
+    fileData: new Uint8Array(decoded),
+  };
+}

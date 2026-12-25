@@ -1,12 +1,15 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   Header,
   Param,
   Post,
   Query,
   Req,
+  Res,
+  StreamableFile,
   UseGuards,
 } from "@nestjs/common";
 import { Type } from "class-transformer";
@@ -21,7 +24,7 @@ import {
   IsUUID,
   ValidateNested,
 } from "class-validator";
-import { Request } from "express";
+import { Request, Response } from "express";
 import { AuthenticatedUser, AuthGuard } from "../auth/auth.guard";
 import { CsrfGuard } from "../auth/csrf.guard";
 import { RequirePermission } from "../rbac/permissions.decorator";
@@ -195,6 +198,43 @@ class PastRecordsImportDto {
   @IsOptional()
   @IsString()
   fileName?: string;
+}
+
+class UploadPastRecordDocDto {
+  @IsString()
+  title!: string;
+
+  @IsIn([
+    "CUSTOMER_LEDGER",
+    "SALES_REGISTER",
+    "PURCHASE_REGISTER",
+    "GST_STATEMENT",
+    "OLD_BILLS",
+    "BANK_STATEMENT",
+    "OTHER",
+  ])
+  category!: string;
+
+  @IsOptional()
+  @IsString()
+  periodLabel?: string;
+
+  @IsOptional()
+  @IsString()
+  partyName?: string;
+
+  @IsOptional()
+  @IsString()
+  remarks?: string;
+
+  @IsString()
+  fileName!: string;
+
+  @IsString()
+  fileMimeType!: string;
+
+  @IsString()
+  fileDataBase64!: string;
 }
 
 @Controller("api/v1/crusher/finance")
@@ -384,6 +424,74 @@ export class CrusherFinanceController {
       req.user.organizationId,
       req.user.userId,
       dto
+    );
+  }
+
+  @Get("past-records/documents")
+  @RequirePermission("crusher", "manage")
+  @Header("Cache-Control", "private, no-store")
+  listPastRecordDocs(
+    @Req() req: Request & { user: AuthenticatedUser },
+    @Query("q") q?: string,
+    @Query("category") category?: string
+  ) {
+    return this.svc.listPastRecordDocuments(req.user.organizationId, {
+      q,
+      category,
+    });
+  }
+
+  @Post("past-records/documents")
+  @UseGuards(CsrfGuard)
+  @RequirePermission("crusher", "manage")
+  @Header("Cache-Control", "private, no-store")
+  uploadPastRecordDoc(
+    @Req() req: Request & { user: AuthenticatedUser },
+    @Body() dto: UploadPastRecordDocDto
+  ) {
+    return this.svc.uploadPastRecordDocument(
+      req.user.organizationId,
+      req.user.userId,
+      dto
+    );
+  }
+
+  @Get("past-records/documents/:id/file")
+  @RequirePermission("crusher", "manage")
+  @Header("Cache-Control", "private, no-store")
+  async getPastRecordDocFile(
+    @Req() req: Request & { user: AuthenticatedUser },
+    @Param("id") id: string,
+    @Query("download") download: string | undefined,
+    @Res({ passthrough: true }) res: Response
+  ) {
+    const file = await this.svc.getPastRecordDocumentFile(
+      req.user.organizationId,
+      id
+    );
+    const safeName = file.fileName.replace(/["\\\r\n/]/g, "_");
+    res.setHeader("Content-Type", file.fileMimeType);
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader(
+      "Content-Disposition",
+      `${download === "1" ? "attachment" : "inline"}; filename="${safeName}"`
+    );
+    res.setHeader("Content-Length", String(file.fileSizeBytes));
+    return new StreamableFile(file.fileData);
+  }
+
+  @Delete("past-records/documents/:id")
+  @UseGuards(CsrfGuard)
+  @RequirePermission("crusher", "manage")
+  @Header("Cache-Control", "private, no-store")
+  deletePastRecordDoc(
+    @Req() req: Request & { user: AuthenticatedUser },
+    @Param("id") id: string
+  ) {
+    return this.svc.deletePastRecordDocument(
+      req.user.organizationId,
+      req.user.userId,
+      id
     );
   }
 }

@@ -8,6 +8,7 @@ import { Prisma } from "@prisma/client";
 import { OutboxService } from "../outbox/outbox.service";
 import { PrismaService } from "../prisma/prisma.service";
 import { REALTIME_EVENTS } from "../realtime/events";
+import { parseUploadedBinaryFile } from "../documents/documents.service";
 import {
   deliverWhatsappDocumentOrText,
   formatInrPlain,
@@ -1718,6 +1719,7 @@ export class CrusherFinanceService {
         invoiceCount,
         customerPaymentCount,
         purchaseInvoiceCount,
+        pastPdfCount,
       ] = await Promise.all([
         tx.auditLog.findMany({
           where: { organizationId, action: "crusher.past_records.imported" },
@@ -1741,6 +1743,7 @@ export class CrusherFinanceService {
         tx.invoice.count({ where: { organizationId, status: { not: "CANCELLED" } } }),
         tx.customerPayment.count({ where: { organizationId, status: "POSTED" } }),
         tx.purchaseInvoice.count({ where: { organizationId, status: { not: "CANCELLED" } } }),
+        tx.pastRecordDocument.count({ where: { organizationId } }),
       ]);
 
       const actorIds = Array.from(
@@ -1763,6 +1766,7 @@ export class CrusherFinanceService {
           invoiceCount,
           customerPaymentCount,
           purchaseInvoiceCount,
+          pastPdfCount,
         },
         history: logs.map((l) => {
           const meta = (l.metadata as Record<string, unknown> | null) ?? {};
@@ -2321,6 +2325,196 @@ export class CrusherFinanceService {
         errorCount,
         items,
       };
+    });
+  }
+
+  async listPastRecordDocuments(
+    organizationId: string,
+    filters?: { q?: string; category?: string }
+  ) {
+    return this.prisma.runInTenantTransaction(organizationId, async (tx) => {
+      const q = filters?.q?.trim();
+      const cat = filters?.category?.trim();
+
+      const docs = await tx.pastRecordDocument.findMany({
+        where: {
+          organizationId,
+          ...(cat && cat !== "ALL" ? { category: cat } : {}),
+          ...(q
+            ? {
+                OR: [
+                  { title: { contains: q, mode: "insensitive" } },
+                  { partyName: { contains: q, mode: "insensitive" } },
+                  { periodLabel: { contains: q, mode: "insensitive" } },
+                  { fileName: { contains: q, mode: "insensitive" } },
+                  { remarks: { contains: q, mode: "insensitive" } },
+                ],
+              }
+            : {}),
+        },
+        select: {
+          id: true,
+          title: true,
+          category: true,
+          periodLabel: true,
+          partyName: true,
+          remarks: true,
+          fileName: true,
+          fileMimeType: true,
+          fileSizeBytes: true,
+          uploadedById: true,
+          createdAt: true,
+        },
+        orderBy: { createdAt: "desc" },
+        take: 250,
+      });
+
+      const uploaderIds = Array.from(new Set(docs.map((d) => d.uploadedById)));
+      const users =
+        uploaderIds.length > 0
+          ? await tx.user.findMany({
+              where: { id: { in: uploaderIds } },
+              select: { id: true, fullName: true, email: true },
+            })
+          : [];
+      const userMap = new Map(users.map((u) => [u.id, u]));
+
+      return docs.map((d) => {
+        const uploader = userMap.get(d.uploadedById);
+        return {
+          ...d,
+          createdAt: d.createdAt.toISOString(),
+          uploadedByName: uploader?.fullName || uploader?.email || "Admin",
+        };
+      });
+    });
+  }
+
+  async uploadPastRecordDocument(
+    organizationId: string,
+    userId: string,
+    input: {
+      title: string;
+      category: string;
+      periodLabel?: string;
+      partyName?: string;
+      remarks?: string;
+      fileName: string;
+      fileMimeType: string;
+      fileDataBase64: string;
+    }
+  ) {
+    const cleanTitle = input.title.trim();
+    if (!cleanTitle) {
+      throw new BadRequestException("Document title is required");
+    }
+
+    const parsedFile = parseUploadedBinaryFile(
+      {
+        fileName: input.fileName,
+        fileMimeType: input.fileMimeType,
+        fileDataBase64: input.fileDataBase64,
+      },
+      8 * 1024 * 1024 // 8 MB max per file
+    );
+
+    return this.prisma.runInTenantTransaction(organizationId, async (tx) => {
+      const created = await tx.pastRecordDocument.create({
+        data: {
+          organizationId,
+          title: cleanTitle.slice(0, 200),
+          category: (input.category || "OTHER").trim().slice(0, 48),
+          periodLabel: input.periodLabel?.trim().slice(0, 80) || null,
+          partyName: input.partyName?.trim().slice(0, 180) || null,
+          remarks: input.remarks?.trim().slice(0, 255) || null,
+          fileName: parsedFile.fileName,
+          fileMimeType: parsedFile.fileMimeType,
+          fileSizeBytes: parsedFile.fileSizeBytes,
+          fileData: parsedFile.fileData,
+          uploadedById: userId,
+        },
+        select: {
+          id: true,
+          title: true,
+          category: true,
+          periodLabel: true,
+          partyName: true,
+          remarks: true,
+          fileName: true,
+          fileMimeType: true,
+          fileSizeBytes: true,
+          createdAt: true,
+        },
+      });
+
+      await tx.auditLog.create({
+        data: {
+          organizationId,
+          actorId: userId,
+          action: "crusher.past_record_doc.uploaded",
+          resource: "past_record_documents",
+          resourceId: created.id,
+          metadata: {
+            title: created.title,
+            category: created.category,
+            fileName: created.fileName,
+            fileSizeBytes: created.fileSizeBytes,
+          },
+        },
+      });
+
+      return { ...created, createdAt: created.createdAt.toISOString() };
+    });
+  }
+
+  async getPastRecordDocumentFile(organizationId: string, docId: string) {
+    return this.prisma.runInTenantTransaction(organizationId, async (tx) => {
+      const doc = await tx.pastRecordDocument.findFirst({
+        where: { id: docId, organizationId },
+        select: {
+          fileName: true,
+          fileMimeType: true,
+          fileSizeBytes: true,
+          fileData: true,
+        },
+      });
+      if (!doc) {
+        throw new NotFoundException("Past record document not found");
+      }
+      return {
+        fileName: doc.fileName,
+        fileMimeType: doc.fileMimeType,
+        fileSizeBytes: doc.fileSizeBytes,
+        fileData: Buffer.from(doc.fileData),
+      };
+    });
+  }
+
+  async deletePastRecordDocument(
+    organizationId: string,
+    userId: string,
+    docId: string
+  ) {
+    return this.prisma.runInTenantTransaction(organizationId, async (tx) => {
+      const doc = await tx.pastRecordDocument.findFirst({
+        where: { id: docId, organizationId },
+        select: { id: true, title: true, fileName: true },
+      });
+      if (!doc) {
+        throw new NotFoundException("Past record document not found");
+      }
+      await tx.pastRecordDocument.delete({ where: { id: doc.id } });
+      await tx.auditLog.create({
+        data: {
+          organizationId,
+          actorId: userId,
+          action: "crusher.past_record_doc.deleted",
+          resource: "past_record_documents",
+          resourceId: doc.id,
+          metadata: { title: doc.title, fileName: doc.fileName },
+        },
+      });
+      return { deleted: true, id: doc.id };
     });
   }
 }

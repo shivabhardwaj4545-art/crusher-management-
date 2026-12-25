@@ -2,6 +2,7 @@ import { BadRequestException, ConflictException } from "@nestjs/common";
 import { Prisma } from "@prisma/client";
 import { describe, expect, it, vi } from "vitest";
 import { OutboxService } from "../outbox/outbox.service";
+import { parseUploadedBinaryFile } from "../documents/documents.service";
 import { CrusherFinanceService } from "./crusher-finance.service";
 import {
   parseMoney,
@@ -470,5 +471,25 @@ describe("Crusher Phase 6: Customer Payments, Ageing Ledger, Overheads & Costing
 
     expect(parsePastDate("23-12-2026").toISOString().slice(0, 10)).toBe("2026-12-23");
     expect(parseMoney("₹1,25,000").toFixed(2)).toBe("125000.00");
+  });
+
+  it("parseUploadedBinaryFile validates PDF magic bytes and rejects mismatched extensions or spoofed bytes", () => {
+    const validPdfB64 = Buffer.from("%PDF-1.4\n%test\n", "utf8").toString("base64");
+    const parsed = parseUploadedBinaryFile({
+      fileName: "old_ledger.pdf",
+      fileMimeType: "application/pdf",
+      fileDataBase64: validPdfB64,
+    });
+    expect(parsed.fileName).toBe("old_ledger.pdf");
+    expect(parsed.fileSizeBytes).toBeGreaterThan(5);
+
+    const fakePdfB64 = Buffer.from("not-really-a-pdf", "utf8").toString("base64");
+    expect(() =>
+      parseUploadedBinaryFile({
+        fileName: "spoof.pdf",
+        fileMimeType: "application/pdf",
+        fileDataBase64: fakePdfB64,
+      })
+    ).toThrow(BadRequestException);
   });
 });

@@ -695,11 +695,11 @@ function DashboardInner({ user }: { user: CrusherMeUser }) {
                     Upload Past Records &amp; Opening Balances
                   </span>
                   <span className="rounded-full bg-[#F58E26]/15 px-2.5 py-0.5 text-[11px] font-bold text-[#B8590B]">
-                    Excel / CSV / Quick Entry
+                    PDF / Excel / CSV
                   </span>
                 </div>
                 <p className="mt-0.5 text-xs text-slate-600">
-                  Bulk upload Customer Credit Balances, Old Cash/UPI Receipts, Past Sales Bills, Supplier Dues &amp; Purchases
+                  Upload Past PDFs &amp; Register Scans, or import Customer Credit Balances, Cash/UPI Receipts &amp; Past Bills
                 </p>
               </div>
             </div>

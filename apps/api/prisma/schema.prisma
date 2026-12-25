@@ -101,6 +101,7 @@ model Organization {
   businessParties    BusinessParty[]
   expenses           Expense[]
   notifications      Notification[]
+  pastRecordDocs     PastRecordDocument[]
 
   @@map("organizations")
 }
@@ -2643,4 +2644,25 @@ model GpsLocationRecord {
 
   @@index([organizationId, deviceId, recordedAt])
   @@map("gps_location_records")
+}
+
+model PastRecordDocument {
+  id             String   @id @default(uuid()) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  title          String   @db.VarChar(200)
+  category       String   @default("CUSTOMER_LEDGER") @db.VarChar(48)
+  periodLabel    String?  @map("period_label") @db.VarChar(80)
+  partyName      String?  @map("party_name") @db.VarChar(180)
+  remarks        String?  @db.VarChar(255)
+  fileName       String   @map("file_name") @db.VarChar(255)
+  fileMimeType   String   @map("file_mime_type") @db.VarChar(80)
+  fileSizeBytes  Int      @map("file_size_bytes")
+  fileData       Bytes    @map("file_data")
+  uploadedById   String   @map("uploaded_by_id") @db.Uuid
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+
+  @@index([organizationId, category, createdAt])
+  @@map("past_record_documents")
 }
