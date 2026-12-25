@@ -41,6 +41,10 @@ services:
       dockerfile: apps/api/Dockerfile
     restart: always
     env_file: .env
+    environment:
+      BACKUP_DIR: /backups
+    volumes:
+      - pg_backups:/backups:ro
     depends_on:
       postgres:
         condition: service_healthy
@@ -52,6 +56,30 @@ services:
     read_only: true
     tmpfs:
       - /tmp
+    security_opt:
+      - no-new-privileges:true
+
+  db_backup:
+    build:
+      context: .
+      dockerfile: infra/backup/Dockerfile
+    restart: always
+    environment:
+      PGHOST: postgres
+      PGPORT: "5432"
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+      TZ: Asia/Kolkata
+      BACKUP_DIR: /backups
+      BACKUP_RETENTION_DAYS: ${BACKUP_RETENTION_DAYS:-14}
+    volumes:
+      - pg_backups:/backups
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - internal_net
     security_opt:
       - no-new-privileges:true
 
@@ -119,6 +147,7 @@ services:
 volumes:
   pg_prod_data:
   redis_prod_data:
+  pg_backups:
 
 networks:
   internal_net:

@@ -3,14 +3,51 @@ import {
   ConflictException,
   Injectable,
   NotFoundException,
+  OnModuleDestroy,
+  OnModuleInit,
 } from "@nestjs/common";
 import { Prisma } from "@prisma/client";
+import { execFile } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import { promisify } from "node:util";
+import { gzipSync } from "node:zlib";
 import { PrismaService } from "../prisma/prisma.service";
 import { resolveOrCreateMaterialInTx } from "./resolve-material.helper";
 
+const execFileAsync = promisify(execFile);
+const BACKUP_FILE_RE = /^jadumoni_erp_\d{4}-\d{2}-\d{2}_\d{6}\.sql\.gz$/;
+
 @Injectable()
-export class CrusherConfigService {
+export class CrusherConfigService implements OnModuleInit, OnModuleDestroy {
+  private localBackupTimer?: NodeJS.Timeout;
+
   constructor(private readonly prisma: PrismaService) {}
+
+  onModuleInit() {
+    if (
+      process.env.NODE_ENV === "test" ||
+      process.env.AUTO_LOCAL_BACKUP === "false"
+    ) {
+      return;
+    }
+
+    // Outside Docker (no /backups volume from db_backup container), schedule local daily pg_dump at 02:00+
+    const runningInBackupContainerEnv = fs.existsSync("/backups");
+    if (!runningInBackupContainerEnv && this.findPgDumpPath() && process.env.DATABASE_URL) {
+      this.localBackupTimer = setInterval(() => {
+        void this.runScheduledLocalCheck();
+      }, 60 * 60 * 1000);
+      this.localBackupTimer.unref();
+    }
+  }
+
+  onModuleDestroy() {
+    if (this.localBackupTimer) {
+      clearInterval(this.localBackupTimer);
+      this.localBackupTimer = undefined;
+    }
+  }
 
   async getMasterOverview(organizationId: string) {
     return this.prisma.runInTenantTransaction(organizationId, async (tx) => {
@@ -762,5 +799,308 @@ export class CrusherConfigService {
         orderBy: { code: "asc" },
       })
     );
+  }
+
+  resolveBackupDir(): string {
+    if (process.env.BACKUP_DIR?.trim()) {
+      return process.env.BACKUP_DIR.trim();
+    }
+    if (fs.existsSync("/backups")) {
+      return "/backups";
+    }
+    return path.resolve(process.cwd(), "backups");
+  }
+
+  private findPgDumpPath(): string | null {
+    const candidates = [
+      "/opt/homebrew/opt/postgresql@16/bin/pg_dump",
+      "/opt/homebrew/bin/pg_dump",
+      "/usr/local/bin/pg_dump",
+      "/usr/bin/pg_dump",
+    ];
+    for (const c of candidates) {
+      if (fs.existsSync(c)) return c;
+    }
+    return null;
+  }
+
+  private getRetentionDays(): number {
+    const raw = Number(process.env.BACKUP_RETENTION_DAYS ?? 14);
+    return Number.isFinite(raw) && raw > 0 ? Math.min(raw, 365) : 14;
+  }
+
+  private async runScheduledLocalCheck() {
+    try {
+      const now = new Date();
+      if (now.getHours() < 2) return;
+      const backupDir = this.resolveBackupDir();
+      const todayPrefix = `jadumoni_erp_${now.toISOString().slice(0, 10)}_`;
+      if (fs.existsSync(backupDir)) {
+        const existing = fs
+          .readdirSync(backupDir)
+          .some((f) => f.startsWith(todayPrefix) && f.endsWith(".sql.gz"));
+        if (existing) return;
+      }
+      await this.executePgDumpToDisk();
+    } catch {
+      // Scheduled check never crashes API process
+    }
+  }
+
+  private async executePgDumpToDisk() {
+    const pgDump = this.findPgDumpPath();
+    if (!pgDump) {
+      throw new BadRequestException(
+        "Automated daily pg_dump runs in the db_backup Docker container. Use 'Download Instant Backup (JSON)' for an immediate browser download."
+      );
+    }
+    const dbUrl = process.env.DATABASE_MIGRATION_URL || process.env.DATABASE_URL;
+    if (!dbUrl) {
+      throw new BadRequestException("DATABASE_URL is not configured");
+    }
+
+    const parsed = new URL(dbUrl);
+    const dbName = parsed.pathname.replace(/^\//, "");
+    const backupDir = this.resolveBackupDir();
+    fs.mkdirSync(backupDir, { recursive: true, mode: 0o755 });
+
+    const now = new Date();
+    const pad = (n: number) => String(n).padStart(2, "0");
+    const stamp = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}_${pad(
+      now.getHours()
+    )}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
+    const fileName = `jadumoni_erp_${stamp}.sql.gz`;
+    const targetPath = path.join(backupDir, fileName);
+
+    const env: NodeJS.ProcessEnv = {
+      ...process.env,
+      ...(parsed.password ? { PGPASSWORD: decodeURIComponent(parsed.password) } : {}),
+    };
+
+    const { stdout } = await execFileAsync(
+      pgDump,
+      [
+        "-h",
+        parsed.hostname || "127.0.0.1",
+        "-p",
+        parsed.port || "5432",
+        "-U",
+        decodeURIComponent(parsed.username || "postgres"),
+        "-d",
+        dbName,
+        "--clean",
+        "--if-exists",
+        "--no-owner",
+        "--no-privileges",
+      ],
+      { maxBuffer: 64 * 1024 * 1024, env }
+    );
+
+    const gz = gzipSync(Buffer.from(stdout, "utf8"), { level: 9 });
+    fs.writeFileSync(targetPath, gz, { mode: 0o644 });
+
+    // Retention cleanup
+    const cutoffMs = Date.now() - this.getRetentionDays() * 86_400_000;
+    for (const entry of fs.readdirSync(backupDir)) {
+      if (!BACKUP_FILE_RE.test(entry)) continue;
+      const fp = path.join(backupDir, entry);
+      const st = fs.statSync(fp);
+      if (st.mtimeMs < cutoffMs) {
+        fs.unlinkSync(fp);
+      }
+    }
+
+    const st = fs.statSync(targetPath);
+    return {
+      fileName,
+      sizeBytes: st.size,
+      createdAt: st.mtime.toISOString(),
+    };
+  }
+
+  listDatabaseBackups() {
+    const backupDir = this.resolveBackupDir();
+    const files: Array<{ fileName: string; sizeBytes: number; createdAt: string }> = [];
+
+    if (fs.existsSync(backupDir)) {
+      for (const name of fs.readdirSync(backupDir)) {
+        if (!BACKUP_FILE_RE.test(name)) continue;
+        try {
+          const stat = fs.statSync(path.join(backupDir, name));
+          if (stat.isFile()) {
+            files.push({
+              fileName: name,
+              sizeBytes: stat.size,
+              createdAt: stat.mtime.toISOString(),
+            });
+          }
+        } catch {
+          // ignore transient file
+        }
+      }
+    }
+
+    files.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+
+    return {
+      schedule: "Daily at 02:00 AM IST",
+      retentionDays: this.getRetentionDays(),
+      backupDir,
+      canTriggerSqlDump: Boolean(this.findPgDumpPath()),
+      files,
+    };
+  }
+
+  async runManualSqlBackup(organizationId: string, actorId: string) {
+    const created = await this.executePgDumpToDisk();
+    await this.prisma.runInTenantTransaction(organizationId, (tx) =>
+      tx.auditLog.create({
+        data: {
+          organizationId,
+          actorId,
+          action: "crusher.backup.sql_created",
+          resource: "database_backups",
+          resourceId: created.fileName,
+          metadata: created,
+        },
+      })
+    );
+    return created;
+  }
+
+  resolveSafeBackupFilePath(fileName: string) {
+    const clean = path.basename(fileName.trim());
+    if (!BACKUP_FILE_RE.test(clean)) {
+      throw new BadRequestException("Invalid backup filename");
+    }
+    const backupDir = path.resolve(this.resolveBackupDir());
+    const fullPath = path.resolve(backupDir, clean);
+    if (!fullPath.startsWith(`${backupDir}${path.sep}`)) {
+      throw new BadRequestException("Invalid backup file path");
+    }
+    if (!fs.existsSync(fullPath)) {
+      throw new NotFoundException("Backup file not found");
+    }
+    const stat = fs.statSync(fullPath);
+    return { fullPath, fileName: clean, sizeBytes: stat.size };
+  }
+
+  async exportTenantJsonBackup(organizationId: string, actorId: string) {
+    return this.prisma.runInTenantTransaction(organizationId, async (tx) => {
+      const [
+        organization,
+        plants,
+        warehouses,
+        units,
+        categories,
+        materials,
+        parties,
+        sources,
+        sourcingRecords,
+        productionBatches,
+        customerOrders,
+        salesDispatches,
+        invoices,
+        customerPayments,
+        purchaseInvoices,
+        supplierPayments,
+        expenses,
+        vehicles,
+        fuelTanks,
+        fuelPurchases,
+        fuelIssues,
+        drivers,
+        employees,
+      ] = await Promise.all([
+        tx.organization.findUnique({ where: { id: organizationId } }),
+        tx.crusherPlant.findMany({ where: { organizationId } }),
+        tx.warehouse.findMany({ where: { organizationId } }),
+        tx.unitOfMeasure.findMany({ where: { organizationId } }),
+        tx.materialCategory.findMany({ where: { organizationId } }),
+        tx.material.findMany({ where: { organizationId } }),
+        tx.businessParty.findMany({ where: { organizationId } }),
+        tx.materialSource.findMany({
+          where: { organizationId },
+          include: { materials: true },
+        }),
+        tx.sourcingRecord.findMany({
+          where: { organizationId },
+          include: { items: true },
+        }),
+        tx.crusherProductionBatch.findMany({
+          where: { organizationId },
+          include: { inputs: true, outputs: true },
+        }),
+        tx.customerOrder.findMany({
+          where: { organizationId },
+          include: { items: true },
+        }),
+        tx.salesDispatch.findMany({
+          where: { organizationId },
+          include: { items: true },
+        }),
+        tx.invoice.findMany({
+          where: { organizationId },
+          include: { items: true, dispatchAllocations: true },
+        }),
+        tx.customerPayment.findMany({
+          where: { organizationId },
+          include: { allocations: true },
+        }),
+        tx.purchaseInvoice.findMany({ where: { organizationId } }),
+        tx.supplierPayment.findMany({
+          where: { organizationId },
+          include: { allocations: true },
+        }),
+        tx.expense.findMany({ where: { organizationId } }),
+        tx.vehicle.findMany({ where: { organizationId } }),
+        tx.fuelTank.findMany({ where: { organizationId } }),
+        tx.fuelPurchase.findMany({ where: { organizationId } }),
+        tx.fuelIssue.findMany({ where: { organizationId } }),
+        tx.driver.findMany({ where: { organizationId } }),
+        tx.employee.findMany({ where: { organizationId } }),
+      ]);
+
+      await tx.auditLog.create({
+        data: {
+          organizationId,
+          actorId,
+          action: "crusher.backup.json_exported",
+          resource: "database_backups",
+          resourceId: organizationId,
+        },
+      });
+
+      return {
+        exportedAt: new Date().toISOString(),
+        schemaVersion: 1,
+        organizationId,
+        data: {
+          organization,
+          plants,
+          warehouses,
+          units,
+          categories,
+          materials,
+          parties,
+          sources,
+          sourcingRecords,
+          productionBatches,
+          customerOrders,
+          salesDispatches,
+          invoices,
+          customerPayments,
+          purchaseInvoices,
+          supplierPayments,
+          expenses,
+          vehicles,
+          fuelTanks,
+          fuelPurchases,
+          fuelIssues,
+          drivers,
+          employees,
+        },
+      };
+    });
   }
 }

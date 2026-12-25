@@ -18,3 +18,5 @@ build/
 .DS_Store
 Thumbs.db
 .local-pgdata/
+backups/
+*.sql.gz

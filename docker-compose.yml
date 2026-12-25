@@ -62,6 +62,9 @@ services:
       THROTTLE_API_TTL_MS: ${THROTTLE_API_TTL_MS:-60000}
       LOG_LEVEL: ${LOG_LEVEL:-info}
       SENTRY_DSN: ${SENTRY_DSN:-}
+      BACKUP_DIR: ${BACKUP_DIR:-/backups}
+    volumes:
+      - pg_backups:/backups:ro
     depends_on:
       postgres:
         condition: service_healthy
@@ -93,6 +96,9 @@ services:
       REDIS_TLS: ${REDIS_TLS:-false}
       LOG_LEVEL: ${LOG_LEVEL:-info}
       SENTRY_DSN: ${SENTRY_DSN:-}
+      BACKUP_DIR: ${BACKUP_DIR:-/backups}
+    volumes:
+      - pg_backups:/backups:ro
     depends_on:
       postgres:
         condition: service_healthy
@@ -103,6 +109,30 @@ services:
     read_only: true
     tmpfs:
       - /tmp
+    security_opt:
+      - no-new-privileges:true
+
+  db_backup:
+    build:
+      context: .
+      dockerfile: infra/backup/Dockerfile
+    restart: unless-stopped
+    environment:
+      PGHOST: postgres
+      PGPORT: "5432"
+      POSTGRES_USER: ${POSTGRES_USER:-migration_owner}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-dev_owner_pass}
+      POSTGRES_DB: ${POSTGRES_DB:-aikodx_erp}
+      TZ: ${TZ:-Asia/Kolkata}
+      BACKUP_DIR: /backups
+      BACKUP_RETENTION_DAYS: ${BACKUP_RETENTION_DAYS:-14}
+    volumes:
+      - pg_backups:/backups
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - internal_net
     security_opt:
       - no-new-privileges:true
 
@@ -145,6 +175,7 @@ services:
 volumes:
   pg_data:
   redis_data:
+  pg_backups:
 
 networks:
   internal_net:

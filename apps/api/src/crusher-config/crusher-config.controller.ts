@@ -8,6 +8,7 @@ import {
   Post,
   Query,
   Req,
+  Res,
   UseGuards,
 } from "@nestjs/common";
 import {
@@ -20,7 +21,8 @@ import {
   IsString,
   IsUUID,
 } from "class-validator";
-import { Request } from "express";
+import { Request, Response } from "express";
+import fs from "node:fs";
 import { AuthenticatedUser, AuthGuard } from "../auth/auth.guard";
 import { CsrfGuard } from "../auth/csrf.guard";
 import { RequirePermission } from "../rbac/permissions.decorator";
@@ -590,5 +592,60 @@ export class CrusherConfigController {
   @Header("Cache-Control", "private, no-store")
   listRoles(@Req() req: Request & { user: AuthenticatedUser }) {
     return this.crusherConfig.listRoles(req.user.organizationId);
+  }
+
+  @Get("backups")
+  @RequirePermission("crusher", "manage")
+  @Header("Cache-Control", "private, no-store")
+  listBackups() {
+    return this.crusherConfig.listDatabaseBackups();
+  }
+
+  @Post("backups/run")
+  @UseGuards(CsrfGuard)
+  @RequirePermission("crusher", "manage")
+  @Header("Cache-Control", "private, no-store")
+  runBackupNow(@Req() req: Request & { user: AuthenticatedUser }) {
+    return this.crusherConfig.runManualSqlBackup(
+      req.user.organizationId,
+      req.user.userId
+    );
+  }
+
+  @Get("backups/export-json")
+  @RequirePermission("crusher", "manage")
+  @Header("Cache-Control", "private, no-store")
+  async exportJsonBackup(
+    @Req() req: Request & { user: AuthenticatedUser },
+    @Res() res: Response
+  ) {
+    const payload = await this.crusherConfig.exportTenantJsonBackup(
+      req.user.organizationId,
+      req.user.userId
+    );
+    const stamp = new Date().toISOString().slice(0, 10);
+    res.setHeader("Content-Type", "application/json; charset=utf-8");
+    res.setHeader(
+      "Content-Disposition",
+      `attachment; filename="jadumoni_erp_snapshot_${stamp}.json"`
+    );
+    res.send(JSON.stringify(payload, null, 2));
+  }
+
+  @Get("backups/:fileName/download")
+  @RequirePermission("crusher", "manage")
+  @Header("Cache-Control", "private, no-store")
+  downloadBackupFile(
+    @Param("fileName") fileName: string,
+    @Res() res: Response
+  ) {
+    const resolved = this.crusherConfig.resolveSafeBackupFilePath(fileName);
+    res.setHeader("Content-Type", "application/gzip");
+    res.setHeader(
+      "Content-Disposition",
+      `attachment; filename="${resolved.fileName}"`
+    );
+    res.setHeader("Content-Length", String(resolved.sizeBytes));
+    fs.createReadStream(resolved.fullPath).pipe(res);
   }
 }

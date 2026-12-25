@@ -266,4 +266,17 @@ describe("Crusher Phase 1: Foundation, Master Data & Role Matrix", () => {
     expect(reused.id).toBe("mat-old");
     expect(matUpdate).toHaveBeenCalled();
   });
+
+  it("resolveSafeBackupFilePath rejects path traversal and non-matching backup filenames", () => {
+    const svc = new CrusherConfigService({} as never);
+    expect(() => svc.resolveSafeBackupFilePath("../../etc/passwd")).toThrow(
+      BadRequestException
+    );
+    expect(() => svc.resolveSafeBackupFilePath("random.sql")).toThrow(
+      BadRequestException
+    );
+    const info = svc.listDatabaseBackups();
+    expect(info.schedule).toContain("02:00 AM");
+    expect(info.retentionDays).toBeGreaterThan(0);
+  });
 });

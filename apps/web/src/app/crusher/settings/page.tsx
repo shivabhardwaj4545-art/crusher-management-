@@ -3,14 +3,14 @@
 import React, { useState } from "react";
 import Link from "next/link";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Factory, KeyRound, MessageCircle, Plus, Shield } from "lucide-react";
+import { Database, Download, Factory, KeyRound, MessageCircle, Plus, RefreshCw, Shield } from "lucide-react";
 import { AdminCredentialsCard } from "@/components/crusher/AdminCredentialsCard";
 import {
   CrusherShell,
   type CrusherMeUser,
   hasCrusherPermission,
 } from "@/components/crusher/CrusherShell";
-import { apiFetch } from "@/lib/api";
+import { API_BASE_URL, apiFetch } from "@/lib/api";
 
 interface PlantRow {
   id: string;
@@ -33,6 +33,18 @@ interface RoleRow {
   requiresMfa: boolean;
   permissions: Array<{ id: string; resource: string; action: string }>;
   _count: { assignments: number };
+}
+
+interface BackupOverview {
+  schedule: string;
+  retentionDays: number;
+  backupDir: string;
+  canTriggerSqlDump: boolean;
+  files: Array<{
+    fileName: string;
+    sizeBytes: number;
+    createdAt: string;
+  }>;
 }
 
 function SettingsContent({
@@ -71,6 +83,58 @@ function SettingsContent({
     queryKey: ["crusher-whatsapp-status"],
     queryFn: () => apiFetch("/api/v1/crusher/sales/whatsapp-status"),
   });
+
+  const backupsQ = useQuery<BackupOverview>({
+    queryKey: ["crusher-master", "backups"],
+    enabled: canManage,
+    queryFn: () => apiFetch<BackupOverview>("/api/v1/crusher-master/backups"),
+  });
+
+  const [backupNotice, setBackupNotice] = useState<string | null>(null);
+  const [downloadingBackup, setDownloadingBackup] = useState(false);
+
+  const runBackupNowMut = useMutation({
+    mutationFn: () =>
+      apiFetch<{ fileName: string; sizeBytes: number }>(
+        "/api/v1/crusher-master/backups/run",
+        { method: "POST" }
+      ),
+    onSuccess: (created) => {
+      setErrorMsg(null);
+      setBackupNotice(
+        `SQL Backup created: ${created.fileName} (${Math.max(1, Math.round(created.sizeBytes / 1024))} KB)`
+      );
+      queryClient.invalidateQueries({ queryKey: ["crusher-master", "backups"] });
+    },
+    onError: (err) =>
+      setErrorMsg(err instanceof Error ? err.message : "Failed to run backup"),
+  });
+
+  const downloadAuthenticatedFile = async (endpointPath: string, fallbackName: string) => {
+    setDownloadingBackup(true);
+    setErrorMsg(null);
+    try {
+      const res = await fetch(`${API_BASE_URL}${endpointPath}`, {
+        credentials: "include",
+      });
+      if (!res.ok) {
+        throw new Error(`Download failed (${res.status})`);
+      }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = fallbackName;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Backup download failed");
+    } finally {
+      setDownloadingBackup(false);
+    }
+  };
 
   const createPlant = useMutation({
     mutationFn: () =>
@@ -158,7 +222,7 @@ function SettingsContent({
         </div>
         {!waStatus?.configured && (
           <p className="text-[11px] text-slate-600">
-            Currently running in free <strong>Instant Mode</strong>: saving &amp; printing downloads the Slip PDF and opens the customer&apos;s pre-filled WhatsApp chat with their total pending balance. To send PDFs silently without opening WhatsApp Web, configure{" "}
+            Currently running in free <strong>Instant Mode</strong>: saving &amp; printing or clicking Remind opens WhatsApp pre-filled with the formatted message &amp; total pending balance. To deliver messages silently in the background without opening WhatsApp Web, configure{" "}
             <code className="rounded bg-white px-1 py-0.5 font-mono text-[10px]">
               WHATSAPP_CLOUD_PHONE_NUMBER_ID
             </code>{" "}
@@ -174,6 +238,122 @@ function SettingsContent({
           </p>
         )}
       </section>
+
+      {/* Automated Daily Database Backups */}
+      {canManage && (
+        <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-sky-50 text-[#09435B]">
+                <Database className="h-5 w-5" />
+              </div>
+              <div>
+                <h2 className="text-base font-bold text-slate-900">
+                  Automated Daily Database Backups
+                </h2>
+                <p className="text-xs text-slate-500">
+                  Schedule: <strong>{backupsQ.data?.schedule ?? "Daily at 02:00 AM IST"}</strong> · Auto-retention:{" "}
+                  <strong>{backupsQ.data?.retentionDays ?? 14} days</strong>
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={downloadingBackup}
+                onClick={() =>
+                  downloadAuthenticatedFile(
+                    "/api/v1/crusher-master/backups/export-json",
+                    `jadumoni_erp_snapshot_${new Date().toISOString().slice(0, 10)}.json`
+                  )
+                }
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+              >
+                <Download className="h-3.5 w-3.5" />
+                Instant Snapshot (JSON)
+              </button>
+              {backupsQ.data?.canTriggerSqlDump && (
+                <button
+                  type="button"
+                  disabled={runBackupNowMut.isPending}
+                  onClick={() => runBackupNowMut.mutate()}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-[#09435B] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#0B5270] disabled:opacity-50"
+                >
+                  <Database className="h-3.5 w-3.5" />
+                  {runBackupNowMut.isPending ? "Running pg_dump..." : "Run SQL Backup Now"}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => backupsQ.refetch()}
+                className="inline-flex items-center gap-1 rounded-xl border border-slate-200 px-2.5 py-2 text-xs text-slate-600 hover:bg-slate-50"
+                title="Refresh backup list"
+              >
+                <RefreshCw className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
+
+          {backupNotice && (
+            <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2 text-xs font-semibold text-emerald-800">
+              {backupNotice}
+            </div>
+          )}
+
+          {backupsQ.data && backupsQ.data.files.length > 0 ? (
+            <div className="overflow-x-auto rounded-xl border border-slate-200">
+              <table className="w-full text-left text-xs">
+                <thead className="border-b border-slate-200 bg-slate-50 text-[11px] font-bold uppercase text-slate-500">
+                  <tr>
+                    <th className="px-4 py-2.5">Backup File (`.sql.gz`)</th>
+                    <th className="px-4 py-2.5">Created At</th>
+                    <th className="px-4 py-2.5 text-right">Size</th>
+                    <th className="px-4 py-2.5 text-right">Download</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {backupsQ.data.files.map((f) => (
+                    <tr key={f.fileName} className="hover:bg-slate-50/60">
+                      <td className="px-4 py-2.5 font-mono font-semibold text-slate-800">
+                        {f.fileName}
+                      </td>
+                      <td className="px-4 py-2.5 text-slate-600">
+                        {new Date(f.createdAt).toLocaleString("en-IN")}
+                      </td>
+                      <td className="px-4 py-2.5 text-right font-mono text-slate-600">
+                        {Math.max(1, Math.round(f.sizeBytes / 1024))} KB
+                      </td>
+                      <td className="px-4 py-2.5 text-right">
+                        <button
+                          type="button"
+                          disabled={downloadingBackup}
+                          onClick={() =>
+                            downloadAuthenticatedFile(
+                              `/api/v1/crusher-master/backups/${encodeURIComponent(
+                                f.fileName
+                              )}/download`,
+                              f.fileName
+                            )
+                          }
+                          className="inline-flex items-center gap-1 rounded-lg border border-[#09435B]/30 bg-sky-50 px-2.5 py-1 text-[11px] font-semibold text-[#09435B] hover:bg-sky-100"
+                        >
+                          <Download className="h-3 w-3" />
+                          Download .sql.gz
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <p className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-xs text-slate-600">
+              No SQL backup archives in <code className="font-mono">{backupsQ.data?.backupDir ?? "/backups"}</code> yet. On production deploy (<code className="font-mono">db_backup</code> container), the first daily <code className="font-mono">.sql.gz</code> archive is created automatically on startup and refreshed every night at 02:00 AM IST. You can also download an <strong>Instant Snapshot (JSON)</strong> anytime above.
+            </p>
+          )}
+        </section>
+      )}
 
       {/* Plants Configuration */}
       <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs space-y-4">
