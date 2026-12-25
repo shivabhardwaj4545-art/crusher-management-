@@ -13,6 +13,7 @@ import {
   Save,
   Trash2,
 } from "lucide-react";
+import { BalanceReminderButton } from "@/components/crusher/BalanceReminderButton";
 import {
   CrusherDispatchSlipModal,
   executeSlipWhatsappSend,
@@ -482,15 +483,15 @@ function DispatchContent({
                 contactPhones: firmQ.data?.contactPhones ?? "Mob.- 7002435921, 8822885116",
               },
               enteredPhone || undefined,
-              { openWindow: true, downloadPdfInFallback: true }
+              { openWindow: true, downloadPdfInFallback: false }
             );
             initialWhatsapp = waRes;
             setWaNotice(
               waRes.sent
-                ? `WhatsApp PDF & Balance Reminder sent automatically to ${waRes.phone} (Pending Balance: ₹${Number(waRes.totalOutstandingRs).toLocaleString("en-IN")}).`
+                ? `WhatsApp Slip & Balance Reminder sent automatically to ${waRes.phone} (Pending Balance: ₹${Number(waRes.totalOutstandingRs).toLocaleString("en-IN")}).`
                 : waRes.missingPhone
-                ? `Slip PDF downloaded — enter customer WhatsApp number inside the Slip dialog to send reminder.`
-                : `Slip PDF (${waRes.fileName}) downloaded & WhatsApp Balance Reminder opened for ${waRes.phone} (Pending Balance: ₹${Number(waRes.totalOutstandingRs).toLocaleString("en-IN")}).`
+                ? `Enter customer WhatsApp number inside the Slip dialog to send reminder.`
+                : `WhatsApp Slip & Balance Reminder opened for ${waRes.phone} (Pending Balance: ₹${Number(waRes.totalOutstandingRs).toLocaleString("en-IN")}).`
             );
           } catch (waErr) {
             initialWhatsapp = {
@@ -672,8 +673,8 @@ function DispatchContent({
                   .then((r) =>
                     setWaNotice(
                       r.sent
-                        ? `WhatsApp PDF & Balance Reminder sent to ${r.phone}.`
-                        : `Slip PDF (${r.fileName}) downloaded & WhatsApp Balance Reminder ready.`
+                        ? `WhatsApp Slip & Balance Reminder sent to ${r.phone}.`
+                        : `WhatsApp message ready (Pending Balance: ₹${Number(r.totalOutstandingRs).toLocaleString("en-IN")}).`
                     )
                   )
                   .catch((e: Error) => setErrorMsg(e.message))
@@ -681,7 +682,7 @@ function DispatchContent({
               className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700"
             >
               <MessageCircle className="h-3.5 w-3.5" />
-              WhatsApp PDF
+              WhatsApp Reminder
             </button>
             <button
               type="button"
@@ -811,14 +812,26 @@ function DispatchContent({
                     <span className="font-bold">
                       ⚠ ₹{selectedCustomerBalance!.toLocaleString("en-IN")} already in balance (Pending to be paid)
                     </span>
-                    {canViewFinanceLinks && (
-                      <Link
-                        href={`/crusher/customer-ledger?customerId=${customerId}`}
-                        className="font-bold text-red-900 underline hover:text-red-700"
-                      >
-                        View Ledger →
-                      </Link>
-                    )}
+                    <div className="flex flex-wrap items-center gap-2">
+                      {customerId && (
+                        <BalanceReminderButton
+                          customerId={customerId}
+                          customerName={customerName || "Customer"}
+                          phone={customerPhone}
+                          outstandingBalance={selectedCustomerBalance!}
+                          firm={firmQ.data ?? null}
+                          label="1-Click Remind"
+                        />
+                      )}
+                      {canViewFinanceLinks && (
+                        <Link
+                          href={`/crusher/customer-ledger?customerId=${customerId}`}
+                          className="font-bold text-red-900 underline hover:text-red-700"
+                        >
+                          View Ledger →
+                        </Link>
+                      )}
+                    </div>
                   </div>
                 )}
                 {customerId && !hasPendingBalance && canViewFinanceLinks && (
@@ -1251,7 +1264,7 @@ function DispatchContent({
                   className="h-4 w-4 rounded accent-emerald-600"
                 />
                 <MessageCircle className="h-3.5 w-3.5 text-emerald-600" />
-                Send WhatsApp Slip PDF + Balance on Save &amp; Print
+                Send WhatsApp Message + Balance on Save &amp; Print
               </label>
 
               <div className="flex flex-wrap items-center gap-3">

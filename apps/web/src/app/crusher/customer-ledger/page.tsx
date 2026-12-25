@@ -14,6 +14,7 @@ import {
   Wallet,
   X,
 } from "lucide-react";
+import { BalanceReminderButton } from "@/components/crusher/BalanceReminderButton";
 import { CrusherShell } from "@/components/crusher/CrusherShell";
 import { apiFetch } from "@/lib/api";
 
@@ -442,6 +443,26 @@ function LedgerInner() {
                   >
                     + Collect Cash/Bank
                   </Link>
+                  <BalanceReminderButton
+                    customerId={st.customer.id}
+                    customerName={st.customer.businessName || st.customer.name}
+                    customerCode={st.customer.code}
+                    phone={st.customer.phone}
+                    outstandingBalance={
+                      st.summary.closingDrCr === "Dr" ? st.summary.closingBalance : "0"
+                    }
+                    openingBalance={
+                      st.summary.openingDrCr === "Dr" ? st.summary.openingBalance : "0"
+                    }
+                    totalInvoiced={st.summary.periodDebitSales}
+                    totalPaid={
+                      Number(st.summary.periodCashPaid) + Number(st.summary.periodBankPaid)
+                    }
+                    creditNotes={st.summary.periodReturns}
+                    firm={st.firm}
+                    compact={false}
+                    label="1-Click Balance Reminder"
+                  />
                   <button
                     type="button"
                     onClick={downloadStatementCsv}
@@ -786,6 +807,18 @@ function LedgerInner() {
                       ₹{Number(d.outstandingBalance).toLocaleString("en-IN")}
                     </td>
                     <td className="px-3 py-2 text-right space-x-1.5 whitespace-nowrap">
+                      <BalanceReminderButton
+                        customerId={d.customerId}
+                        customerName={d.name}
+                        customerCode={d.code}
+                        phone={d.phone}
+                        outstandingBalance={d.outstandingBalance}
+                        openingBalance={d.openingBalance}
+                        totalInvoiced={d.totalInvoiced}
+                        totalPaid={d.totalPayments}
+                        creditNotes={d.totalCreditNotes}
+                        label="Remind"
+                      />
                       <button
                         type="button"
                         onClick={() => setSelectedCustomerId(d.customerId)}
@@ -939,7 +972,21 @@ function LedgerInner() {
                         </div>
                       )}
                     </td>
-                    <td className="px-4 py-3 text-right">
+                    <td className="px-4 py-3 text-right space-x-1.5 whitespace-nowrap">
+                      {Number(l.outstandingBalance) > 0 && (
+                        <BalanceReminderButton
+                          customerId={l.customerId}
+                          customerName={l.name}
+                          customerCode={l.code}
+                          phone={l.phone}
+                          outstandingBalance={l.outstandingBalance}
+                          openingBalance={l.openingBalance}
+                          totalInvoiced={l.totalInvoiced}
+                          totalPaid={l.totalPayments}
+                          creditNotes={l.totalCreditNotes}
+                          label="Remind"
+                        />
+                      )}
                       <button
                         type="button"
                         onClick={() => setSelectedCustomerId(l.customerId)}

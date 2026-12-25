@@ -156,6 +156,20 @@ class DecideExpenseDto {
   decision!: "APPROVED" | "REJECTED";
 }
 
+class SendBalanceReminderDto {
+  @IsOptional()
+  @IsString()
+  phone?: string;
+
+  @IsOptional()
+  @IsString()
+  pdfBase64?: string;
+
+  @IsOptional()
+  @IsString()
+  fileName?: string;
+}
+
 @Controller("api/v1/crusher/finance")
 @UseGuards(AuthGuard, PermissionsGuard)
 export class CrusherFinanceController {
@@ -216,6 +230,23 @@ export class CrusherFinanceController {
       dateFrom,
       dateTo,
     });
+  }
+
+  @Post("customer-ledger/:customerId/remind")
+  @UseGuards(CsrfGuard)
+  @RequirePermission("finance", "read")
+  @Header("Cache-Control", "private, no-store")
+  sendBalanceReminder(
+    @Req() req: Request & { user: AuthenticatedUser },
+    @Param("customerId") customerId: string,
+    @Body() dto: SendBalanceReminderDto
+  ) {
+    return this.svc.sendCustomerBalanceReminder(
+      req.user.organizationId,
+      req.user.userId,
+      customerId,
+      dto
+    );
   }
 
   @Get("customer-history/search")

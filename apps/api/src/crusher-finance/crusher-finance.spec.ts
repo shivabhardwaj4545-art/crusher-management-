@@ -382,4 +382,47 @@ describe("Crusher Phase 6: Customer Payments, Ageing Ledger, Overheads & Costing
     expect(prof.summary.estimatedOperatingMarginRs).toBe("6000.00");
     expect(prof.summary.closingInventoryValuationRs).toBe("16000.00");
   });
+
+  it("sendCustomerBalanceReminder calculates exact balance, saves phone, and formats 1-click WhatsApp link", async () => {
+    delete process.env.WHATSAPP_CLOUD_PHONE_NUMBER_ID;
+    delete process.env.WHATSAPP_CLOUD_ACCESS_TOKEN;
+    delete process.env.WHATSAPP_WEBHOOK_URL;
+
+    const partyUpdate = vi.fn().mockResolvedValue({ id: "c-1", phone: "9876543210" });
+    const prisma = {
+      runInTenantTransaction: vi.fn(async (_orgId, fn) =>
+        fn({
+          businessParty: {
+            findFirst: vi.fn().mockResolvedValue({
+              id: "c-1",
+              code: "CUST-1",
+              name: "Robin",
+              phone: null,
+              openingBalance: new Prisma.Decimal("5000"),
+            }),
+            update: partyUpdate,
+          },
+          invoice: {
+            findMany: vi.fn().mockResolvedValue([{ totalAmount: new Prisma.Decimal("20000") }]),
+          },
+          customerPayment: {
+            findMany: vi.fn().mockResolvedValue([{ amountReceived: new Prisma.Decimal("8000") }]),
+          },
+          salesReturn: { findMany: vi.fn().mockResolvedValue([]) },
+        })
+      ),
+    } as never;
+
+    const svc = new CrusherFinanceService(prisma, {} as never);
+    const res = await svc.sendCustomerBalanceReminder("org-1", "u-1", "c-1", {
+      phone: "9876543210",
+    });
+
+    expect(partyUpdate).toHaveBeenCalled();
+    expect(res.totalOutstandingRs).toBe("17000.00");
+    expect(res.waDigits).toBe("919876543210");
+    expect(res.formattedMessage).toContain("PAYMENT BALANCE REMINDER");
+    expect(res.formattedMessage).toContain("17,000.00");
+    expect(res.waMeUrl).toContain("https://wa.me/919876543210?text=");
+  });
 });

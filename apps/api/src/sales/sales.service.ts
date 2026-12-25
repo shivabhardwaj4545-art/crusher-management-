@@ -9,25 +9,15 @@ import { InventoryService } from "../inventory/inventory.service";
 import { OutboxService } from "../outbox/outbox.service";
 import { PrismaService } from "../prisma/prisma.service";
 import { REALTIME_EVENTS } from "../realtime/events";
+import {
+  deliverWhatsappDocumentOrText,
+  formatInrPlain,
+  getWhatsappIntegrationStatus,
+} from "../common/whatsapp.util";
 
 function dec(value: string | number | Prisma.Decimal | undefined | null): Prisma.Decimal {
   if (value === undefined || value === null || value === "") return new Prisma.Decimal(0);
   return new Prisma.Decimal(value);
-}
-
-function normalizeWhatsappDigits(raw?: string | null): string {
-  const digits = String(raw ?? "").replace(/\D+/g, "");
-  if (digits.length === 10) return `91${digits}`;
-  if (digits.length === 11 && digits.startsWith("0")) return `91${digits.slice(1)}`;
-  return digits.length >= 10 ? digits : "";
-}
-
-function formatInrPlain(v: Prisma.Decimal | string | number): string {
-  const num = Number(v || 0);
-  return `Rs. ${num.toLocaleString("en-IN", {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  })}`;
 }
 
 @Injectable()
@@ -2005,23 +1995,7 @@ export class SalesService {
   }
 
   getWhatsappStatus() {
-    const cloudPhoneId = process.env.WHATSAPP_CLOUD_PHONE_NUMBER_ID?.trim();
-    const cloudToken = process.env.WHATSAPP_CLOUD_ACCESS_TOKEN?.trim();
-    const webhookUrl = process.env.WHATSAPP_WEBHOOK_URL?.trim();
-    const cloudApiConfigured = Boolean(cloudPhoneId && cloudToken);
-    const webhookConfigured = Boolean(webhookUrl);
-    const mode = cloudApiConfigured
-      ? "CLOUD_API"
-      : webhookConfigured
-      ? "WEBHOOK"
-      : "WA_ME_FALLBACK";
-
-    return {
-      mode,
-      configured: cloudApiConfigured || webhookConfigured,
-      cloudApiConfigured,
-      webhookConfigured,
-    };
+    return getWhatsappIntegrationStatus();
   }
 
   async sendDispatchWhatsappReminder(
@@ -2030,8 +2004,6 @@ export class SalesService {
     dispatchId: string,
     input: { phone?: string; pdfBase64?: string; fileName?: string }
   ) {
-    const status = this.getWhatsappStatus();
-
     const data = await this.prisma.runInTenantTransaction(organizationId, async (tx) => {
       const dispatch = await tx.salesDispatch.findFirst({
         where: { id: dispatchId, organizationId },
@@ -2145,84 +2117,21 @@ export class SalesService {
       `Thank you! - ${firmName} (${firmPhones})`,
     ];
     const formattedMessage = lines.join("\n");
-    const waDigits = normalizeWhatsappDigits(resolvedPhone);
-    const waMeUrl = waDigits
-      ? `https://wa.me/${waDigits}?text=${encodeURIComponent(formattedMessage)}`
-      : `https://wa.me/?text=${encodeURIComponent(formattedMessage)}`;
     const fileName =
       input.fileName?.trim() ||
       `Slip_${String(slipNo).replace(/[^A-Za-z0-9_-]/g, "_")}.pdf`;
 
-    if (status.cloudApiConfigured && waDigits) {
-      const phoneNumberId = process.env.WHATSAPP_CLOUD_PHONE_NUMBER_ID!.trim();
-      const accessToken = process.env.WHATSAPP_CLOUD_ACCESS_TOKEN!.trim();
-      let mediaId: string | undefined;
+    const delivery = await deliverWhatsappDocumentOrText({
+      rawPhone: resolvedPhone,
+      customerName: dispatch.customer.name,
+      slipOrRefNumber: String(slipNo),
+      totalOutstandingRs: totalOutstanding.toFixed(2),
+      fileName,
+      pdfBase64: input.pdfBase64,
+      formattedMessage,
+    });
 
-      if (input.pdfBase64) {
-        const pdfBuf = Buffer.from(input.pdfBase64, "base64");
-        const form = new FormData();
-        form.append("messaging_product", "whatsapp");
-        form.append("type", "application/pdf");
-        form.append(
-          "file",
-          new Blob([pdfBuf], { type: "application/pdf" }),
-          fileName
-        );
-        const mediaRes = await fetch(
-          `https://graph.facebook.com/v21.0/${phoneNumberId}/media`,
-          {
-            method: "POST",
-            headers: { Authorization: `Bearer ${accessToken}` },
-            body: form,
-          }
-        );
-        if (mediaRes.ok) {
-          const mediaJson = (await mediaRes.json()) as { id?: string };
-          mediaId = mediaJson.id;
-        }
-      }
-
-      const payload = mediaId
-        ? {
-            messaging_product: "whatsapp",
-            to: waDigits,
-            type: "document",
-            document: {
-              id: mediaId,
-              filename: fileName,
-              caption: formattedMessage.slice(0, 1020),
-            },
-          }
-        : {
-            messaging_product: "whatsapp",
-            to: waDigits,
-            type: "text",
-            text: { body: formattedMessage },
-          };
-
-      const msgRes = await fetch(
-        `https://graph.facebook.com/v21.0/${phoneNumberId}/messages`,
-        {
-          method: "POST",
-          headers: {
-            Authorization: `Bearer ${accessToken}`,
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify(payload),
-        }
-      );
-
-      if (!msgRes.ok) {
-        const errBody = await msgRes.text();
-        throw new BadRequestException(
-          `WhatsApp Cloud API delivery failed (${msgRes.status}): ${errBody.slice(0, 200)}`
-        );
-      }
-
-      const msgJson = (await msgRes.json()) as {
-        messages?: Array<{ id?: string }>;
-      };
-
+    if (delivery.sent) {
       await this.prisma.runInTenantTransaction(organizationId, (tx) =>
         tx.auditLog.create({
           data: {
@@ -2232,101 +2141,19 @@ export class SalesService {
             resource: "sales_dispatches",
             resourceId: dispatch.id,
             metadata: {
-              mode: "CLOUD_API",
-              phone: waDigits,
-              hasPdf: Boolean(mediaId),
-              totalOutstandingRs: totalOutstanding.toFixed(2),
+              mode: delivery.mode,
+              phone: delivery.waDigits,
+              hasPdf: delivery.hasPdf,
+              totalOutstandingRs: delivery.totalOutstandingRs,
             },
           },
         })
       );
-
-      return {
-        sent: true,
-        mode: "CLOUD_API" as const,
-        messageId: msgJson.messages?.[0]?.id ?? null,
-        phone: resolvedPhone,
-        waDigits,
-        missingPhone: false,
-        slipNumber: String(slipNo),
-        customerName: dispatch.customer.name,
-        totalOutstandingRs: totalOutstanding.toFixed(2),
-        formattedMessage,
-        waMeUrl,
-      };
-    }
-
-    if (status.webhookConfigured && waDigits) {
-      const webhookUrl = process.env.WHATSAPP_WEBHOOK_URL!.trim();
-      const webhookToken = process.env.WHATSAPP_WEBHOOK_TOKEN?.trim();
-      const whRes = await fetch(webhookUrl, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          ...(webhookToken ? { Authorization: `Bearer ${webhookToken}` } : {}),
-        },
-        body: JSON.stringify({
-          phone: waDigits,
-          rawPhone: resolvedPhone,
-          customerName: dispatch.customer.name,
-          slipNumber: String(slipNo),
-          totalOutstandingRs: totalOutstanding.toFixed(2),
-          fileName,
-          pdfBase64: input.pdfBase64 || null,
-          caption: formattedMessage,
-        }),
-      });
-      if (!whRes.ok) {
-        const errBody = await whRes.text();
-        throw new BadRequestException(
-          `WhatsApp webhook failed (${whRes.status}): ${errBody.slice(0, 200)}`
-        );
-      }
-
-      await this.prisma.runInTenantTransaction(organizationId, (tx) =>
-        tx.auditLog.create({
-          data: {
-            organizationId,
-            actorId: userId,
-            action: "crusher.dispatch.whatsapp_sent",
-            resource: "sales_dispatches",
-            resourceId: dispatch.id,
-            metadata: {
-              mode: "WEBHOOK",
-              phone: waDigits,
-              totalOutstandingRs: totalOutstanding.toFixed(2),
-            },
-          },
-        })
-      );
-
-      return {
-        sent: true,
-        mode: "WEBHOOK" as const,
-        messageId: null,
-        phone: resolvedPhone,
-        waDigits,
-        missingPhone: false,
-        slipNumber: String(slipNo),
-        customerName: dispatch.customer.name,
-        totalOutstandingRs: totalOutstanding.toFixed(2),
-        formattedMessage,
-        waMeUrl,
-      };
     }
 
     return {
-      sent: false,
-      mode: "WA_ME_FALLBACK" as const,
-      messageId: null,
-      phone: resolvedPhone,
-      waDigits,
-      missingPhone: !waDigits,
+      ...delivery,
       slipNumber: String(slipNo),
-      customerName: dispatch.customer.name,
-      totalOutstandingRs: totalOutstanding.toFixed(2),
-      formattedMessage,
-      waMeUrl,
     };
   }
 }

@@ -170,7 +170,7 @@ export async function executeSlipWhatsappSend(
   };
 
   if (result.mode === "WA_ME_FALLBACK") {
-    if (options?.downloadPdfInFallback !== false) {
+    if (options?.downloadPdfInFallback === true) {
       triggerPdfDownload(finalPdf.blob, result.fileName);
     }
     if (options?.openWindow !== false && !result.missingPhone && typeof window !== "undefined") {
@@ -304,7 +304,7 @@ export function CrusherDispatchSlipModal({
         waPhone.trim() || undefined,
         {
           openWindow: true,
-          downloadPdfInFallback: true,
+          downloadPdfInFallback: false,
           totalBalanceOverrideRs:
             slip.customerTotalBalanceRs !== undefined
               ? Number(slip.customerTotalBalanceRs)
@@ -379,7 +379,7 @@ export function CrusherDispatchSlipModal({
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-1.5 font-bold text-emerald-900">
             <MessageCircle className="h-4 w-4 text-emerald-600" />
-            WhatsApp Slip PDF &amp; Balance Reminder
+            WhatsApp Slip &amp; Balance Reminder
           </div>
           <div className="flex flex-wrap items-center gap-1.5">
             <button
@@ -434,8 +434,8 @@ export function CrusherDispatchSlipModal({
               {waState.sent
                 ? `Sent automatically via ${waState.mode === "CLOUD_API" ? "WhatsApp Cloud API" : "Webhook"} to ${waState.phone} · Pending Balance: ₹${Number(waState.totalOutstandingRs).toLocaleString("en-IN")}`
                 : waState.missingPhone
-                ? `PDF downloaded · Enter WhatsApp number above and click Send WhatsApp (Pending Balance: ₹${Number(waState.totalOutstandingRs).toLocaleString("en-IN")})`
-                : `Slip PDF downloaded (${waState.fileName}) · Pending Balance: ₹${Number(waState.totalOutstandingRs).toLocaleString("en-IN")}`}
+                ? `Enter customer WhatsApp number above and click Send WhatsApp (Pending Balance: ₹${Number(waState.totalOutstandingRs).toLocaleString("en-IN")})`
+                : `WhatsApp reminder ready for ${waState.phone} · Pending Balance: ₹${Number(waState.totalOutstandingRs).toLocaleString("en-IN")}`}
             </span>
             {!waState.sent && !waState.missingPhone && (
               <a

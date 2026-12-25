@@ -36,6 +36,7 @@ import {
   hasCrusherPermission,
   type CrusherMeUser,
 } from "@/components/crusher/CrusherShell";
+import { BalanceReminderButton } from "@/components/crusher/BalanceReminderButton";
 import { MonthlyRecordDownloadCard } from "@/components/crusher/MonthlyRecordDownloadCard";
 import { apiFetch } from "@/lib/api";
 
@@ -752,6 +753,14 @@ function DashboardInner({ user }: { user: CrusherMeUser }) {
                       ₹{Number(c.outstandingBalance).toLocaleString("en-IN")}
                     </td>
                     <td className="px-3 py-2 text-right space-x-1.5 whitespace-nowrap">
+                      <BalanceReminderButton
+                        customerId={c.customerId}
+                        customerName={c.name}
+                        customerCode={c.code}
+                        phone={c.phone}
+                        outstandingBalance={c.outstandingBalance}
+                        label="Remind"
+                      />
                       <Link
                         href={`/crusher/customer-ledger?customerId=${c.customerId}`}
                         className="inline-block rounded border border-red-200 bg-red-50 px-2.5 py-1 text-[11px] font-semibold text-red-800 hover:bg-red-100"

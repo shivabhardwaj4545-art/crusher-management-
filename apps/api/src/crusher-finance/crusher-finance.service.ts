@@ -8,6 +8,10 @@ import { Prisma } from "@prisma/client";
 import { OutboxService } from "../outbox/outbox.service";
 import { PrismaService } from "../prisma/prisma.service";
 import { REALTIME_EVENTS } from "../realtime/events";
+import {
+  deliverWhatsappDocumentOrText,
+  formatInrPlain,
+} from "../common/whatsapp.util";
 
 function dec(value: string | number | Prisma.Decimal | undefined | null): Prisma.Decimal {
   if (value === undefined || value === null || value === "") return new Prisma.Decimal(0);
@@ -1562,5 +1566,138 @@ export class CrusherFinanceService {
         customerRevenue: Array.from(custProfitMap.values()),
       };
     });
+  }
+
+  async sendCustomerBalanceReminder(
+    organizationId: string,
+    userId: string,
+    customerId: string,
+    input: { phone?: string; pdfBase64?: string; fileName?: string }
+  ) {
+    const data = await this.prisma.runInTenantTransaction(organizationId, async (tx) => {
+      const customer = await tx.businessParty.findFirst({
+        where: { id: customerId, organizationId, isCustomer: true },
+        select: { id: true, code: true, name: true, phone: true, openingBalance: true },
+      });
+      if (!customer) {
+        throw new NotFoundException("Customer not found");
+      }
+
+      const incomingPhone = input.phone?.trim();
+      let resolvedPhone = customer.phone ?? "";
+      if (incomingPhone && incomingPhone !== customer.phone && tx.businessParty?.update) {
+        await tx.businessParty.update({
+          where: { id: customer.id },
+          data: { phone: incomingPhone, version: { increment: 1 } },
+        });
+        resolvedPhone = incomingPhone;
+      }
+
+      const [invRows, payRows, retRows, firmSetting] = await Promise.all([
+        tx.invoice.findMany({
+          where: { organizationId, customerId, status: { not: "CANCELLED" } },
+          select: { totalAmount: true },
+        }),
+        tx.customerPayment.findMany({
+          where: { organizationId, customerId, status: "POSTED" },
+          select: { amountReceived: true },
+        }),
+        tx.salesReturn.findMany({
+          where: { organizationId, customerId },
+          select: { totalCreditAmount: true },
+        }),
+        tx.configSetting?.findUnique
+          ? tx.configSetting.findUnique({
+              where: {
+                organizationId_category_key: {
+                  organizationId,
+                  category: "CRUSHER_FIRM",
+                  key: "HEADER",
+                },
+              },
+            })
+          : null,
+      ]);
+
+      const opening = new Prisma.Decimal(customer.openingBalance ?? 0);
+      const totalInvoiced = invRows.reduce((s, i) => s.plus(i.totalAmount), new Prisma.Decimal(0));
+      const totalPaid = payRows.reduce((s, p) => s.plus(p.amountReceived), new Prisma.Decimal(0));
+      const totalReturns = retRows.reduce((s, r) => s.plus(r.totalCreditAmount), new Prisma.Decimal(0));
+      const outstanding = Prisma.Decimal.max(
+        new Prisma.Decimal(0),
+        opening.plus(totalInvoiced).minus(totalPaid).minus(totalReturns)
+      ).toDecimalPlaces(2);
+
+      return {
+        customer,
+        resolvedPhone,
+        opening,
+        totalInvoiced,
+        totalPaid,
+        outstanding,
+        firmHeader: (firmSetting?.value as { firmName?: string; contactPhones?: string } | null) ?? null,
+      };
+    });
+
+    const { customer, resolvedPhone, opening, totalInvoiced, totalPaid, outstanding, firmHeader } = data;
+    const firmName = firmHeader?.firmName?.trim() || "JADUMONI STONE CRUSHER";
+    const firmPhones = firmHeader?.contactPhones?.trim() || "Mob.- 7002435921, 8822885116";
+
+    const lines = [
+      `*${firmName}*`,
+      `*PAYMENT BALANCE REMINDER*`,
+      `Customer: *${customer.name}* (${customer.code})`,
+      "",
+      ...(opening.gt(0) ? [`Opening Balance: ${formatInrPlain(opening)}`] : []),
+      `Total Billed: ${formatInrPlain(totalInvoiced)}`,
+      `Total Paid: ${formatInrPlain(totalPaid)}`,
+      outstanding.gt(0)
+        ? `*TOTAL PENDING BALANCE DUE:* *${formatInrPlain(outstanding)}*\n\nKindly arrange payment at your earliest convenience. Please share payment confirmation after transfer.`
+        : `*Account Status:* Nil Balance (All Dues Cleared).`,
+      "",
+      `Thank you! - ${firmName} (${firmPhones})`,
+    ];
+
+    const fileName =
+      input.fileName?.trim() ||
+      `Balance_Reminder_${customer.name.replace(/[^A-Za-z0-9_-]+/g, "_").slice(0, 28)}.pdf`;
+
+    const delivery = await deliverWhatsappDocumentOrText({
+      rawPhone: resolvedPhone,
+      customerName: customer.name,
+      slipOrRefNumber: customer.code,
+      totalOutstandingRs: outstanding.toFixed(2),
+      fileName,
+      pdfBase64: input.pdfBase64,
+      formattedMessage: lines.join("\n"),
+    });
+
+    if (delivery.sent) {
+      await this.prisma.runInTenantTransaction(organizationId, (tx) =>
+        tx.auditLog.create({
+          data: {
+            organizationId,
+            actorId: userId,
+            action: "crusher.customer.balance_reminder_sent",
+            resource: "business_parties",
+            resourceId: customer.id,
+            metadata: {
+              mode: delivery.mode,
+              phone: delivery.waDigits,
+              hasPdf: delivery.hasPdf,
+              totalOutstandingRs: delivery.totalOutstandingRs,
+            },
+          },
+        })
+      );
+    }
+
+    return {
+      ...delivery,
+      customerId: customer.id,
+      customerCode: customer.code,
+      totalInvoicedRs: totalInvoiced.toFixed(2),
+      totalPaidRs: totalPaid.toFixed(2),
+    };
   }
 }

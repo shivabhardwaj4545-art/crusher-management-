@@ -1338,3 +1338,178 @@ export function triggerPdfDownload(blob: Blob, fileName: string) {
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
+
+export interface BalanceReminderPdfInput {
+  firmName: string;
+  firmAddress: string;
+  firmPhones: string;
+  customerCode?: string | null;
+  customerName: string;
+  customerPhone?: string | null;
+  openingBalanceRs?: number;
+  totalBilledRs?: number;
+  totalPaidRs?: number;
+  creditNotesRs?: number;
+  outstandingBalanceRs: number;
+  asOfDate?: string;
+}
+
+/**
+ * Generates an A5 Payment Balance Reminder PDF card for 1-click WhatsApp reminders
+ * from the Crusher Dashboard, Customer Ledger, or Dispatch Slip.
+ */
+export function buildBalanceReminderPdfBlob(data: BalanceReminderPdfInput): Blob {
+  const pageWidth = 419.53;
+  const pageHeight = 420;
+  const leftMargin = 22;
+  const rightEdge = pageWidth - 22;
+  const cmds: string[] = [];
+  let y = pageHeight - 22;
+
+  const drawText = (
+    text: string,
+    x: number,
+    yPos: number,
+    size = 8.5,
+    bold = false,
+    rgb = "0.1 0.12 0.16"
+  ) => {
+    cmds.push(`BT /${bold ? "F2" : "F1"} ${size} Tf ${rgb} rg`);
+    cmds.push(`1 0 0 1 ${x.toFixed(2)} ${yPos.toFixed(2)} Tm (${pdfClean(text)}) Tj ET`);
+  };
+
+  const drawRightText = (
+    text: string,
+    rightX: number,
+    yPos: number,
+    size = 8.5,
+    bold = false,
+    rgb = "0.1 0.12 0.16"
+  ) => {
+    const approxWidth = estimatePdfTextWidth(text, size, bold);
+    drawText(text, Math.max(leftMargin, rightX - approxWidth), yPos, size, bold, rgb);
+  };
+
+  const drawLine = (x1: number, y1: number, x2: number, y2: number, lw = 0.6, rgb = "0.8 0.84 0.88") => {
+    cmds.push(`${lw} w ${rgb} RG ${x1.toFixed(2)} ${y1.toFixed(2)} m ${x2.toFixed(2)} ${y2.toFixed(2)} l S`);
+  };
+
+  cmds.push("0.035 0.263 0.357 rg");
+  cmds.push(`${leftMargin} ${y - 54} ${rightEdge - leftMargin} 54 re f`);
+  cmds.push("0.961 0.557 0.149 rg");
+  cmds.push(`${leftMargin} ${y - 57} ${rightEdge - leftMargin} 3 re f`);
+
+  drawText(data.firmName.toUpperCase(), leftMargin + 10, y - 16, 12, true, "1 1 1");
+  drawText(truncateText(data.firmAddress, 50), leftMargin + 10, y - 30, 7.5, false, "0.88 0.94 0.98");
+  drawText(truncateText(data.firmPhones, 50), leftMargin + 10, y - 42, 7.5, false, "0.88 0.94 0.98");
+  drawRightText("PAYMENT REMINDER", rightEdge - 10, y - 18, 9.5, true, "1 0.85 0.65");
+  drawRightText(
+    `Date: ${data.asOfDate || new Date().toISOString().slice(0, 10)}`,
+    rightEdge - 10,
+    y - 34,
+    7.8,
+    false,
+    "1 1 1"
+  );
+
+  y -= 74;
+
+  // Customer Details
+  cmds.push("0.97 0.98 0.99 rg");
+  cmds.push(`${leftMargin} ${y - 44} ${rightEdge - leftMargin} 44 re f`);
+  cmds.push("0.6 w 0.82 0.86 0.9 RG");
+  cmds.push(`${leftMargin} ${y - 44} ${rightEdge - leftMargin} 44 re S`);
+
+  drawText("TO CUSTOMER:", leftMargin + 10, y - 14, 7.2, true, "0.42 0.46 0.52");
+  drawText(
+    truncateText(
+      `${data.customerName}${data.customerCode ? ` (${data.customerCode})` : ""}`,
+      42
+    ),
+    leftMargin + 10,
+    y - 28,
+    10,
+    true,
+    "0.05 0.08 0.14"
+  );
+  if (data.customerPhone) {
+    drawRightText(`Mob: ${data.customerPhone}`, rightEdge - 10, y - 28, 8.2, false, "0.25 0.3 0.38");
+  }
+
+  y -= 62;
+
+  // Summary breakdown
+  const rows: Array<{ label: string; val: string; rgb?: string }> = [];
+  if ((data.openingBalanceRs ?? 0) > 0) {
+    rows.push({ label: "Opening Balance:", val: fmtAmt(data.openingBalanceRs ?? 0) });
+  }
+  if (data.totalBilledRs !== undefined) {
+    rows.push({ label: "Total Sales / Billed:", val: fmtAmt(data.totalBilledRs) });
+  }
+  if (data.totalPaidRs !== undefined) {
+    rows.push({
+      label: "Total Payments Received:",
+      val: fmtAmt(data.totalPaidRs),
+      rgb: "0.05 0.45 0.28",
+    });
+  }
+  if ((data.creditNotesRs ?? 0) > 0) {
+    rows.push({ label: "Credit Notes / Returns:", val: fmtAmt(data.creditNotesRs ?? 0) });
+  }
+
+  for (const r of rows) {
+    drawText(r.label, leftMargin + 10, y, 8.8, false, "0.25 0.3 0.38");
+    drawRightText(r.val, rightEdge - 10, y, 9, true, r.rgb || "0.1 0.12 0.16");
+    y -= 16;
+  }
+
+  y -= 6;
+  drawLine(leftMargin, y, rightEdge, y, 0.7, "0.8 0.84 0.88");
+  y -= 18;
+
+  // Highlighted Due Balance Box
+  const hasDue = data.outstandingBalanceRs > 0;
+  cmds.push(hasDue ? "0.996 0.945 0.945 rg" : "0.93 0.99 0.95 rg");
+  cmds.push(`${leftMargin} ${y - 54} ${rightEdge - leftMargin} 54 re f`);
+  cmds.push(`1.2 w ${hasDue ? "0.82 0.18 0.18" : "0.1 0.55 0.35"} RG`);
+  cmds.push(`${leftMargin} ${y - 54} ${rightEdge - leftMargin} 54 re S`);
+
+  drawText(
+    hasDue ? "TOTAL PENDING BALANCE DUE" : "ACCOUNT STATUS - NIL BALANCE",
+    leftMargin + 12,
+    y - 16,
+    8.2,
+    true,
+    hasDue ? "0.72 0.1 0.1" : "0.05 0.45 0.25"
+  );
+  drawText(
+    hasDue
+      ? "Kindly arrange payment at your earliest convenience. Please share UTR/receipt."
+      : "Thank you for clearing all dues!",
+    leftMargin + 12,
+    y - 42,
+    7.2,
+    false,
+    hasDue ? "0.55 0.15 0.15" : "0.12 0.45 0.3"
+  );
+  drawRightText(
+    fmtAmt(data.outstandingBalanceRs),
+    rightEdge - 12,
+    y - 26,
+    13,
+    true,
+    hasDue ? "0.75 0.08 0.08" : "0.05 0.45 0.25"
+  );
+
+  drawLine(leftMargin, 34, rightEdge, 34, 0.5, "0.82 0.86 0.9");
+  drawText(
+    `Thank you for your business! - ${data.firmName}`,
+    leftMargin,
+    20,
+    7.5,
+    false,
+    "0.45 0.5 0.55"
+  );
+
+  return assemblePdfBlob([cmds], pageWidth, pageHeight);
+}
