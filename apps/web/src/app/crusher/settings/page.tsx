@@ -3,9 +3,11 @@
 import React, { useState } from "react";
 import Link from "next/link";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Factory, KeyRound, Plus, Shield } from "lucide-react";
+import { Factory, KeyRound, MessageCircle, Plus, Shield } from "lucide-react";
+import { AdminCredentialsCard } from "@/components/crusher/AdminCredentialsCard";
 import {
   CrusherShell,
+  type CrusherMeUser,
   hasCrusherPermission,
 } from "@/components/crusher/CrusherShell";
 import { apiFetch } from "@/lib/api";
@@ -33,7 +35,13 @@ interface RoleRow {
   _count: { assignments: number };
 }
 
-function SettingsContent({ canManage }: { canManage: boolean }) {
+function SettingsContent({
+  user,
+  canManage,
+}: {
+  user: CrusherMeUser;
+  canManage: boolean;
+}) {
   const queryClient = useQueryClient();
   const [showAddPlant, setShowAddPlant] = useState(false);
   const [code, setCode] = useState("");
@@ -52,6 +60,16 @@ function SettingsContent({ canManage }: { canManage: boolean }) {
   const { data: roles = [] } = useQuery<RoleRow[]>({
     queryKey: ["crusher-master", "roles"],
     queryFn: () => apiFetch<RoleRow[]>("/api/v1/crusher-master/roles"),
+  });
+
+  const { data: waStatus } = useQuery<{
+    mode: "CLOUD_API" | "WEBHOOK" | "WA_ME_FALLBACK";
+    configured: boolean;
+    cloudApiConfigured: boolean;
+    webhookConfigured: boolean;
+  }>({
+    queryKey: ["crusher-whatsapp-status"],
+    queryFn: () => apiFetch("/api/v1/crusher/sales/whatsapp-status"),
   });
 
   const createPlant = useMutation({
@@ -107,6 +125,56 @@ function SettingsContent({ canManage }: { canManage: boolean }) {
 
   return (
     <div className="space-y-6">
+      {/* Main Admin Login & Password */}
+      <AdminCredentialsCard user={user} />
+
+      {/* WhatsApp Slip PDF & Balance Reminder Status */}
+      <section className="rounded-2xl border border-emerald-200 bg-emerald-50/50 p-5 shadow-xs space-y-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5">
+            <MessageCircle className="h-5 w-5 text-emerald-600" />
+            <div>
+              <h2 className="text-sm font-bold text-slate-900">
+                WhatsApp Slip PDF &amp; Balance Reminder
+              </h2>
+              <p className="text-xs text-slate-600">
+                Triggered automatically when saving &amp; printing a Sales Slip or from any past slip.
+              </p>
+            </div>
+          </div>
+          <span
+            className={`rounded-full px-3 py-1 text-[11px] font-bold border ${
+              waStatus?.configured
+                ? "bg-emerald-100 text-emerald-800 border-emerald-300"
+                : "bg-white text-slate-700 border-slate-300"
+            }`}
+          >
+            {waStatus?.mode === "CLOUD_API"
+              ? "Auto-Send: Meta WhatsApp Cloud API"
+              : waStatus?.mode === "WEBHOOK"
+              ? "Auto-Send: Connected Webhook"
+              : "Active: Instant WhatsApp Web + PDF"}
+          </span>
+        </div>
+        {!waStatus?.configured && (
+          <p className="text-[11px] text-slate-600">
+            Currently running in free <strong>Instant Mode</strong>: saving &amp; printing downloads the Slip PDF and opens the customer&apos;s pre-filled WhatsApp chat with their total pending balance. To send PDFs silently without opening WhatsApp Web, configure{" "}
+            <code className="rounded bg-white px-1 py-0.5 font-mono text-[10px]">
+              WHATSAPP_CLOUD_PHONE_NUMBER_ID
+            </code>{" "}
+            &amp;{" "}
+            <code className="rounded bg-white px-1 py-0.5 font-mono text-[10px]">
+              WHATSAPP_CLOUD_ACCESS_TOKEN
+            </code>{" "}
+            (or{" "}
+            <code className="rounded bg-white px-1 py-0.5 font-mono text-[10px]">
+              WHATSAPP_WEBHOOK_URL
+            </code>
+            ) in server env.
+          </p>
+        )}
+      </section>
+
       {/* Plants Configuration */}
       <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -343,6 +411,7 @@ export default function CrusherSettingsPage() {
     <CrusherShell title="Plant Config & Roles">
       {(user) => (
         <SettingsContent
+          user={user}
           canManage={hasCrusherPermission(user.permissions, "crusher", "manage")}
         />
       )}

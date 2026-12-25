@@ -1061,3 +1061,280 @@ export function buildMonthlyRecordCsv(data: MonthlyRecordPdfInput): string {
   ];
   return lines.join("\r\n");
 }
+
+export interface DispatchSlipPdfInput {
+  firmName: string;
+  firmAddress: string;
+  firmPhones: string;
+  slipNumber: string;
+  dispatchNumber: string;
+  challanNumber?: string | null;
+  transitDocNo?: string | null;
+  dispatchDate: string;
+  dispatchTime?: string | null;
+  fromLocation?: string | null;
+  vehicleNumber: string;
+  driverName?: string | null;
+  dispatchOperatorName?: string | null;
+  customerName: string;
+  customerPhone?: string | null;
+  paymentMode?: string | null;
+  paidAmountRs: number;
+  thisSlipDueRs: number;
+  totalCustomerBalanceDueRs: number;
+  transportChargesRs?: number;
+  royaltyChargesRs?: number;
+  items: Array<{
+    materialName: string;
+    qty: number;
+    unitCode: string;
+    rate: number;
+    taxPercent?: number;
+    taxAmount?: number;
+    totalLineAmount: number;
+  }>;
+}
+
+/**
+ * Generates an A5 Sales / Dispatch Slip PDF with an embedded Total Pending Balance Reminder
+ * ready for direct WhatsApp document sharing or automatic Cloud API delivery.
+ */
+export function buildDispatchSlipPdfBlob(data: DispatchSlipPdfInput): Blob {
+  const pageWidth = 419.53;
+  const pageHeight = 595.28;
+  const leftMargin = 22;
+  const rightEdge = pageWidth - 22;
+  const cmds: string[] = [];
+  let y = pageHeight - 22;
+
+  const drawText = (
+    text: string,
+    x: number,
+    yPos: number,
+    size = 8.5,
+    bold = false,
+    rgb = "0.1 0.12 0.16"
+  ) => {
+    cmds.push(`BT /${bold ? "F2" : "F1"} ${size} Tf ${rgb} rg`);
+    cmds.push(`1 0 0 1 ${x.toFixed(2)} ${yPos.toFixed(2)} Tm (${pdfClean(text)}) Tj ET`);
+  };
+
+  const drawRightText = (
+    text: string,
+    rightX: number,
+    yPos: number,
+    size = 8.5,
+    bold = false,
+    rgb = "0.1 0.12 0.16"
+  ) => {
+    const approxWidth = estimatePdfTextWidth(text, size, bold);
+    drawText(text, Math.max(leftMargin, rightX - approxWidth), yPos, size, bold, rgb);
+  };
+
+  const drawLine = (x1: number, y1: number, x2: number, y2: number, lw = 0.6, rgb = "0.8 0.84 0.88") => {
+    cmds.push(`${lw} w ${rgb} RG ${x1.toFixed(2)} ${y1.toFixed(2)} m ${x2.toFixed(2)} ${y2.toFixed(2)} l S`);
+  };
+
+  // Branded Header (#09435B + #F58E26 accent)
+  cmds.push("0.035 0.263 0.357 rg");
+  cmds.push(`${leftMargin} ${y - 54} ${rightEdge - leftMargin} 54 re f`);
+  cmds.push("0.961 0.557 0.149 rg");
+  cmds.push(`${leftMargin} ${y - 57} ${rightEdge - leftMargin} 3 re f`);
+
+  drawText(data.firmName.toUpperCase(), leftMargin + 10, y - 16, 12, true, "1 1 1");
+  drawText(truncateText(data.firmAddress, 52), leftMargin + 10, y - 30, 7.5, false, "0.88 0.94 0.98");
+  drawText(truncateText(data.firmPhones, 52), leftMargin + 10, y - 42, 7.5, false, "0.88 0.94 0.98");
+
+  drawRightText("SALES SLIP", rightEdge - 10, y - 16, 10, true, "1 0.85 0.65");
+  drawRightText(`Sl.No: ${data.slipNumber}`, rightEdge - 10, y - 30, 8.5, true, "1 1 1");
+  drawRightText(
+    `${data.dispatchDate.slice(0, 10)}${data.dispatchTime ? ` ${data.dispatchTime}` : ""}`,
+    rightEdge - 10,
+    y - 42,
+    7.5,
+    false,
+    "0.88 0.94 0.98"
+  );
+
+  y -= 72;
+
+  // Party & Dispatch Meta Card
+  cmds.push("0.97 0.98 0.99 rg");
+  cmds.push(`${leftMargin} ${y - 60} ${rightEdge - leftMargin} 60 re f`);
+  cmds.push("0.6 w 0.82 0.86 0.9 RG");
+  cmds.push(`${leftMargin} ${y - 60} ${rightEdge - leftMargin} 60 re S`);
+
+  drawText("CUSTOMER / A/C:", leftMargin + 10, y - 13, 7, true, "0.42 0.46 0.52");
+  drawText(
+    truncateText(
+      `${data.customerName}${data.customerPhone ? ` (${data.customerPhone})` : ""}`,
+      42
+    ),
+    leftMargin + 10,
+    y - 25,
+    9.5,
+    true,
+    "0.05 0.08 0.14"
+  );
+  drawText(
+    `From: ${truncateText(data.fromLocation || "Crusher Plant", 30)}`,
+    leftMargin + 10,
+    y - 40,
+    7.8,
+    false
+  );
+  drawText(
+    `Challan: ${data.challanNumber || data.dispatchNumber} | T.P.: ${data.transitDocNo || "-"}`,
+    leftMargin + 10,
+    y - 52,
+    7.5,
+    false,
+    "0.35 0.4 0.48"
+  );
+
+  drawRightText("VEHICLE NO:", rightEdge - 10, y - 13, 7, true, "0.42 0.46 0.52");
+  drawRightText(data.vehicleNumber.toUpperCase(), rightEdge - 10, y - 25, 9.5, true, "0.035 0.263 0.357");
+  drawRightText(`Ref: ${data.dispatchNumber}`, rightEdge - 10, y - 40, 7.5, false, "0.35 0.4 0.48");
+
+  y -= 76;
+
+  // Items Table
+  drawText("Material", leftMargin + 4, y, 8, true, "0.035 0.263 0.357");
+  drawRightText("Qty", rightEdge - 140, y, 8, true, "0.035 0.263 0.357");
+  drawRightText("Rate", rightEdge - 78, y, 8, true, "0.035 0.263 0.357");
+  drawRightText("Amount", rightEdge - 4, y, 8, true, "0.035 0.263 0.357");
+  y -= 5;
+  drawLine(leftMargin, y, rightEdge, y, 1.0, "0.035 0.263 0.357");
+  y -= 13;
+
+  let totalTax = 0;
+  let itemsGross = 0;
+  for (const item of data.items.slice(0, 8)) {
+    const tax = Number(item.taxAmount ?? 0);
+    totalTax += tax;
+    itemsGross += Number(item.totalLineAmount ?? 0);
+    drawText(truncateText(item.materialName, 30), leftMargin + 4, y, 8.2, true);
+    drawRightText(`${item.qty} ${item.unitCode}`, rightEdge - 140, y, 8.2);
+    drawRightText(fmtAmt(item.rate), rightEdge - 78, y, 8.2);
+    drawRightText(fmtAmt(item.totalLineAmount), rightEdge - 4, y, 8.2, true);
+    y -= 14;
+  }
+
+  const extraTransport = Number(data.transportChargesRs ?? 0);
+  const extraRoyalty = Number(data.royaltyChargesRs ?? 0);
+  const slipTotal = itemsGross + extraTransport + extraRoyalty;
+  const subtotal = Math.max(0, itemsGross - totalTax);
+
+  y -= 2;
+  drawLine(leftMargin, y, rightEdge, y, 0.7, "0.75 0.8 0.85");
+  y -= 14;
+
+  const drawSummaryRow = (label: string, val: string, bold = false, rgb = "0.1 0.12 0.16") => {
+    drawText(label, leftMargin + 140, y, bold ? 8.8 : 8, bold, rgb);
+    drawRightText(val, rightEdge - 4, y, bold ? 9 : 8.2, bold, rgb);
+    y -= 13;
+  };
+
+  if (totalTax > 0) {
+    drawSummaryRow("Taxable Subtotal:", fmtAmt(subtotal));
+    drawSummaryRow("GST:", fmtAmt(totalTax));
+  }
+  if (extraTransport > 0) {
+    drawSummaryRow("Transport Charges:", fmtAmt(extraTransport));
+  }
+  if (extraRoyalty > 0) {
+    drawSummaryRow("Royalty Charges:", fmtAmt(extraRoyalty));
+  }
+
+  drawSummaryRow("SLIP TOTAL:", fmtAmt(slipTotal), true, "0.035 0.263 0.357");
+  drawSummaryRow(
+    `Paid (${data.paymentMode || (data.paidAmountRs > 0 ? "PAID" : "CREDIT")}):`,
+    fmtAmt(data.paidAmountRs),
+    false,
+    "0.05 0.45 0.28"
+  );
+  drawSummaryRow(
+    "This Slip Balance Due:",
+    fmtAmt(data.thisSlipDueRs),
+    true,
+    data.thisSlipDueRs > 0 ? "0.75 0.12 0.12" : "0.05 0.45 0.28"
+  );
+
+  y -= 8;
+
+  // Highlighted Customer Balance Reminder Banner
+  const hasDue = data.totalCustomerBalanceDueRs > 0;
+  cmds.push(hasDue ? "0.996 0.945 0.945 rg" : "0.93 0.99 0.95 rg");
+  cmds.push(`${leftMargin} ${y - 46} ${rightEdge - leftMargin} 46 re f`);
+  cmds.push(`1.1 w ${hasDue ? "0.82 0.18 0.18" : "0.1 0.55 0.35"} RG`);
+  cmds.push(`${leftMargin} ${y - 46} ${rightEdge - leftMargin} 46 re S`);
+
+  drawText(
+    hasDue ? "PAYMENT REMINDER — TOTAL PENDING BALANCE DUE" : "ACCOUNT STATUS — ALL DUES CLEARED",
+    leftMargin + 10,
+    y - 14,
+    7.8,
+    true,
+    hasDue ? "0.72 0.1 0.1" : "0.05 0.45 0.25"
+  );
+  drawText(
+    hasDue
+      ? "Kindly arrange payment at your earliest convenience. Thank you!"
+      : "Thank you for clearing all pending dues with us!",
+    leftMargin + 10,
+    y - 36,
+    7.2,
+    false,
+    hasDue ? "0.55 0.15 0.15" : "0.12 0.45 0.3"
+  );
+  drawRightText(
+    fmtAmt(data.totalCustomerBalanceDueRs),
+    rightEdge - 10,
+    y - 24,
+    12,
+    true,
+    hasDue ? "0.75 0.08 0.08" : "0.05 0.45 0.25"
+  );
+
+  y -= 74;
+
+  // Signatures & Footer
+  if (data.driverName || data.dispatchOperatorName) {
+    drawText(`Driver: ${data.driverName || "-"}`, leftMargin + 4, y, 7.5, false, "0.35 0.4 0.48");
+    drawRightText(`Issued By: ${data.dispatchOperatorName || "-"}`, rightEdge - 4, y, 7.5, false, "0.35 0.4 0.48");
+    y -= 16;
+  }
+
+  drawLine(leftMargin, 34, rightEdge, 34, 0.5, "0.82 0.86 0.9");
+  drawText(
+    `*** Computer Generated Slip - ${data.firmName} ***`,
+    leftMargin,
+    20,
+    7,
+    false,
+    "0.45 0.5 0.55"
+  );
+
+  return assemblePdfBlob([cmds], pageWidth, pageHeight);
+}
+
+export async function blobToBase64(blob: Blob): Promise<string> {
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  let binary = "";
+  const chunkSize = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+  }
+  return btoa(binary);
+}
+
+export function triggerPdfDownload(blob: Blob, fileName: string) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = fileName;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}

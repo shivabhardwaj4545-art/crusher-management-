@@ -20,3 +20,24 @@ export class MfaVerifyDto {
   @Length(6, 6)
   code!: string;
 }
+
+export class UpdateCredentialsDto {
+  @IsString()
+  @MinLength(6)
+  currentPassword!: string;
+
+  @IsOptional()
+  @IsString()
+  @MinLength(3)
+  email?: string;
+
+  @IsOptional()
+  @IsString()
+  @MinLength(2)
+  fullName?: string;
+
+  @IsOptional()
+  @IsString()
+  @MinLength(6)
+  newPassword?: string;
+}

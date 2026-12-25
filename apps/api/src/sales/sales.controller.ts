@@ -123,6 +123,10 @@ class CreateCustomerOrderDto {
   @IsString()
   customerName?: string;
 
+  @IsOptional()
+  @IsString()
+  customerPhone?: string;
+
   @IsString()
   orderDate!: string;
 
@@ -227,6 +231,10 @@ class CreateDispatchDto {
   @IsOptional()
   @IsString()
   customerName?: string;
+
+  @IsOptional()
+  @IsString()
+  customerPhone?: string;
 
   @IsString()
   dispatchDate!: string;
@@ -346,6 +354,20 @@ class CreateDispatchDto {
 class CancelReasonDto {
   @IsString()
   reason!: string;
+}
+
+class SendDispatchWhatsappDto {
+  @IsOptional()
+  @IsString()
+  phone?: string;
+
+  @IsOptional()
+  @IsString()
+  pdfBase64?: string;
+
+  @IsOptional()
+  @IsString()
+  fileName?: string;
 }
 
 class GenerateInvoiceDto {
@@ -493,6 +515,30 @@ export class SalesController {
     @Body() dto: CreateDispatchDto
   ) {
     return this.svc.createAndPostDispatch(req.user.organizationId, req.user.userId, dto);
+  }
+
+  @Get("whatsapp-status")
+  @RequirePermission("dispatches", "read")
+  @Header("Cache-Control", "private, no-store")
+  whatsappStatus() {
+    return this.svc.getWhatsappStatus();
+  }
+
+  @Post("dispatches/:id/whatsapp")
+  @UseGuards(CsrfGuard)
+  @RequirePermission("dispatches", "read")
+  @Header("Cache-Control", "private, no-store")
+  sendDispatchWhatsapp(
+    @Req() req: Request & { user: AuthenticatedUser },
+    @Param("id") id: string,
+    @Body() dto: SendDispatchWhatsappDto
+  ) {
+    return this.svc.sendDispatchWhatsappReminder(
+      req.user.organizationId,
+      req.user.userId,
+      id,
+      dto
+    );
   }
 
   @Post("dispatches/:id/cancel")

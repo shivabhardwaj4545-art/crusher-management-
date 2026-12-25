@@ -1,9 +1,11 @@
 import {
+  ConflictException,
   ExecutionContext,
   ForbiddenException,
   UnauthorizedException,
 } from "@nestjs/common";
 import { Reflector } from "@nestjs/core";
+import * as argon2 from "argon2";
 import jwt from "jsonwebtoken";
 import { describe, expect, it, vi } from "vitest";
 import { AuthGuard } from "./auth.guard";
@@ -225,5 +227,110 @@ describe("Phase 1 Security Controls", () => {
     const code = generateTotpCode(secret, step);
     expect(verifyTotpCode(secret, code)).toBe(true);
     expect(verifyTotpCode(secret, "000000")).toBe(false);
+  });
+
+  it("AuthService.updateOwnCredentials rejects wrong current password and blocks duplicate email", async () => {
+    const hash = await argon2.hash("OldSecret@123", { type: argon2.argon2id });
+    const prisma = {
+      user: { findFirst: vi.fn().mockResolvedValue({ id: "u-other" }) },
+      runInTenantTransaction: vi.fn(async (_orgId, fn) =>
+        fn({
+          user: {
+            findFirst: vi.fn().mockResolvedValue({
+              id: "u1",
+              organizationId: "org1",
+              email: "owner@aikodx.local",
+              fullName: "JB Electronics",
+              passwordHash: hash,
+              mfaEnabled: false,
+              roleAssignments: [{ role: { code: "OWNER" }, department: null }],
+            }),
+          },
+        })
+      ),
+    };
+    const service = new AuthService(prisma as never, { set: vi.fn() } as never);
+
+    await expect(
+      service.updateOwnCredentials(
+        { userId: "u1", organizationId: "org1", email: "owner@aikodx.local", jti: "j1", sessionId: "s1" },
+        { currentPassword: "WrongPassword", newPassword: "NewSecret@456" },
+        {}
+      )
+    ).rejects.toThrow("Current password is incorrect");
+
+    await expect(
+      service.updateOwnCredentials(
+        { userId: "u1", organizationId: "org1", email: "owner@aikodx.local", jti: "j1", sessionId: "s1" },
+        { currentPassword: "OldSecret@123", email: "taken@jbelectronics.in" },
+        {}
+      )
+    ).rejects.toThrow(ConflictException);
+  });
+
+  it("AuthService.updateOwnCredentials updates email/password, revokes prior sessions, and rotates tokens", async () => {
+    process.env.JWT_ACCESS_SECRET = "test-access-secret-min-32-chars-ok";
+    process.env.JWT_REFRESH_SECRET = "test-refresh-secret-min-32-chars-ok";
+    const oldHash = await argon2.hash("OldSecret@123", { type: argon2.argon2id });
+    const userUpdate = vi.fn().mockImplementation(async ({ data }) => ({
+      id: "u1",
+      organizationId: "org1",
+      email: data.email ?? "owner@aikodx.local",
+      fullName: data.fullName ?? "JB Electronics",
+      passwordHash: data.passwordHash ?? oldHash,
+      mfaEnabled: false,
+    }));
+    const sessionUpdateMany = vi.fn().mockResolvedValue({ count: 1 });
+    const sessionCreate = vi.fn().mockResolvedValue({ id: "s-new" });
+    const auditCreate = vi.fn().mockResolvedValue({ id: "a1" });
+
+    const prisma = {
+      user: { findFirst: vi.fn().mockResolvedValue(null) },
+      runInTenantTransaction: vi.fn(async (_orgId, fn) =>
+        fn({
+          user: {
+            findFirst: vi.fn().mockResolvedValue({
+              id: "u1",
+              organizationId: "org1",
+              email: "owner@aikodx.local",
+              fullName: "JB Electronics",
+              passwordHash: oldHash,
+              mfaEnabled: false,
+              roleAssignments: [{ role: { code: "OWNER" }, department: null }],
+            }),
+            update: userUpdate,
+          },
+          userSession: {
+            findMany: vi.fn().mockResolvedValue([{ id: "s-old", jti: "jti-old" }]),
+            updateMany: sessionUpdateMany,
+            create: sessionCreate,
+          },
+          auditLog: { create: auditCreate },
+        })
+      ),
+    };
+    const redis = { set: vi.fn().mockResolvedValue("OK") };
+    const service = new AuthService(prisma as never, redis as never);
+
+    const res = await service.updateOwnCredentials(
+      { userId: "u1", organizationId: "org1", email: "owner@aikodx.local", jti: "jti-old", sessionId: "s-old" },
+      {
+        currentPassword: "OldSecret@123",
+        email: "admin@jbelectronics.in",
+        fullName: "JB Admin",
+        newPassword: "NewSecret@789",
+      },
+      {}
+    );
+
+    expect(res.user.email).toBe("admin@jbelectronics.in");
+    expect(res.user.fullName).toBe("JB Admin");
+    expect(userUpdate).toHaveBeenCalled();
+    const updateArg = userUpdate.mock.calls[0][0].data;
+    expect(await argon2.verify(updateArg.passwordHash, "NewSecret@789")).toBe(true);
+    expect(sessionUpdateMany).toHaveBeenCalled();
+    expect(redis.set).toHaveBeenCalledWith("sess:revoked:jti-old", "1", 900);
+    expect(sessionCreate).toHaveBeenCalled();
+    expect(auditCreate).toHaveBeenCalled();
   });
 });

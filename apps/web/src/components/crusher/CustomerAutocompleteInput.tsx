@@ -7,6 +7,7 @@ export interface CustomerOption {
   id: string;
   code: string;
   name: string;
+  phone?: string | null;
   outstandingBalance?: number;
 }
 

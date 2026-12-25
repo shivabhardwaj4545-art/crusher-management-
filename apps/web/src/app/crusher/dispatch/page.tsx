@@ -7,6 +7,7 @@ import {
   CheckCircle2,
   ClipboardList,
   ExternalLink,
+  MessageCircle,
   Plus,
   Printer,
   Save,
@@ -14,7 +15,9 @@ import {
 } from "lucide-react";
 import {
   CrusherDispatchSlipModal,
+  executeSlipWhatsappSend,
   type DispatchSlipData,
+  type WhatsappDispatchResult,
 } from "@/components/crusher/CrusherDispatchSlipModal";
 import {
   CrusherShell,
@@ -112,7 +115,17 @@ function DispatchContent({
   const [slipModalState, setSlipModalState] = useState<{
     slip: DispatchSlipData;
     autoPrint: boolean;
+    initialWhatsapp?: (WhatsappDispatchResult & { pdfBlob?: Blob; error?: string }) | null;
   } | null>(null);
+  const [autoWhatsapp, setAutoWhatsapp] = useState<boolean>(() => {
+    if (typeof window === "undefined") return true;
+    try {
+      return window.localStorage.getItem("crusher-dispatch-auto-whatsapp") !== "false";
+    } catch {
+      return true;
+    }
+  });
+  const [waNotice, setWaNotice] = useState<string | null>(null);
 
   const [serialNo, setSerialNo] = useState("");
   const [serialEdited, setSerialEdited] = useState(false);
@@ -123,6 +136,7 @@ function DispatchContent({
   const [fromLocation, setFromLocation] = useState("Dipa Crusher Plant");
   const [customerId, setCustomerId] = useState("");
   const [customerName, setCustomerName] = useState("");
+  const [customerPhone, setCustomerPhone] = useState("");
   const [gstPercent, setGstPercent] = useState("0");
   const [vehicleNumber, setVehicleNumber] = useState("");
   const [supplyChallanNo, setSupplyChallanNo] = useState("");
@@ -338,6 +352,7 @@ function DispatchContent({
     setDispatchTime(nowHHMM());
     setCustomerId("");
     setCustomerName("");
+    setCustomerPhone("");
     setGstPercent("0");
     setVehicleNumber("");
     setSupplyChallanNo("");
@@ -398,6 +413,7 @@ function DispatchContent({
           body: JSON.stringify({
             customerId: customerId || undefined,
             customerName: customerName.trim() || undefined,
+            customerPhone: customerPhone.trim() || undefined,
             dispatchDate,
             dispatchTime: dispatchTime || undefined,
             serialNo: serialNo.trim() || undefined,
@@ -431,10 +447,15 @@ function DispatchContent({
         }
       );
 
-      return { slip, shouldPrint };
+      return {
+        slip,
+        shouldPrint,
+        enteredPhone: customerPhone.trim() || slip.customer.phone || "",
+      };
     },
-    onSuccess: ({ slip, shouldPrint }) => {
+    onSuccess: async ({ slip, shouldPrint, enteredPhone }) => {
       setErrorMsg(null);
+      setWaNotice(null);
       setLastCreated(slip);
       resetForNextSlip();
 
@@ -449,7 +470,47 @@ function DispatchContent({
       qc.invalidateQueries({ queryKey: ["crusher-production-inventory"] });
 
       if (shouldPrint) {
-        setSlipModalState({ slip, autoPrint: true });
+        let initialWhatsapp: (WhatsappDispatchResult & { pdfBlob?: Blob; error?: string }) | null =
+          null;
+        if (autoWhatsapp && slip.id) {
+          try {
+            const waRes = await executeSlipWhatsappSend(
+              slip,
+              {
+                firmName: firmQ.data?.firmName ?? "JADUMONI STONE CRUSHER",
+                address: firmQ.data?.address ?? "DIPA, DIST.- LOWER SIANG (A.P.)",
+                contactPhones: firmQ.data?.contactPhones ?? "Mob.- 7002435921, 8822885116",
+              },
+              enteredPhone || undefined,
+              { openWindow: true, downloadPdfInFallback: true }
+            );
+            initialWhatsapp = waRes;
+            setWaNotice(
+              waRes.sent
+                ? `WhatsApp PDF & Balance Reminder sent automatically to ${waRes.phone} (Pending Balance: ₹${Number(waRes.totalOutstandingRs).toLocaleString("en-IN")}).`
+                : waRes.missingPhone
+                ? `Slip PDF downloaded — enter customer WhatsApp number inside the Slip dialog to send reminder.`
+                : `Slip PDF (${waRes.fileName}) downloaded & WhatsApp Balance Reminder opened for ${waRes.phone} (Pending Balance: ₹${Number(waRes.totalOutstandingRs).toLocaleString("en-IN")}).`
+            );
+          } catch (waErr) {
+            initialWhatsapp = {
+              sent: false,
+              mode: "WA_ME_FALLBACK",
+              phone: enteredPhone,
+              slipNumber: String(slip.serialNo || slip.dispatchNumber),
+              customerName: slip.customer.name,
+              totalOutstandingRs: slip.customerTotalBalanceRs ?? "0.00",
+              formattedMessage: "",
+              waMeUrl: "",
+              fileName: "",
+              error:
+                waErr instanceof Error
+                  ? waErr.message
+                  : "WhatsApp reminder failed",
+            };
+          }
+        }
+        setSlipModalState({ slip, autoPrint: true, initialWhatsapp });
       }
     },
     onError: (e: Error) => setErrorMsg(e.message),
@@ -595,16 +656,51 @@ function DispatchContent({
               ) : null}
             </span>
           </div>
-          <button
-            type="button"
-            onClick={() =>
-              setSlipModalState({ slip: lastCreated, autoPrint: true })
-            }
-            className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-slate-800"
-          >
-            <Printer className="h-3.5 w-3.5" />
-            Print Slip Again
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() =>
+                executeSlipWhatsappSend(
+                  lastCreated,
+                  {
+                    firmName: firmQ.data?.firmName ?? "JADUMONI STONE CRUSHER",
+                    address: firmQ.data?.address ?? "DIPA, DIST.- LOWER SIANG (A.P.)",
+                    contactPhones: firmQ.data?.contactPhones ?? "Mob.- 7002435921, 8822885116",
+                  },
+                  lastCreated.customer.phone || undefined
+                )
+                  .then((r) =>
+                    setWaNotice(
+                      r.sent
+                        ? `WhatsApp PDF & Balance Reminder sent to ${r.phone}.`
+                        : `Slip PDF (${r.fileName}) downloaded & WhatsApp Balance Reminder ready.`
+                    )
+                  )
+                  .catch((e: Error) => setErrorMsg(e.message))
+              }
+              className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700"
+            >
+              <MessageCircle className="h-3.5 w-3.5" />
+              WhatsApp PDF
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                setSlipModalState({ slip: lastCreated, autoPrint: true })
+              }
+              className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-slate-800"
+            >
+              <Printer className="h-3.5 w-3.5" />
+              Print Slip Again
+            </button>
+          </div>
+        </div>
+      )}
+
+      {waNotice && viewMode === "entry" && (
+        <div className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50/70 px-4 py-2.5 text-xs font-semibold text-emerald-900">
+          <MessageCircle className="h-4 w-4 text-emerald-600 shrink-0" />
+          <span>{waNotice}</span>
         </div>
       )}
 
@@ -700,6 +796,7 @@ function DispatchContent({
                         ledgerMatch?.defaultTaxPercent ??
                         "0";
                       setGstPercent(nextTax);
+                      setCustomerPhone(partyMatch?.phone ?? "");
                     }
                   }}
                   placeholder="Type initials or party name..."
@@ -734,6 +831,18 @@ function DispatchContent({
                     </Link>
                   </div>
                 )}
+              </div>
+              <div className="mt-2">
+                <label className="block text-[11px] font-semibold uppercase tracking-wide text-indigo-950/80">
+                  Customer WhatsApp Phone (for PDF + Balance Reminder)
+                </label>
+                <input
+                  type="tel"
+                  value={customerPhone}
+                  onChange={(e) => setCustomerPhone(e.target.value)}
+                  placeholder="e.g. 9876543210 (saved to customer automatically)"
+                  className="mt-1 w-full rounded-lg border border-indigo-900/20 bg-white px-3 py-1.5 text-xs focus:border-emerald-600 focus:outline-none"
+                />
               </div>
             </div>
           </div>
@@ -1122,25 +1231,49 @@ function DispatchContent({
 
           {/* Save & Print Actions */}
           {canCreate && (
-            <div className="flex flex-wrap items-center justify-end gap-3 pt-2">
-              <button
-                type="button"
-                disabled={dispatchMut.isPending}
-                onClick={() => dispatchMut.mutate(false)}
-                className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
-              >
-                <Save className="h-4 w-4" />
-                Save Only
-              </button>
-              <button
-                type="button"
-                disabled={dispatchMut.isPending}
-                onClick={() => dispatchMut.mutate(true)}
-                className="inline-flex items-center gap-2 rounded-lg bg-amber-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-amber-700 disabled:opacity-50 shadow-sm"
-              >
-                <Printer className="h-4 w-4" />
-                {dispatchMut.isPending ? "Saving..." : "Save & Print Slip"}
-              </button>
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
+              <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50/80 px-3 py-2 text-xs font-semibold text-emerald-900">
+                <input
+                  type="checkbox"
+                  checked={autoWhatsapp}
+                  onChange={(e) => {
+                    const checked = e.target.checked;
+                    setAutoWhatsapp(checked);
+                    try {
+                      window.localStorage.setItem(
+                        "crusher-dispatch-auto-whatsapp",
+                        String(checked)
+                      );
+                    } catch {
+                      // ignore storage error
+                    }
+                  }}
+                  className="h-4 w-4 rounded accent-emerald-600"
+                />
+                <MessageCircle className="h-3.5 w-3.5 text-emerald-600" />
+                Send WhatsApp Slip PDF + Balance on Save &amp; Print
+              </label>
+
+              <div className="flex flex-wrap items-center gap-3">
+                <button
+                  type="button"
+                  disabled={dispatchMut.isPending}
+                  onClick={() => dispatchMut.mutate(false)}
+                  className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                >
+                  <Save className="h-4 w-4" />
+                  Save Only
+                </button>
+                <button
+                  type="button"
+                  disabled={dispatchMut.isPending}
+                  onClick={() => dispatchMut.mutate(true)}
+                  className="inline-flex items-center gap-2 rounded-lg bg-amber-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-amber-700 disabled:opacity-50 shadow-sm"
+                >
+                  <Printer className="h-4 w-4" />
+                  {dispatchMut.isPending ? "Saving..." : "Save & Print Slip"}
+                </button>
+              </div>
             </div>
           )}
 
@@ -1171,6 +1304,7 @@ function DispatchContent({
                         setCustomerName(c.name);
                         const partyMatch = (partyQ.data ?? []).find((p) => p.id === c.customerId);
                         setGstPercent(partyMatch?.defaultTaxPercent ?? c.defaultTaxPercent ?? "0");
+                        setCustomerPhone(partyMatch?.phone ?? "");
                       }}
                       className={`inline-flex items-center gap-2 rounded-lg border px-3 py-1.5 text-xs font-semibold transition ${
                         isCurrent
@@ -1259,16 +1393,29 @@ function DispatchContent({
                         ₹{totalAmt.toLocaleString("en-IN")}
                       </td>
                       <td className="px-4 py-3 text-right">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setSlipModalState({ slip: d, autoPrint: false })
-                          }
-                          className="inline-flex items-center gap-1 rounded border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100"
-                        >
-                          <Printer className="h-3.5 w-3.5" />
-                          Print
-                        </button>
+                        <div className="inline-flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setSlipModalState({ slip: d, autoPrint: false })
+                            }
+                            className="inline-flex items-center gap-1 rounded border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-800 hover:bg-emerald-100"
+                            title="Send Slip PDF & Balance Reminder via WhatsApp"
+                          >
+                            <MessageCircle className="h-3.5 w-3.5" />
+                            WhatsApp
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setSlipModalState({ slip: d, autoPrint: false })
+                            }
+                            className="inline-flex items-center gap-1 rounded border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100"
+                          >
+                            <Printer className="h-3.5 w-3.5" />
+                            Print
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   );
@@ -1283,6 +1430,7 @@ function DispatchContent({
         <CrusherDispatchSlipModal
           slip={slipModalState.slip}
           autoPrint={slipModalState.autoPrint}
+          initialWhatsapp={slipModalState.initialWhatsapp ?? null}
           onClose={() => setSlipModalState(null)}
         />
       )}

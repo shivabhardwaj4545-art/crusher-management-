@@ -13,8 +13,10 @@ import {
   UserPlus,
   UserX,
 } from "lucide-react";
+import { AdminCredentialsCard } from "@/components/crusher/AdminCredentialsCard";
 import {
   CrusherShell,
+  type CrusherMeUser,
   hasCrusherPermission,
 } from "@/components/crusher/CrusherShell";
 import { apiFetch } from "@/lib/api";
@@ -43,7 +45,13 @@ interface CrusherLoginsResponse {
   users: CrusherLoginUser[];
 }
 
-function AccessContent({ canManage }: { canManage: boolean }) {
+function AccessContent({
+  user,
+  canManage,
+}: {
+  user: CrusherMeUser;
+  canManage: boolean;
+}) {
   const qc = useQueryClient();
   const [fullName, setFullName] = useState("");
   const [loginId, setLoginId] = useState("");
@@ -187,6 +195,9 @@ function AccessContent({ canManage }: { canManage: boolean }) {
           {successMsg}
         </div>
       )}
+
+      {/* Main Admin Credentials */}
+      <AdminCredentialsCard user={user} />
 
       {/* Create Sub-Department Login Card */}
       <form
@@ -591,6 +602,7 @@ export default function CrusherAccessPage() {
     <CrusherShell title="Staff Logins & Access">
       {(user) => (
         <AccessContent
+          user={user}
           canManage={hasCrusherPermission(user.permissions, "users", "manage")}
         />
       )}

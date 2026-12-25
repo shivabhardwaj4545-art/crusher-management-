@@ -1,4 +1,6 @@
 import {
+  BadRequestException,
+  ConflictException,
   ForbiddenException,
   Injectable,
   UnauthorizedException,
@@ -370,11 +372,228 @@ export class AuthService {
 
     return {
       ...authUser,
+      email: dbUser.email,
       fullName: dbUser.fullName,
       roles,
       permissions: Array.from(permSet),
       department: deptAssignment?.department ?? null,
       isSiteEmployee,
+    };
+  }
+
+  async updateOwnCredentials(
+    authUser: AuthenticatedUser,
+    input: {
+      currentPassword: string;
+      email?: string;
+      fullName?: string;
+      newPassword?: string;
+    },
+    meta: LoginMeta
+  ) {
+    const nextEmail = input.email?.trim().toLowerCase();
+    const nextFullName = input.fullName?.trim();
+    const nextPassword = input.newPassword;
+
+    if (!nextEmail && !nextFullName && !nextPassword) {
+      throw new BadRequestException(
+        "Provide a new login email/ID, name, or password to update"
+      );
+    }
+
+    if (nextEmail !== undefined && nextEmail.length < 3) {
+      throw new BadRequestException("Login ID / Email must be at least 3 characters");
+    }
+
+    if (nextFullName !== undefined && nextFullName.length < 2) {
+      throw new BadRequestException("Display name must be at least 2 characters");
+    }
+
+    if (nextPassword !== undefined && nextPassword.length < 6) {
+      throw new BadRequestException("New password must be at least 6 characters");
+    }
+
+    const existingUser = await this.prisma.runInTenantTransaction(
+      authUser.organizationId,
+      (tx) =>
+        tx.user.findFirst({
+          where: {
+            id: authUser.userId,
+            organizationId: authUser.organizationId,
+            isActive: true,
+          },
+          include: {
+            roleAssignments: {
+              include: {
+                role: true,
+                department: { select: { id: true, code: true, name: true } },
+              },
+            },
+          },
+        })
+    );
+
+    if (!existingUser) {
+      throw new UnauthorizedException("User account inactive or missing");
+    }
+
+    const passwordMatches = await argon2.verify(
+      existingUser.passwordHash,
+      input.currentPassword
+    );
+    if (!passwordMatches) {
+      throw new UnauthorizedException("Current password is incorrect");
+    }
+
+    const emailChanged = Boolean(nextEmail && nextEmail !== existingUser.email);
+    const nameChanged = Boolean(
+      nextFullName && nextFullName !== existingUser.fullName
+    );
+    const passwordChanged = Boolean(nextPassword);
+
+    if (!emailChanged && !nameChanged && !passwordChanged) {
+      throw new BadRequestException("No credential changes detected");
+    }
+
+    if (emailChanged && nextEmail) {
+      const conflict = await this.prisma.user.findFirst({
+        where: {
+          email: nextEmail,
+          id: { not: existingUser.id },
+        },
+        select: { id: true },
+      });
+      if (conflict) {
+        throw new ConflictException(
+          "Another account already uses that Login ID / Email"
+        );
+      }
+    }
+
+    const nextPasswordHash = nextPassword
+      ? await argon2.hash(nextPassword, { type: argon2.argon2id })
+      : undefined;
+
+    const familyId = randomUUID();
+    const jti = randomUUID();
+    const refreshToken = this.signRefreshToken({
+      userId: existingUser.id,
+      organizationId: existingUser.organizationId,
+      familyId,
+      jti,
+    });
+
+    const { updatedUser, newSession, revokedJtis } =
+      await this.prisma.runInTenantTransaction(
+        existingUser.organizationId,
+        async (tx) => {
+          const updated = await tx.user.update({
+            where: { id: existingUser.id },
+            data: {
+              ...(emailChanged && nextEmail ? { email: nextEmail } : {}),
+              ...(nameChanged && nextFullName ? { fullName: nextFullName } : {}),
+              ...(nextPasswordHash ? { passwordHash: nextPasswordHash } : {}),
+              failedLoginAttempts: 0,
+              lockedUntil: null,
+              version: { increment: 1 },
+            },
+          });
+
+          const priorActive = await tx.userSession.findMany({
+            where: {
+              organizationId: existingUser.organizationId,
+              userId: existingUser.id,
+              revokedAt: null,
+            },
+            select: { id: true, jti: true },
+          });
+
+          if (priorActive.length > 0) {
+            await tx.userSession.updateMany({
+              where: {
+                id: { in: priorActive.map((s) => s.id) },
+              },
+              data: { revokedAt: new Date() },
+            });
+          }
+
+          const createdSession = await tx.userSession.create({
+            data: {
+              organizationId: existingUser.organizationId,
+              userId: existingUser.id,
+              familyId,
+              jti,
+              tokenHash: sha256(refreshToken),
+              ipAddress: meta.ipAddress?.slice(0, 64),
+              userAgent: meta.userAgent?.slice(0, 256),
+              expiresAt: new Date(Date.now() + REFRESH_TTL_SECONDS * 1000),
+            },
+          });
+
+          await tx.auditLog.create({
+            data: {
+              organizationId: existingUser.organizationId,
+              actorId: existingUser.id,
+              action: "auth.credentials.updated",
+              resource: "users",
+              resourceId: existingUser.id,
+              requestId: meta.requestId,
+              ipAddress: meta.ipAddress?.slice(0, 64),
+              userAgent: meta.userAgent?.slice(0, 256),
+              metadata: {
+                emailChanged,
+                nameChanged,
+                passwordChanged,
+              },
+            },
+          });
+
+          return {
+            updatedUser: updated,
+            newSession: createdSession,
+            revokedJtis: priorActive.map((s) => s.jti),
+          };
+        }
+      );
+
+    await Promise.all(
+      revokedJtis.map((oldJti) =>
+        this.redis.set(
+          RedisService.revokedSessionKey(oldJti),
+          "1",
+          ACCESS_TTL_SECONDS
+        )
+      )
+    );
+
+    const accessToken = this.signAccessToken({
+      userId: updatedUser.id,
+      organizationId: updatedUser.organizationId,
+      email: updatedUser.email,
+      jti,
+      sessionId: newSession.id,
+    });
+
+    const roles = existingUser.roleAssignments.map((r) => r.role.code);
+    const deptAssignment = existingUser.roleAssignments.find((r) => r.department);
+    const isSiteEmployee =
+      roles.includes("SITE_EMPLOYEE") &&
+      !roles.includes("OWNER") &&
+      !roles.includes("ADMIN");
+
+    return {
+      accessToken,
+      refreshToken,
+      user: {
+        id: updatedUser.id,
+        email: updatedUser.email,
+        fullName: updatedUser.fullName,
+        organizationId: updatedUser.organizationId,
+        mfaEnabled: updatedUser.mfaEnabled,
+        roles,
+        department: deptAssignment?.department ?? null,
+        isSiteEmployee,
+      },
     };
   }
 

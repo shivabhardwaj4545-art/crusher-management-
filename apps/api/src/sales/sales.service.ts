@@ -15,6 +15,21 @@ function dec(value: string | number | Prisma.Decimal | undefined | null): Prisma
   return new Prisma.Decimal(value);
 }
 
+function normalizeWhatsappDigits(raw?: string | null): string {
+  const digits = String(raw ?? "").replace(/\D+/g, "");
+  if (digits.length === 10) return `91${digits}`;
+  if (digits.length === 11 && digits.startsWith("0")) return `91${digits.slice(1)}`;
+  return digits.length >= 10 ? digits : "";
+}
+
+function formatInrPlain(v: Prisma.Decimal | string | number): string {
+  const num = Number(v || 0);
+  return `Rs. ${num.toLocaleString("en-IN", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  })}`;
+}
+
 @Injectable()
 export class SalesService {
   constructor(
@@ -27,13 +42,21 @@ export class SalesService {
     tx: Prisma.TransactionClient,
     organizationId: string,
     customerId?: string,
-    customerName?: string
+    customerName?: string,
+    customerPhone?: string
   ) {
+    const cleanPhone = customerPhone?.trim() || undefined;
     if (customerId?.trim()) {
       const customer = await tx.businessParty.findFirst({
         where: { id: customerId.trim(), organizationId, isCustomer: true },
       });
       if (!customer) throw new NotFoundException("Customer not found");
+      if (cleanPhone && cleanPhone !== customer.phone && tx.businessParty.update) {
+        return tx.businessParty.update({
+          where: { id: customer.id },
+          data: { phone: cleanPhone, version: { increment: 1 } },
+        });
+      }
       return customer;
     }
 
@@ -49,10 +72,19 @@ export class SalesService {
       },
     });
     if (existing) {
-      if (!existing.isCustomer || !existing.isActive) {
+      if (
+        !existing.isCustomer ||
+        !existing.isActive ||
+        (cleanPhone && cleanPhone !== existing.phone)
+      ) {
         return tx.businessParty.update({
           where: { id: existing.id },
-          data: { isCustomer: true, isActive: true, version: { increment: 1 } },
+          data: {
+            isCustomer: true,
+            isActive: true,
+            ...(cleanPhone ? { phone: cleanPhone } : {}),
+            version: { increment: 1 },
+          },
         });
       }
       return existing;
@@ -65,12 +97,64 @@ export class SalesService {
         code: custCode,
         name: cleanName,
         businessName: cleanName,
+        phone: cleanPhone || null,
         partyCategory: "GENERAL",
         isCustomer: true,
         isSupplier: false,
         isActive: true,
       },
     });
+  }
+
+  private async computeCustomerOutstandingInTx(
+    tx: Prisma.TransactionClient,
+    organizationId: string,
+    customerId: string
+  ): Promise<Prisma.Decimal> {
+    const [party, invRows, payRows, retRows] = await Promise.all([
+      tx.businessParty?.findFirst
+        ? tx.businessParty.findFirst({
+            where: { id: customerId, organizationId },
+            select: { openingBalance: true },
+          })
+        : null,
+      tx.invoice?.findMany
+        ? tx.invoice.findMany({
+            where: { organizationId, customerId, status: { not: "CANCELLED" } },
+            select: { totalAmount: true },
+          })
+        : [],
+      tx.customerPayment?.findMany
+        ? tx.customerPayment.findMany({
+            where: { organizationId, customerId, status: "POSTED" },
+            select: { amountReceived: true },
+          })
+        : [],
+      tx.salesReturn?.findMany
+        ? tx.salesReturn.findMany({
+            where: { organizationId, customerId },
+            select: { totalCreditAmount: true },
+          })
+        : [],
+    ]);
+
+    const opening = new Prisma.Decimal(party?.openingBalance ?? 0);
+    const invoiced = invRows.reduce(
+      (s, i) => s.plus(i.totalAmount),
+      new Prisma.Decimal(0)
+    );
+    const paid = payRows.reduce(
+      (s, p) => s.plus(p.amountReceived),
+      new Prisma.Decimal(0)
+    );
+    const ret = retRows.reduce(
+      (s, r) => s.plus(r.totalCreditAmount),
+      new Prisma.Decimal(0)
+    );
+    return Prisma.Decimal.max(
+      new Prisma.Decimal(0),
+      opening.plus(invoiced).minus(paid).minus(ret)
+    ).toDecimalPlaces(2);
   }
 
   async getPricingOverview(organizationId: string) {
@@ -212,6 +296,7 @@ export class SalesService {
       crusherPlantId?: string;
       customerId?: string;
       customerName?: string;
+      customerPhone?: string;
       orderDate: string;
       expectedDeliveryDate?: string;
       deliveryLocation?: string;
@@ -246,7 +331,8 @@ export class SalesService {
         tx,
         organizationId,
         input.customerId,
-        input.customerName
+        input.customerName,
+        input.customerPhone
       );
 
       const [activeRule, priceItems, materials, outstandingInvoices] = await Promise.all([
@@ -608,6 +694,7 @@ export class SalesService {
       orderId?: string;
       customerId?: string;
       customerName?: string;
+      customerPhone?: string;
       autoCreateInvoice?: boolean;
       paymentType?: "CREDIT" | "FULL" | "PARTIAL";
       paymentMethod?: "CASH" | "UPI" | "BANK_TRANSFER" | "CHEQUE";
@@ -679,7 +766,8 @@ export class SalesService {
         tx,
         organizationId,
         input.customerId,
-        input.customerName
+        input.customerName,
+        input.customerPhone
       );
 
       let defaultCustomerGstPct = new Prisma.Decimal(0);
@@ -885,7 +973,7 @@ export class SalesService {
           items: { create: preparedItems },
         },
         include: {
-          customer: { select: { name: true, code: true } },
+          customer: { select: { id: true, name: true, code: true, phone: true } },
           items: {
             include: {
               material: { select: { code: true, name: true } },
@@ -1002,6 +1090,7 @@ export class SalesService {
       }
 
       let finalDispatch: typeof dispatch & {
+        customerTotalBalanceRs?: string;
         paymentSummary?: {
           paymentNumber: string;
           paymentMethod: string;
@@ -1228,7 +1317,20 @@ export class SalesService {
               invTotal.minus(allocAmt)
             ).toFixed(2),
           };
+        } else {
+          finalDispatch.paymentSummary = {
+            paymentNumber: "CREDIT",
+            paymentMethod: "CREDIT",
+            amountReceived: "0.00",
+            balanceRemaining: invTotal.toFixed(2),
+          };
         }
+      }
+
+      if (typeof tx.invoice?.findMany === "function") {
+        finalDispatch.customerTotalBalanceRs = (
+          await this.computeCustomerOutstandingInTx(tx, organizationId, customer.id)
+        ).toFixed(2);
       }
 
       return { dispatch: finalDispatch, outboxIds: allOutboxIds, deduplicated: false };
@@ -1771,7 +1873,7 @@ export class SalesService {
         tx.salesDispatch.findMany({
           where: { organizationId },
           include: {
-            customer: { select: { id: true, code: true, name: true, businessName: true } },
+            customer: { select: { id: true, code: true, name: true, phone: true, businessName: true } },
             order: { select: { id: true, orderNumber: true, paymentTerms: true } },
             items: {
               include: {
@@ -1900,5 +2002,331 @@ export class SalesService {
         returns,
       };
     });
+  }
+
+  getWhatsappStatus() {
+    const cloudPhoneId = process.env.WHATSAPP_CLOUD_PHONE_NUMBER_ID?.trim();
+    const cloudToken = process.env.WHATSAPP_CLOUD_ACCESS_TOKEN?.trim();
+    const webhookUrl = process.env.WHATSAPP_WEBHOOK_URL?.trim();
+    const cloudApiConfigured = Boolean(cloudPhoneId && cloudToken);
+    const webhookConfigured = Boolean(webhookUrl);
+    const mode = cloudApiConfigured
+      ? "CLOUD_API"
+      : webhookConfigured
+      ? "WEBHOOK"
+      : "WA_ME_FALLBACK";
+
+    return {
+      mode,
+      configured: cloudApiConfigured || webhookConfigured,
+      cloudApiConfigured,
+      webhookConfigured,
+    };
+  }
+
+  async sendDispatchWhatsappReminder(
+    organizationId: string,
+    userId: string,
+    dispatchId: string,
+    input: { phone?: string; pdfBase64?: string; fileName?: string }
+  ) {
+    const status = this.getWhatsappStatus();
+
+    const data = await this.prisma.runInTenantTransaction(organizationId, async (tx) => {
+      const dispatch = await tx.salesDispatch.findFirst({
+        where: { id: dispatchId, organizationId },
+        include: {
+          customer: { select: { id: true, name: true, phone: true, code: true } },
+          crusherPlant: { select: { name: true, address: true } },
+          items: {
+            include: {
+              material: { select: { name: true, code: true } },
+            },
+          },
+        },
+      });
+      if (!dispatch) {
+        throw new NotFoundException("Sales dispatch slip not found");
+      }
+
+      const incomingPhone = input.phone?.trim();
+      let resolvedPhone = dispatch.customer.phone ?? "";
+      if (incomingPhone && incomingPhone !== dispatch.customer.phone && tx.businessParty?.update) {
+        await tx.businessParty.update({
+          where: { id: dispatch.customer.id },
+          data: { phone: incomingPhone, version: { increment: 1 } },
+        });
+        resolvedPhone = incomingPhone;
+      }
+
+      const [totalOutstanding, firmSetting, allocLinks] = await Promise.all([
+        this.computeCustomerOutstandingInTx(tx, organizationId, dispatch.customer.id),
+        tx.configSetting?.findUnique
+          ? tx.configSetting.findUnique({
+              where: {
+                organizationId_category_key: {
+                  organizationId,
+                  category: "CRUSHER_FIRM",
+                  key: "HEADER",
+                },
+              },
+            })
+          : null,
+        typeof tx.invoiceDispatchAllocation?.findMany === "function"
+          ? tx.invoiceDispatchAllocation.findMany({
+              where: { dispatchId: dispatch.id },
+              include: {
+                invoice: { select: { totalAmount: true, paidAmount: true } },
+              },
+            })
+          : Promise.resolve(
+              [] as Array<{
+                invoice: { totalAmount: Prisma.Decimal; paidAmount: Prisma.Decimal };
+              }>
+            ),
+      ]);
+
+      return {
+        dispatch,
+        resolvedPhone,
+        totalOutstanding,
+        firmHeader: (firmSetting?.value as { firmName?: string; contactPhones?: string } | null) ?? null,
+        allocLinks,
+      };
+    });
+
+    const { dispatch, resolvedPhone, totalOutstanding, firmHeader, allocLinks } = data;
+    const firmName = firmHeader?.firmName?.trim() || "JADUMONI STONE CRUSHER";
+    const firmPhones = firmHeader?.contactPhones?.trim() || "Mob.- 7002435921, 8822885116";
+    const slipNo = dispatch.serialNo || dispatch.dispatchNumber;
+    const dateStr = dispatch.dispatchDate.toISOString().slice(0, 10);
+
+    const itemsTotal = dispatch.items.reduce(
+      (s, i) => s.plus(i.totalLineAmount),
+      new Prisma.Decimal(0)
+    );
+    const slipGross = itemsTotal
+      .plus(dispatch.transportCharges)
+      .plus(dispatch.royaltyCharges);
+    const slipTotal =
+      allocLinks.length > 0
+        ? new Prisma.Decimal(allocLinks[0].invoice.totalAmount)
+        : slipGross;
+    const slipPaid =
+      allocLinks.length > 0
+        ? new Prisma.Decimal(allocLinks[0].invoice.paidAmount)
+        : new Prisma.Decimal(0);
+    const slipDue = Prisma.Decimal.max(
+      new Prisma.Decimal(0),
+      slipTotal.minus(slipPaid)
+    );
+
+    const itemLines = dispatch.items
+      .map(
+        (i) =>
+          `• ${i.material.name}: ${Number(i.dispatchedQty)} ${i.unitCode} x Rs.${Number(i.approvedRate).toLocaleString("en-IN")} = ${formatInrPlain(i.totalLineAmount)}`
+      )
+      .join("\n");
+
+    const lines = [
+      `*${firmName}*`,
+      `Sales Slip No: *${slipNo}* (${dateStr}${dispatch.dispatchTime ? ` ${dispatch.dispatchTime}` : ""})`,
+      `Customer: *${dispatch.customer.name}* | Vehicle: *${dispatch.vehicleNumber}*`,
+      "",
+      `*Items:*`,
+      itemLines,
+      `Slip Total: *${formatInrPlain(slipTotal)}*`,
+      `Paid Today: ${formatInrPlain(slipPaid)} | This Slip Due: ${formatInrPlain(slipDue)}`,
+      "",
+      totalOutstanding.gt(0)
+        ? `*TOTAL PENDING BALANCE REMINDER:* *${formatInrPlain(totalOutstanding)}*\nKindly arrange payment at your earliest convenience.`
+        : `*Account Status:* Nil Balance (All Dues Cleared).`,
+      "",
+      `Thank you! - ${firmName} (${firmPhones})`,
+    ];
+    const formattedMessage = lines.join("\n");
+    const waDigits = normalizeWhatsappDigits(resolvedPhone);
+    const waMeUrl = waDigits
+      ? `https://wa.me/${waDigits}?text=${encodeURIComponent(formattedMessage)}`
+      : `https://wa.me/?text=${encodeURIComponent(formattedMessage)}`;
+    const fileName =
+      input.fileName?.trim() ||
+      `Slip_${String(slipNo).replace(/[^A-Za-z0-9_-]/g, "_")}.pdf`;
+
+    if (status.cloudApiConfigured && waDigits) {
+      const phoneNumberId = process.env.WHATSAPP_CLOUD_PHONE_NUMBER_ID!.trim();
+      const accessToken = process.env.WHATSAPP_CLOUD_ACCESS_TOKEN!.trim();
+      let mediaId: string | undefined;
+
+      if (input.pdfBase64) {
+        const pdfBuf = Buffer.from(input.pdfBase64, "base64");
+        const form = new FormData();
+        form.append("messaging_product", "whatsapp");
+        form.append("type", "application/pdf");
+        form.append(
+          "file",
+          new Blob([pdfBuf], { type: "application/pdf" }),
+          fileName
+        );
+        const mediaRes = await fetch(
+          `https://graph.facebook.com/v21.0/${phoneNumberId}/media`,
+          {
+            method: "POST",
+            headers: { Authorization: `Bearer ${accessToken}` },
+            body: form,
+          }
+        );
+        if (mediaRes.ok) {
+          const mediaJson = (await mediaRes.json()) as { id?: string };
+          mediaId = mediaJson.id;
+        }
+      }
+
+      const payload = mediaId
+        ? {
+            messaging_product: "whatsapp",
+            to: waDigits,
+            type: "document",
+            document: {
+              id: mediaId,
+              filename: fileName,
+              caption: formattedMessage.slice(0, 1020),
+            },
+          }
+        : {
+            messaging_product: "whatsapp",
+            to: waDigits,
+            type: "text",
+            text: { body: formattedMessage },
+          };
+
+      const msgRes = await fetch(
+        `https://graph.facebook.com/v21.0/${phoneNumberId}/messages`,
+        {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${accessToken}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify(payload),
+        }
+      );
+
+      if (!msgRes.ok) {
+        const errBody = await msgRes.text();
+        throw new BadRequestException(
+          `WhatsApp Cloud API delivery failed (${msgRes.status}): ${errBody.slice(0, 200)}`
+        );
+      }
+
+      const msgJson = (await msgRes.json()) as {
+        messages?: Array<{ id?: string }>;
+      };
+
+      await this.prisma.runInTenantTransaction(organizationId, (tx) =>
+        tx.auditLog.create({
+          data: {
+            organizationId,
+            actorId: userId,
+            action: "crusher.dispatch.whatsapp_sent",
+            resource: "sales_dispatches",
+            resourceId: dispatch.id,
+            metadata: {
+              mode: "CLOUD_API",
+              phone: waDigits,
+              hasPdf: Boolean(mediaId),
+              totalOutstandingRs: totalOutstanding.toFixed(2),
+            },
+          },
+        })
+      );
+
+      return {
+        sent: true,
+        mode: "CLOUD_API" as const,
+        messageId: msgJson.messages?.[0]?.id ?? null,
+        phone: resolvedPhone,
+        waDigits,
+        missingPhone: false,
+        slipNumber: String(slipNo),
+        customerName: dispatch.customer.name,
+        totalOutstandingRs: totalOutstanding.toFixed(2),
+        formattedMessage,
+        waMeUrl,
+      };
+    }
+
+    if (status.webhookConfigured && waDigits) {
+      const webhookUrl = process.env.WHATSAPP_WEBHOOK_URL!.trim();
+      const webhookToken = process.env.WHATSAPP_WEBHOOK_TOKEN?.trim();
+      const whRes = await fetch(webhookUrl, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...(webhookToken ? { Authorization: `Bearer ${webhookToken}` } : {}),
+        },
+        body: JSON.stringify({
+          phone: waDigits,
+          rawPhone: resolvedPhone,
+          customerName: dispatch.customer.name,
+          slipNumber: String(slipNo),
+          totalOutstandingRs: totalOutstanding.toFixed(2),
+          fileName,
+          pdfBase64: input.pdfBase64 || null,
+          caption: formattedMessage,
+        }),
+      });
+      if (!whRes.ok) {
+        const errBody = await whRes.text();
+        throw new BadRequestException(
+          `WhatsApp webhook failed (${whRes.status}): ${errBody.slice(0, 200)}`
+        );
+      }
+
+      await this.prisma.runInTenantTransaction(organizationId, (tx) =>
+        tx.auditLog.create({
+          data: {
+            organizationId,
+            actorId: userId,
+            action: "crusher.dispatch.whatsapp_sent",
+            resource: "sales_dispatches",
+            resourceId: dispatch.id,
+            metadata: {
+              mode: "WEBHOOK",
+              phone: waDigits,
+              totalOutstandingRs: totalOutstanding.toFixed(2),
+            },
+          },
+        })
+      );
+
+      return {
+        sent: true,
+        mode: "WEBHOOK" as const,
+        messageId: null,
+        phone: resolvedPhone,
+        waDigits,
+        missingPhone: false,
+        slipNumber: String(slipNo),
+        customerName: dispatch.customer.name,
+        totalOutstandingRs: totalOutstanding.toFixed(2),
+        formattedMessage,
+        waMeUrl,
+      };
+    }
+
+    return {
+      sent: false,
+      mode: "WA_ME_FALLBACK" as const,
+      messageId: null,
+      phone: resolvedPhone,
+      waDigits,
+      missingPhone: !waDigits,
+      slipNumber: String(slipNo),
+      customerName: dispatch.customer.name,
+      totalOutstandingRs: totalOutstanding.toFixed(2),
+      formattedMessage,
+      waMeUrl,
+    };
   }
 }

@@ -1,14 +1,21 @@
 "use client";
 
-import React, { useEffect, useRef } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { Download, MessageCircle, Share2 } from "lucide-react";
 import { apiFetch } from "@/lib/api";
+import {
+  blobToBase64,
+  buildDispatchSlipPdfBlob,
+  triggerPdfDownload,
+} from "@/lib/pdfExport";
 import {
   CrusherSlipPrintShell,
   useSlipPaperFormat,
 } from "./CrusherSlipPrintShell";
 
 export interface DispatchSlipData {
+  id?: string;
   serialNo?: string | null;
   dispatchNumber: string;
   challanNumber: string;
@@ -22,7 +29,8 @@ export interface DispatchSlipData {
   royaltyCharges?: string | number;
   driverName?: string | null;
   dispatchOperatorName?: string | null;
-  customer: { name: string };
+  customerTotalBalanceRs?: string;
+  customer: { id?: string; name: string; phone?: string | null };
   paymentSummary?: {
     paymentNumber?: string;
     paymentMethod?: string;
@@ -38,6 +46,139 @@ export interface DispatchSlipData {
     totalLineAmount: string;
     material: { name: string; code: string };
   }>;
+}
+
+export interface WhatsappDispatchResult {
+  sent: boolean;
+  mode: "CLOUD_API" | "WEBHOOK" | "WA_ME_FALLBACK";
+  messageId?: string | null;
+  phone: string;
+  waDigits?: string;
+  missingPhone?: boolean;
+  slipNumber: string;
+  customerName: string;
+  totalOutstandingRs: string;
+  formattedMessage: string;
+  waMeUrl: string;
+  fileName: string;
+}
+
+export function buildPdfFromDispatchSlip(
+  slip: DispatchSlipData,
+  firm: { firmName: string; address: string; contactPhones: string },
+  overridePhone?: string,
+  overrideTotalBalanceRs?: number
+): { blob: Blob; fileName: string } {
+  const slipNo = String(slip.serialNo || slip.dispatchNumber);
+  const safeName = slip.customer.name.replace(/[^A-Za-z0-9_-]+/g, "_").slice(0, 28);
+  const fileName = `Slip_${slipNo.replace(/[^A-Za-z0-9_-]/g, "_")}_${safeName || "Customer"}.pdf`;
+
+  const itemsGross = slip.items.reduce((s, i) => s + Number(i.totalLineAmount || 0), 0);
+  const extraCharges = Number(slip.transportCharges ?? 0) + Number(slip.royaltyCharges ?? 0);
+  const totalAmt = itemsGross + extraCharges;
+  const paidAmt = slip.paymentSummary ? Number(slip.paymentSummary.amountReceived ?? 0) : 0;
+  const thisSlipDue = slip.paymentSummary
+    ? Number(slip.paymentSummary.balanceRemaining ?? Math.max(0, totalAmt - paidAmt))
+    : Math.max(0, totalAmt - paidAmt);
+
+  const resolvedTotalBal =
+    overrideTotalBalanceRs !== undefined
+      ? overrideTotalBalanceRs
+      : slip.customerTotalBalanceRs !== undefined
+      ? Number(slip.customerTotalBalanceRs)
+      : thisSlipDue;
+
+  const blob = buildDispatchSlipPdfBlob({
+    firmName: firm.firmName,
+    firmAddress: firm.address,
+    firmPhones: firm.contactPhones,
+    slipNumber: slipNo,
+    dispatchNumber: slip.dispatchNumber,
+    challanNumber: slip.supplyChallanNo || slip.challanNumber,
+    transitDocNo: slip.transitDocNo,
+    dispatchDate: slip.dispatchDate,
+    dispatchTime: slip.dispatchTime,
+    fromLocation: slip.fromLocation,
+    vehicleNumber: slip.vehicleNumber,
+    driverName: slip.driverName,
+    dispatchOperatorName: slip.dispatchOperatorName,
+    customerName: slip.customer.name,
+    customerPhone: overridePhone ?? slip.customer.phone ?? null,
+    paymentMode: slip.paymentSummary?.paymentMethod || (paidAmt > 0 ? "PAID" : "CREDIT"),
+    paidAmountRs: paidAmt,
+    thisSlipDueRs: thisSlipDue,
+    totalCustomerBalanceDueRs: resolvedTotalBal,
+    transportChargesRs: Number(slip.transportCharges ?? 0),
+    royaltyChargesRs: Number(slip.royaltyCharges ?? 0),
+    items: slip.items.map((i) => ({
+      materialName: i.material.name,
+      qty: Number(i.dispatchedQty),
+      unitCode: i.unitCode,
+      rate: Number(i.approvedRate),
+      taxPercent: Number(i.taxPercent ?? 0),
+      taxAmount: Number(i.taxAmount ?? 0),
+      totalLineAmount: Number(i.totalLineAmount),
+    })),
+  });
+
+  return { blob, fileName };
+}
+
+export async function executeSlipWhatsappSend(
+  slip: DispatchSlipData,
+  firm: { firmName: string; address: string; contactPhones: string },
+  phone?: string,
+  options?: { openWindow?: boolean; downloadPdfInFallback?: boolean; totalBalanceOverrideRs?: number }
+): Promise<WhatsappDispatchResult & { pdfBlob: Blob }> {
+  const cleanPhone = (phone ?? slip.customer.phone ?? "").trim();
+  const initialPdf = buildPdfFromDispatchSlip(
+    slip,
+    firm,
+    cleanPhone || undefined,
+    options?.totalBalanceOverrideRs
+  );
+  const pdfBase64 = await blobToBase64(initialPdf.blob);
+
+  if (!slip.id) {
+    throw new Error("Dispatch slip ID is missing — cannot prepare WhatsApp reminder.");
+  }
+
+  const res = await apiFetch<Omit<WhatsappDispatchResult, "fileName">>(
+    `/api/v1/crusher/sales/dispatches/${slip.id}/whatsapp`,
+    {
+      method: "POST",
+      body: JSON.stringify({
+        ...(cleanPhone ? { phone: cleanPhone } : {}),
+        pdfBase64,
+        fileName: initialPdf.fileName,
+      }),
+    }
+  );
+
+  // Re-generate final PDF using exact authoritative totalOutstandingRs returned from ledger
+  const finalPdf = buildPdfFromDispatchSlip(
+    slip,
+    firm,
+    res.phone || cleanPhone || undefined,
+    Number(res.totalOutstandingRs)
+  );
+
+  const result: WhatsappDispatchResult & { pdfBlob: Blob } = {
+    ...res,
+    fileName: initialPdf.fileName,
+    pdfBlob: finalPdf.blob,
+  };
+
+  if (result.mode === "WA_ME_FALLBACK") {
+    if (options?.downloadPdfInFallback !== false) {
+      triggerPdfDownload(finalPdf.blob, result.fileName);
+    }
+    if (options?.openWindow !== false && !result.missingPhone && typeof window !== "undefined") {
+      window.open(result.waMeUrl, "_blank", "noopener,noreferrer");
+    }
+  }
+
+  return result;
 }
 
 function formatReceiptDate(dateStr: string, timeStr?: string | null): string {
@@ -60,6 +201,7 @@ export function CrusherDispatchSlipModal({
   firmAddress,
   firmPhones,
   autoPrint = false,
+  initialWhatsapp = null,
   onClose,
 }: {
   slip: DispatchSlipData;
@@ -67,9 +209,32 @@ export function CrusherDispatchSlipModal({
   firmAddress?: string;
   firmPhones?: string;
   autoPrint?: boolean;
+  initialWhatsapp?: (WhatsappDispatchResult & { pdfBlob?: Blob; error?: string }) | null;
   onClose: () => void;
 }) {
   const [format, setFormat] = useSlipPaperFormat();
+  const [waPhone, setWaPhone] = useState(slip.customer.phone ?? "");
+  const [waSending, setWaSending] = useState(false);
+  const [waError, setWaError] = useState<string | null>(initialWhatsapp?.error ?? null);
+  const [waState, setWaState] = useState<(WhatsappDispatchResult & { pdfBlob?: Blob }) | null>(
+    initialWhatsapp
+  );
+  const [canShareFiles, setCanShareFiles] = useState(false);
+
+  useEffect(() => {
+    setWaPhone(slip.customer.phone ?? "");
+  }, [slip.customer.phone]);
+
+  useEffect(() => {
+    if (typeof navigator !== "undefined" && typeof navigator.canShare === "function") {
+      try {
+        const testFile = new File(["test"], "test.pdf", { type: "application/pdf" });
+        setCanShareFiles(navigator.canShare({ files: [testFile] }));
+      } catch {
+        setCanShareFiles(false);
+      }
+    }
+  }, []);
 
   const firmQ = useQuery({
     queryKey: ["crusher-firm-header"],
@@ -125,6 +290,83 @@ export function CrusherDispatchSlipModal({
     slip.paymentSummary?.paymentMethod ||
     (paidAmt !== null && paidAmt <= 0 ? "CREDIT" : "—");
 
+  const handleSendWhatsapp = async () => {
+    setWaError(null);
+    setWaSending(true);
+    try {
+      const res = await executeSlipWhatsappSend(
+        slip,
+        {
+          firmName: resolvedName,
+          address: resolvedAddr,
+          contactPhones: resolvedPhones,
+        },
+        waPhone.trim() || undefined,
+        {
+          openWindow: true,
+          downloadPdfInFallback: true,
+          totalBalanceOverrideRs:
+            slip.customerTotalBalanceRs !== undefined
+              ? Number(slip.customerTotalBalanceRs)
+              : undefined,
+        }
+      );
+      setWaState(res);
+      if (res.phone) setWaPhone(res.phone);
+    } catch (err) {
+      setWaError(
+        err instanceof Error ? err.message : "Failed to send WhatsApp reminder"
+      );
+    } finally {
+      setWaSending(false);
+    }
+  };
+
+  const handleDownloadSlipPdf = () => {
+    const built = buildPdfFromDispatchSlip(
+      slip,
+      {
+        firmName: resolvedName,
+        address: resolvedAddr,
+        contactPhones: resolvedPhones,
+      },
+      waPhone.trim() || undefined,
+      waState?.totalOutstandingRs !== undefined
+        ? Number(waState.totalOutstandingRs)
+        : undefined
+    );
+    triggerPdfDownload(built.blob, built.fileName);
+  };
+
+  const handleNativeSharePdf = async () => {
+    try {
+      const built = buildPdfFromDispatchSlip(
+        slip,
+        {
+          firmName: resolvedName,
+          address: resolvedAddr,
+          contactPhones: resolvedPhones,
+        },
+        waPhone.trim() || undefined,
+        waState?.totalOutstandingRs !== undefined
+          ? Number(waState.totalOutstandingRs)
+          : undefined
+      );
+      const file = new File([built.blob], built.fileName, {
+        type: "application/pdf",
+      });
+      await navigator.share({
+        title: `Sales Slip #${slip.serialNo || slip.dispatchNumber}`,
+        text:
+          waState?.formattedMessage ||
+          `${resolvedName} - Sales Slip #${slip.serialNo || slip.dispatchNumber} (${slip.customer.name})`,
+        files: [file],
+      });
+    } catch {
+      // User dismissed share sheet
+    }
+  };
+
   return (
     <CrusherSlipPrintShell
       title="Printable Sales / Dispatch Receipt"
@@ -132,6 +374,82 @@ export function CrusherDispatchSlipModal({
       onFormatChange={setFormat}
       onClose={onClose}
     >
+      {/* WhatsApp PDF + Balance Reminder Bar (hidden on print) */}
+      <div className="print:hidden rounded-xl border border-emerald-200 bg-emerald-50/80 p-3 space-y-2 text-xs">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5 font-bold text-emerald-900">
+            <MessageCircle className="h-4 w-4 text-emerald-600" />
+            WhatsApp Slip PDF &amp; Balance Reminder
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={handleDownloadSlipPdf}
+              className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
+            >
+              <Download className="h-3 w-3" />
+              Slip PDF
+            </button>
+            {canShareFiles && (
+              <button
+                type="button"
+                onClick={handleNativeSharePdf}
+                className="inline-flex items-center gap-1 rounded-lg border border-emerald-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-100"
+              >
+                <Share2 className="h-3 w-3" />
+                Share PDF
+              </button>
+            )}
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <input
+            type="tel"
+            value={waPhone}
+            onChange={(e) => setWaPhone(e.target.value)}
+            placeholder="Customer WhatsApp (10 digits)"
+            className="min-w-[160px] flex-1 rounded-lg border border-emerald-300 bg-white px-2.5 py-1.5 text-xs focus:border-emerald-600 focus:outline-none"
+          />
+          {slip.id && (
+            <button
+              type="button"
+              disabled={waSending}
+              onClick={handleSendWhatsapp}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white shadow-xs hover:bg-emerald-700 disabled:opacity-50"
+            >
+              <MessageCircle className="h-3.5 w-3.5" />
+              {waSending ? "Sending..." : "Send WhatsApp"}
+            </button>
+          )}
+        </div>
+
+        {waError && (
+          <p className="text-[11px] font-medium text-rose-700">{waError}</p>
+        )}
+
+        {waState && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-white/90 px-2.5 py-1.5 border border-emerald-200 text-[11px] text-emerald-900">
+            <span>
+              {waState.sent
+                ? `Sent automatically via ${waState.mode === "CLOUD_API" ? "WhatsApp Cloud API" : "Webhook"} to ${waState.phone} · Pending Balance: ₹${Number(waState.totalOutstandingRs).toLocaleString("en-IN")}`
+                : waState.missingPhone
+                ? `PDF downloaded · Enter WhatsApp number above and click Send WhatsApp (Pending Balance: ₹${Number(waState.totalOutstandingRs).toLocaleString("en-IN")})`
+                : `Slip PDF downloaded (${waState.fileName}) · Pending Balance: ₹${Number(waState.totalOutstandingRs).toLocaleString("en-IN")}`}
+            </span>
+            {!waState.sent && !waState.missingPhone && (
+              <a
+                href={waState.waMeUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="font-bold text-emerald-700 underline hover:text-emerald-900"
+              >
+                Open WhatsApp Chat →
+              </a>
+            )}
+          </div>
+        )}
+      </div>
       {format === "80mm" ? (
         <div className="crusher-slip-sheet-80mm w-[72mm] rounded border border-slate-200 bg-white px-3.5 py-4 font-sans text-[12px] leading-snug text-neutral-900 shadow-inner">
           {/* Firm Header */}

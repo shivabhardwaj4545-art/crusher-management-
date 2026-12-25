@@ -713,4 +713,77 @@ describe("Crusher Phase 5: Customer Orders, Rate Approvals, Dispatch & Billing",
       })
     );
   });
+
+  it("sendDispatchWhatsappReminder computes overall customer balance and prepares wa.me reminder when Cloud API is unset", async () => {
+    delete process.env.WHATSAPP_CLOUD_PHONE_NUMBER_ID;
+    delete process.env.WHATSAPP_CLOUD_ACCESS_TOKEN;
+    delete process.env.WHATSAPP_WEBHOOK_URL;
+
+    const partyUpdate = vi.fn().mockResolvedValue({ id: "cust-1", phone: "9876543210" });
+    const prisma = {
+      runInTenantTransaction: vi.fn(async (_orgId, fn) =>
+        fn({
+          salesDispatch: {
+            findFirst: vi.fn().mockResolvedValue({
+              id: "dsp-1",
+              serialNo: "320",
+              dispatchNumber: "DSP-320",
+              dispatchDate: new Date("2026-12-25"),
+              dispatchTime: "10:15",
+              vehicleNumber: "AR01A1234",
+              transportCharges: new Prisma.Decimal("0"),
+              royaltyCharges: new Prisma.Decimal("0"),
+              customer: { id: "cust-1", name: "Robin", phone: null, code: "CUST-1" },
+              crusherPlant: { name: "Jadumoni Crusher", address: "Dipa" },
+              items: [
+                {
+                  dispatchedQty: new Prisma.Decimal("20"),
+                  unitCode: "MT",
+                  approvedRate: new Prisma.Decimal("800"),
+                  totalLineAmount: new Prisma.Decimal("16000"),
+                  material: { name: "20mm Aggregate", code: "MAT-20" },
+                },
+              ],
+            }),
+          },
+          businessParty: {
+            update: partyUpdate,
+            findFirst: vi.fn().mockResolvedValue({ openingBalance: new Prisma.Decimal("10000") }),
+          },
+          invoice: {
+            findMany: vi.fn().mockResolvedValue([{ totalAmount: new Prisma.Decimal("16000") }]),
+          },
+          customerPayment: {
+            findMany: vi.fn().mockResolvedValue([{ amountReceived: new Prisma.Decimal("5000") }]),
+          },
+          salesReturn: { findMany: vi.fn().mockResolvedValue([]) },
+          invoiceDispatchAllocation: {
+            findMany: vi.fn().mockResolvedValue([
+              {
+                invoice: {
+                  totalAmount: new Prisma.Decimal("16000"),
+                  paidAmount: new Prisma.Decimal("5000"),
+                },
+              },
+            ]),
+          },
+        })
+      ),
+    } as never;
+
+    const svc = new SalesService(prisma, { postMovementInTx: vi.fn() } as never, {} as never);
+    const res = await svc.sendDispatchWhatsappReminder("org-1", "u-1", "dsp-1", {
+      phone: "9876543210",
+    });
+
+    expect(partyUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { id: "cust-1" }, data: expect.objectContaining({ phone: "9876543210" }) })
+    );
+    expect(res.mode).toBe("WA_ME_FALLBACK");
+    expect(res.waDigits).toBe("919876543210");
+    expect(res.totalOutstandingRs).toBe("21000.00");
+    expect(res.formattedMessage).toContain("TOTAL PENDING BALANCE REMINDER");
+    expect(res.formattedMessage).toContain("21,000.00");
+    expect(res.waMeUrl).toContain("https://wa.me/919876543210?text=");
+  });
 });

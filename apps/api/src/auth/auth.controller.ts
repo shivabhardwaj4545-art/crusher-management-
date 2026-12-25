@@ -5,6 +5,7 @@ import {
   Get,
   Header,
   Param,
+  Patch,
   Post,
   Req,
   Res,
@@ -19,7 +20,7 @@ import { PermissionsGuard } from "../rbac/permissions.guard";
 import { AuthenticatedUser, AuthGuard } from "./auth.guard";
 import { AuthService } from "./auth.service";
 import { CsrfGuard } from "./csrf.guard";
-import { LoginDto, MfaVerifyDto } from "./dto/auth.dto";
+import { LoginDto, MfaVerifyDto, UpdateCredentialsDto } from "./dto/auth.dto";
 
 @Controller("api/v1/auth")
 export class AuthController {
@@ -135,6 +136,23 @@ export class AuthController {
     @Body() dto: MfaVerifyDto
   ) {
     return this.authService.enableMfa(req.user, dto.code);
+  }
+
+  @Patch("credentials")
+  @UseGuards(AuthGuard, CsrfGuard)
+  @Header("Cache-Control", "private, no-store")
+  async updateCredentials(
+    @Req() req: Request & { user: AuthenticatedUser; requestId?: string },
+    @Body() dto: UpdateCredentialsDto,
+    @Res({ passthrough: true }) res: Response
+  ) {
+    const result = await this.authService.updateOwnCredentials(req.user, dto, {
+      ipAddress: req.ip,
+      userAgent: req.headers["user-agent"],
+      requestId: req.requestId,
+    });
+    this.setAuthCookies(res, result.accessToken, result.refreshToken);
+    return { updated: true, user: result.user };
   }
 
   private setAuthCookies(

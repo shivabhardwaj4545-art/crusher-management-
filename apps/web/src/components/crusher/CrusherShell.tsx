@@ -463,8 +463,25 @@ export function CrusherShell({
       .catch(() => {
         if (mounted) router.replace("/login");
       });
+
+    const onProfileUpdated = (evt: Event) => {
+      const detail = (evt as CustomEvent<{ email?: string; fullName?: string }>).detail;
+      if (!detail || !mounted) return;
+      setUser((prev) =>
+        prev
+          ? {
+              ...prev,
+              email: detail.email ?? prev.email,
+              fullName: detail.fullName ?? prev.fullName,
+            }
+          : prev
+      );
+    };
+    window.addEventListener("aikodx:profile-updated", onProfileUpdated);
+
     return () => {
       mounted = false;
+      window.removeEventListener("aikodx:profile-updated", onProfileUpdated);
     };
   }, [router]);
 
