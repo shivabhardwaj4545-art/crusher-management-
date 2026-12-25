@@ -18,6 +18,7 @@ import {
   RefreshCw,
   Settings,
   Truck,
+  Upload,
   Users,
   Wallet,
 } from "lucide-react";
@@ -678,6 +679,36 @@ function DashboardInner({ user }: { user: CrusherMeUser }) {
             </span>
           </Link>
         </div>
+
+        {hasCrusherPermission(user.permissions, "crusher", "manage") && (
+          <Link
+            href="/crusher/past-records"
+            className="group flex flex-wrap items-center justify-between gap-3 rounded-2xl border-2 border-[#09435B]/35 bg-gradient-to-r from-[#F0F7FA] via-white to-[#FFF7EE] p-4 shadow-xs transition hover:border-[#F58E26] hover:shadow-md"
+          >
+            <div className="flex items-center gap-3.5">
+              <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#09435B] text-[#F58E26] shadow-xs">
+                <Upload className="h-5 w-5" />
+              </div>
+              <div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-base font-extrabold text-[#09435B]">
+                    Upload Past Records &amp; Opening Balances
+                  </span>
+                  <span className="rounded-full bg-[#F58E26]/15 px-2.5 py-0.5 text-[11px] font-bold text-[#B8590B]">
+                    Excel / CSV / Quick Entry
+                  </span>
+                </div>
+                <p className="mt-0.5 text-xs text-slate-600">
+                  Bulk upload Customer Credit Balances, Old Cash/UPI Receipts, Past Sales Bills, Supplier Dues &amp; Purchases
+                </p>
+              </div>
+            </div>
+            <span className="inline-flex items-center gap-1.5 rounded-xl bg-[#09435B] px-4 py-2 text-xs font-extrabold text-white transition group-hover:bg-[#F58E26]">
+              Upload Past Records
+              <ArrowRight className="h-3.5 w-3.5 transition group-hover:translate-x-0.5" />
+            </span>
+          </Link>
+        )}
 
         <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-6">
           {[

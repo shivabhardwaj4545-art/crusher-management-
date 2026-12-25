@@ -3,6 +3,11 @@ import { Prisma } from "@prisma/client";
 import { describe, expect, it, vi } from "vitest";
 import { OutboxService } from "../outbox/outbox.service";
 import { CrusherFinanceService } from "./crusher-finance.service";
+import {
+  parseMoney,
+  parsePastDate,
+  validateAndNormalizePastImport,
+} from "./past-records-import.helper";
 
 describe("Crusher Phase 6: Customer Payments, Ageing Ledger, Overheads & Costing", () => {
   it("collectCustomerPayment splits payment across multiple invoices, tracks unallocated advance, and blocks over-allocation", async () => {
@@ -424,5 +429,46 @@ describe("Crusher Phase 6: Customer Payments, Ageing Ledger, Overheads & Costing
     expect(res.formattedMessage).toContain("PAYMENT BALANCE REMINDER");
     expect(res.formattedMessage).toContain("17,000.00");
     expect(res.waMeUrl).toContain("https://wa.me/919876543210?text=");
+  });
+
+  it("validateAndNormalizePastImport parses CSV & Excel TSV paste for customer balances, receipts, and past sales", () => {
+    const custCsv = [
+      "Customer Name,Phone,GSTIN,Default GST %,Opening Balance (Rs),Address",
+      '"Raja Builders, Inc",9876543210,18AABCR1234F1Z5,5,"Rs. 12,500.50",Dipa',
+      "Bad GST Party,9876500000,,40,500,Local",
+    ].join("\n");
+
+    const custRes = validateAndNormalizePastImport("CUSTOMER_BALANCES", custCsv);
+    expect(custRes.rows).toHaveLength(2);
+    expect(custRes.rows[0].ok).toBe(true);
+    if (custRes.rows[0].data?.kind === "CUSTOMER_BALANCES") {
+      expect(custRes.rows[0].data.name).toBe("Raja Builders, Inc");
+      expect(custRes.rows[0].data.openingBalance.toFixed(2)).toBe("12500.50");
+      expect(custRes.rows[0].data.defaultTaxPercent?.toFixed(0)).toBe("5");
+    }
+    expect(custRes.rows[1].ok).toBe(false);
+    expect(custRes.rows[1].error).toContain("between 0 and 28");
+
+    const salesTsv = [
+      "Date\tCustomer Name\tMaterial\tQuantity\tUnit\tRate\tGST %\tPaid Amount\tPayment Mode",
+      "15/11/2026\tAnil Boro\t20mm Aggregate\t10\tMT\t1000\t5\t4000\tUPI",
+      "15/11/2026\tOverpaid\tDust\t1\tMT\t100\t0\t500\tCASH",
+    ].join("\n");
+
+    const salesRes = validateAndNormalizePastImport("PAST_SALES", salesTsv);
+    expect(salesRes.rows[0].ok).toBe(true);
+    if (salesRes.rows[0].data?.kind === "PAST_SALES") {
+      expect(salesRes.rows[0].data.dateStr).toBe("2026-11-15");
+      expect(salesRes.rows[0].data.subtotal.toFixed(2)).toBe("10000.00");
+      expect(salesRes.rows[0].data.taxAmount.toFixed(2)).toBe("500.00");
+      expect(salesRes.rows[0].data.totalAmount.toFixed(2)).toBe("10500.00");
+      expect(salesRes.rows[0].data.paidAmount.toFixed(2)).toBe("4000.00");
+      expect(salesRes.rows[0].data.paymentMethod).toBe("UPI");
+    }
+    expect(salesRes.rows[1].ok).toBe(false);
+    expect(salesRes.rows[1].error).toContain("Paid Amount");
+
+    expect(parsePastDate("23-12-2026").toISOString().slice(0, 10)).toBe("2026-12-23");
+    expect(parseMoney("₹1,25,000").toFixed(2)).toBe("125000.00");
   });
 });

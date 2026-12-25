@@ -35,6 +35,7 @@ import {
   SlidersHorizontal,
   TrendingUp,
   Truck,
+  Upload,
   Users,
   Wallet,
   Wrench,
@@ -300,6 +301,12 @@ const CRUSHER_NAV_GROUPS: CrusherNavGroup[] = [
         href: "/crusher/access",
         icon: KeyRound,
         requiredPerm: { resource: "users", action: "manage" },
+      },
+      {
+        label: "Past Records & Import",
+        href: "/crusher/past-records",
+        icon: Upload,
+        requiredPerm: { resource: "crusher", action: "manage" },
       },
       {
         label: "Plant Config & Roles",

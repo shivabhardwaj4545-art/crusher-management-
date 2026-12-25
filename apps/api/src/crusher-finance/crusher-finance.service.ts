@@ -12,6 +12,13 @@ import {
   deliverWhatsappDocumentOrText,
   formatInrPlain,
 } from "../common/whatsapp.util";
+import {
+  type OpeningBalanceMode,
+  type PastImportType,
+  resolveOrCreatePartyInTx,
+  resolveOrCreateTaxConfigInTx,
+  validateAndNormalizePastImport,
+} from "./past-records-import.helper";
 
 function dec(value: string | number | Prisma.Decimal | undefined | null): Prisma.Decimal {
   if (value === undefined || value === null || value === "") return new Prisma.Decimal(0);
@@ -1699,5 +1706,621 @@ export class CrusherFinanceService {
       totalInvoicedRs: totalInvoiced.toFixed(2),
       totalPaidRs: totalPaid.toFixed(2),
     };
+  }
+
+  async listPastRecordsImportHistory(organizationId: string) {
+    return this.prisma.runInTenantTransaction(organizationId, async (tx) => {
+      const [
+        logs,
+        customerCount,
+        customersWithOpening,
+        supplierCount,
+        invoiceCount,
+        customerPaymentCount,
+        purchaseInvoiceCount,
+      ] = await Promise.all([
+        tx.auditLog.findMany({
+          where: { organizationId, action: "crusher.past_records.imported" },
+          orderBy: { createdAt: "desc" },
+          take: 25,
+        }),
+        tx.businessParty.count({
+          where: { organizationId, isCustomer: true, isActive: true },
+        }),
+        tx.businessParty.count({
+          where: {
+            organizationId,
+            isCustomer: true,
+            isActive: true,
+            openingBalance: { not: 0 },
+          },
+        }),
+        tx.businessParty.count({
+          where: { organizationId, isSupplier: true, isActive: true },
+        }),
+        tx.invoice.count({ where: { organizationId, status: { not: "CANCELLED" } } }),
+        tx.customerPayment.count({ where: { organizationId, status: "POSTED" } }),
+        tx.purchaseInvoice.count({ where: { organizationId, status: { not: "CANCELLED" } } }),
+      ]);
+
+      const actorIds = Array.from(
+        new Set(logs.map((l) => l.actorId).filter((id): id is string => Boolean(id)))
+      );
+      const actors =
+        actorIds.length > 0
+          ? await tx.user.findMany({
+              where: { id: { in: actorIds } },
+              select: { id: true, fullName: true, email: true },
+            })
+          : [];
+      const actorMap = new Map(actors.map((a) => [a.id, a]));
+
+      return {
+        summary: {
+          customerCount,
+          customersWithOpening,
+          supplierCount,
+          invoiceCount,
+          customerPaymentCount,
+          purchaseInvoiceCount,
+        },
+        history: logs.map((l) => {
+          const meta = (l.metadata as Record<string, unknown> | null) ?? {};
+          const actor = l.actorId ? actorMap.get(l.actorId) : null;
+          return {
+            id: l.id,
+            createdAt: l.createdAt.toISOString(),
+            actorName: actor?.fullName || actor?.email || "Admin",
+            importType: String(meta.importType ?? ""),
+            fileName: meta.fileName ? String(meta.fileName) : null,
+            openingBalanceMode: meta.openingBalanceMode
+              ? String(meta.openingBalanceMode)
+              : null,
+            createdCount: Number(meta.createdCount ?? 0),
+            updatedCount: Number(meta.updatedCount ?? 0),
+            skippedCount: Number(meta.skippedCount ?? 0),
+            errorCount: Number(meta.errorCount ?? 0),
+          };
+        }),
+      };
+    });
+  }
+
+  async previewPastRecordsImport(
+    organizationId: string,
+    input: {
+      importType: PastImportType;
+      rawText: string;
+      openingBalanceMode?: OpeningBalanceMode;
+    }
+  ) {
+    return this.executePastRecordsBatch(
+      organizationId,
+      null,
+      {
+        importType: input.importType,
+        rawText: input.rawText,
+        openingBalanceMode: input.openingBalanceMode ?? "SET",
+      },
+      true
+    );
+  }
+
+  async commitPastRecordsImport(
+    organizationId: string,
+    userId: string,
+    input: {
+      importType: PastImportType;
+      rawText: string;
+      openingBalanceMode?: OpeningBalanceMode;
+      fileName?: string;
+    }
+  ) {
+    return this.executePastRecordsBatch(
+      organizationId,
+      userId,
+      {
+        importType: input.importType,
+        rawText: input.rawText,
+        openingBalanceMode: input.openingBalanceMode ?? "SET",
+        fileName: input.fileName,
+      },
+      false
+    );
+  }
+
+  private async executePastRecordsBatch(
+    organizationId: string,
+    userId: string | null,
+    input: {
+      importType: PastImportType;
+      rawText: string;
+      openingBalanceMode: OpeningBalanceMode;
+      fileName?: string;
+    },
+    dryRun: boolean
+  ) {
+    const parsed = validateAndNormalizePastImport(input.importType, input.rawText);
+
+    return this.prisma.runInTenantTransaction(organizationId, async (tx) => {
+      const existingParties = await tx.businessParty.findMany({
+        where: { organizationId },
+        select: {
+          id: true,
+          code: true,
+          name: true,
+          isCustomer: true,
+          isSupplier: true,
+          openingBalance: true,
+        },
+      });
+      const partyByCode = new Map(existingParties.map((p) => [p.code.toUpperCase(), p]));
+      const partyByName = new Map(existingParties.map((p) => [p.name.trim().toLowerCase(), p]));
+
+      const existingInvoiceNums = new Set(
+        (
+          await tx.invoice.findMany({
+            where: { organizationId },
+            select: { invoiceNumber: true },
+          })
+        ).map((i) => i.invoiceNumber.toUpperCase())
+      );
+
+      const existingPaymentNums = new Set(
+        (
+          await tx.customerPayment.findMany({
+            where: { organizationId },
+            select: { paymentNumber: true },
+          })
+        ).map((p) => p.paymentNumber.toUpperCase())
+      );
+
+      const existingPurchaseKeys = new Set(
+        (
+          await tx.purchaseInvoice.findMany({
+            where: { organizationId },
+            select: { supplierId: true, invoiceNumber: true },
+          })
+        ).map((p) => `${p.supplierId}:${p.invoiceNumber.toUpperCase()}`)
+      );
+
+      let createdCount = 0;
+      let updatedCount = 0;
+      let skippedCount = 0;
+      let errorCount = 0;
+      let partySeq = existingParties.length + 1;
+
+      const items: Array<{
+        rowNumber: number;
+        status: "CREATE" | "UPDATE" | "SKIP" | "ERROR";
+        summary: string;
+        message: string;
+      }> = [];
+
+      const findExistingParty = (code: string, name: string) =>
+        (code ? partyByCode.get(code.trim().toUpperCase()) : undefined) ??
+        partyByName.get(name.trim().toLowerCase());
+
+      for (const row of parsed.rows) {
+        if (!row.ok || !row.data) {
+          errorCount += 1;
+          items.push({
+            rowNumber: row.rowNumber,
+            status: "ERROR",
+            summary: row.summary,
+            message: row.error || "Invalid row",
+          });
+          continue;
+        }
+
+        const data = row.data;
+
+        if (data.kind === "CUSTOMER_BALANCES" || data.kind === "SUPPLIER_BALANCES") {
+          const isCust = data.kind === "CUSTOMER_BALANCES";
+          const existing = findExistingParty(data.code, data.name);
+
+          if (existing && input.openingBalanceMode === "SKIP_EXISTING") {
+            skippedCount += 1;
+            items.push({
+              rowNumber: data.rowNumber,
+              status: "SKIP",
+              summary: row.summary,
+              message: `Existing ${isCust ? "customer" : "supplier"} (${existing.code}) skipped`,
+            });
+            continue;
+          }
+
+          if (existing) {
+            const nextBal =
+              input.openingBalanceMode === "ADD"
+                ? new Prisma.Decimal(existing.openingBalance).plus(data.openingBalance)
+                : data.openingBalance;
+
+            if (!dryRun) {
+              const updatedParty = await tx.businessParty.update({
+                where: { id: existing.id },
+                data: {
+                  isCustomer: isCust ? true : existing.isCustomer,
+                  isSupplier: !isCust ? true : existing.isSupplier,
+                  isActive: true,
+                  openingBalance: nextBal,
+                  ...(data.phone ? { phone: data.phone } : {}),
+                  ...(data.gstin ? { gstin: data.gstin.toUpperCase() } : {}),
+                  ...(data.address ? { billingAddress: data.address } : {}),
+                  version: { increment: 1 },
+                },
+              });
+              if (data.kind === "CUSTOMER_BALANCES" && data.defaultTaxPercent !== null) {
+                await tx.configSetting.upsert({
+                  where: {
+                    organizationId_category_key: {
+                      organizationId,
+                      category: "CUSTOMER_GST",
+                      key: updatedParty.id,
+                    },
+                  },
+                  update: {
+                    value: { taxPercent: data.defaultTaxPercent.toFixed(0) },
+                    version: { increment: 1 },
+                  },
+                  create: {
+                    organizationId,
+                    category: "CUSTOMER_GST",
+                    key: updatedParty.id,
+                    value: { taxPercent: data.defaultTaxPercent.toFixed(0) },
+                  },
+                });
+              }
+            }
+
+            updatedCount += 1;
+            items.push({
+              rowNumber: data.rowNumber,
+              status: "UPDATE",
+              summary: row.summary,
+              message: `Update ${existing.code} opening balance → Rs.${nextBal.toFixed(2)}`,
+            });
+            continue;
+          }
+
+          if (!dryRun) {
+            const created = await resolveOrCreatePartyInTx(tx, organizationId, {
+              kind: isCust ? "CUSTOMER" : "SUPPLIER",
+              code: data.code,
+              name: data.name,
+              phone: data.phone,
+              gstin: data.gstin,
+              address: data.address,
+              seqHint: partySeq++,
+            });
+            const saved = await tx.businessParty.update({
+              where: { id: created.id },
+              data: { openingBalance: data.openingBalance },
+            });
+            partyByCode.set(saved.code.toUpperCase(), saved);
+            partyByName.set(saved.name.trim().toLowerCase(), saved);
+            if (data.kind === "CUSTOMER_BALANCES" && data.defaultTaxPercent !== null) {
+              await tx.configSetting.upsert({
+                where: {
+                  organizationId_category_key: {
+                    organizationId,
+                    category: "CUSTOMER_GST",
+                    key: saved.id,
+                  },
+                },
+                update: {
+                  value: { taxPercent: data.defaultTaxPercent.toFixed(0) },
+                  version: { increment: 1 },
+                },
+                create: {
+                  organizationId,
+                  category: "CUSTOMER_GST",
+                  key: saved.id,
+                  value: { taxPercent: data.defaultTaxPercent.toFixed(0) },
+                },
+              });
+            }
+          }
+
+          createdCount += 1;
+          items.push({
+            rowNumber: data.rowNumber,
+            status: "CREATE",
+            summary: row.summary,
+            message: `New ${isCust ? "customer" : "supplier"} with opening Rs.${data.openingBalance.toFixed(2)}`,
+          });
+          continue;
+        }
+
+        if (data.kind === "CUSTOMER_RECEIPTS") {
+          const payNo =
+            data.paymentNumber ||
+            `RCP-PAST-${data.dateStr.replace(/-/g, "")}-${String(data.rowNumber).padStart(3, "0")}`;
+          if (existingPaymentNums.has(payNo.toUpperCase())) {
+            skippedCount += 1;
+            items.push({
+              rowNumber: data.rowNumber,
+              status: "SKIP",
+              summary: row.summary,
+              message: `Receipt ${payNo} already exists`,
+            });
+            continue;
+          }
+          existingPaymentNums.add(payNo.toUpperCase());
+
+          if (!dryRun && userId) {
+            const customer = await resolveOrCreatePartyInTx(tx, organizationId, {
+              kind: "CUSTOMER",
+              code: data.customerCode,
+              name: data.customerName,
+              phone: data.phone,
+              seqHint: partySeq++,
+            });
+            partyByCode.set(customer.code.toUpperCase(), customer);
+            partyByName.set(customer.name.trim().toLowerCase(), customer);
+
+            await tx.customerPayment.create({
+              data: {
+                organizationId,
+                paymentNumber: payNo,
+                customerId: customer.id,
+                paymentDate: data.paymentDate,
+                amountReceived: data.amount,
+                unallocatedAdvance: data.amount,
+                paymentMethod: data.paymentMethod,
+                transactionRef: data.transactionRef || null,
+                remarks: data.remarks || "Imported past receipt",
+                status: "POSTED",
+                createdById: userId,
+              },
+            });
+          }
+
+          createdCount += 1;
+          items.push({
+            rowNumber: data.rowNumber,
+            status: "CREATE",
+            summary: row.summary,
+            message: `Import receipt ${payNo}`,
+          });
+          continue;
+        }
+
+        if (data.kind === "PAST_SALES") {
+          const invNo =
+            data.invoiceNumber ||
+            `PAST-SL-${data.dateStr.replace(/-/g, "")}-${String(data.rowNumber).padStart(3, "0")}`;
+          if (existingInvoiceNums.has(invNo.toUpperCase())) {
+            skippedCount += 1;
+            items.push({
+              rowNumber: data.rowNumber,
+              status: "SKIP",
+              summary: row.summary,
+              message: `Bill/Slip ${invNo} already exists`,
+            });
+            continue;
+          }
+          existingInvoiceNums.add(invNo.toUpperCase());
+
+          if (!dryRun && userId) {
+            const customer = await resolveOrCreatePartyInTx(tx, organizationId, {
+              kind: "CUSTOMER",
+              code: data.customerCode,
+              name: data.customerName,
+              phone: data.phone,
+              gstin: data.gstin,
+              seqHint: partySeq++,
+            });
+            partyByCode.set(customer.code.toUpperCase(), customer);
+            partyByName.set(customer.name.trim().toLowerCase(), customer);
+
+            const tax = await resolveOrCreateTaxConfigInTx(
+              tx,
+              organizationId,
+              data.taxPercent
+            );
+            const invStatus = data.paidAmount.eq(data.totalAmount)
+              ? "PAID"
+              : data.paidAmount.gt(0)
+              ? "PARTIAL"
+              : "ISSUED";
+
+            const inv = await tx.invoice.create({
+              data: {
+                organizationId,
+                taxConfigId: tax.id,
+                customerId: customer.id,
+                invoiceNumber: invNo,
+                invoiceType: data.taxPercent.gt(0) ? "TAX_INVOICE" : "BILL_OF_SUPPLY",
+                customerName: customer.businessName || customer.name,
+                billingAddress: customer.billingAddress,
+                customerGstin: customer.gstin,
+                subtotal: data.subtotal,
+                taxAmount: data.taxAmount,
+                totalAmount: data.totalAmount,
+                paidAmount: data.paidAmount,
+                vehicleNumbers: data.vehicleNumber || null,
+                status: invStatus,
+                issuedById: userId,
+                createdAt: data.invoiceDate,
+                items: {
+                  create: [
+                    {
+                      organizationId,
+                      description: data.itemDescription,
+                      quantity: data.quantity,
+                      unitCode: data.unitCode,
+                      unitRate: data.unitRate,
+                      taxableAmount: data.subtotal,
+                      taxPercent: data.taxPercent,
+                      taxAmount: data.taxAmount,
+                      lineTotal: data.totalAmount,
+                    },
+                  ],
+                },
+              },
+            });
+
+            if (data.paidAmount.gt(0)) {
+              const pNo = `RCP-PS-${data.dateStr.replace(/-/g, "")}-${String(data.rowNumber).padStart(3, "0")}-${Math.floor(10 + Math.random() * 89)}`;
+              await tx.customerPayment.create({
+                data: {
+                  organizationId,
+                  paymentNumber: pNo,
+                  customerId: customer.id,
+                  paymentDate: data.invoiceDate,
+                  amountReceived: data.paidAmount,
+                  unallocatedAdvance: new Prisma.Decimal(0),
+                  paymentMethod: data.paymentMethod,
+                  remarks: `Paid against past bill ${invNo}`,
+                  status: "POSTED",
+                  createdById: userId,
+                  allocations: {
+                    create: [
+                      {
+                        organizationId,
+                        invoiceId: inv.id,
+                        allocatedAmount: data.paidAmount,
+                      },
+                    ],
+                  },
+                },
+              });
+            }
+          }
+
+          createdCount += 1;
+          items.push({
+            rowNumber: data.rowNumber,
+            status: "CREATE",
+            summary: row.summary,
+            message: `Import sale bill ${invNo}`,
+          });
+          continue;
+        }
+
+        if (data.kind === "PAST_PURCHASES") {
+          const invNo =
+            data.invoiceNumber ||
+            `PAST-PUR-${data.dateStr.replace(/-/g, "")}-${String(data.rowNumber).padStart(3, "0")}`;
+          const existingSup = findExistingParty(data.supplierCode, data.supplierName);
+          if (
+            existingSup &&
+            existingPurchaseKeys.has(`${existingSup.id}:${invNo.toUpperCase()}`)
+          ) {
+            skippedCount += 1;
+            items.push({
+              rowNumber: data.rowNumber,
+              status: "SKIP",
+              summary: row.summary,
+              message: `Purchase bill ${invNo} for ${existingSup.name} already exists`,
+            });
+            continue;
+          }
+
+          if (!dryRun && userId) {
+            const supplier = await resolveOrCreatePartyInTx(tx, organizationId, {
+              kind: "SUPPLIER",
+              code: data.supplierCode,
+              name: data.supplierName,
+              phone: data.phone,
+              gstin: data.gstin,
+              seqHint: partySeq++,
+            });
+            partyByCode.set(supplier.code.toUpperCase(), supplier);
+            partyByName.set(supplier.name.trim().toLowerCase(), supplier);
+            existingPurchaseKeys.add(`${supplier.id}:${invNo.toUpperCase()}`);
+
+            const pStatus = data.paidAmount.eq(data.totalAmount)
+              ? "PAID"
+              : data.paidAmount.gt(0)
+              ? "PARTIAL"
+              : "UNPAID";
+
+            const pInv = await tx.purchaseInvoice.create({
+              data: {
+                organizationId,
+                supplierId: supplier.id,
+                invoiceNumber: invNo,
+                invoiceDate: data.invoiceDate,
+                subtotal: data.subtotal,
+                taxAmount: data.taxAmount,
+                otherCharges: data.otherCharges,
+                totalAmount: data.totalAmount,
+                paidAmount: data.paidAmount,
+                status: pStatus,
+                notes: data.notes || "Imported past purchase bill",
+                createdById: userId,
+              },
+            });
+
+            if (data.paidAmount.gt(0)) {
+              const spNo = `SPY-PP-${data.dateStr.replace(/-/g, "")}-${String(data.rowNumber).padStart(3, "0")}-${Math.floor(10 + Math.random() * 89)}`;
+              await tx.supplierPayment.create({
+                data: {
+                  organizationId,
+                  supplierId: supplier.id,
+                  paymentNumber: spNo,
+                  paymentDate: data.invoiceDate,
+                  amount: data.paidAmount,
+                  allocatedAmount: data.paidAmount,
+                  method: data.paymentMethod,
+                  remarks: `Paid against past purchase ${invNo}`,
+                  recordedById: userId,
+                  allocations: {
+                    create: [
+                      {
+                        organizationId,
+                        invoiceId: pInv.id,
+                        amount: data.paidAmount,
+                      },
+                    ],
+                  },
+                },
+              });
+            }
+          }
+
+          createdCount += 1;
+          items.push({
+            rowNumber: data.rowNumber,
+            status: "CREATE",
+            summary: row.summary,
+            message: `Import purchase bill ${invNo}`,
+          });
+        }
+      }
+
+      if (!dryRun && userId) {
+        await tx.auditLog.create({
+          data: {
+            organizationId,
+            actorId: userId,
+            action: "crusher.past_records.imported",
+            resource: "past_records",
+            metadata: {
+              importType: input.importType,
+              openingBalanceMode: input.openingBalanceMode,
+              fileName: input.fileName || null,
+              createdCount,
+              updatedCount,
+              skippedCount,
+              errorCount,
+            },
+          },
+        });
+      }
+
+      return {
+        dryRun,
+        importType: input.importType,
+        totalRows: parsed.rows.length,
+        createdCount,
+        updatedCount,
+        skippedCount,
+        errorCount,
+        items,
+      };
+    });
   }
 }

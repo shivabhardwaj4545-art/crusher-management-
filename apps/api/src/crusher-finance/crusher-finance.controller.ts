@@ -170,6 +170,33 @@ class SendBalanceReminderDto {
   fileName?: string;
 }
 
+class PastRecordsImportDto {
+  @IsIn([
+    "CUSTOMER_BALANCES",
+    "CUSTOMER_RECEIPTS",
+    "PAST_SALES",
+    "SUPPLIER_BALANCES",
+    "PAST_PURCHASES",
+  ])
+  importType!:
+    | "CUSTOMER_BALANCES"
+    | "CUSTOMER_RECEIPTS"
+    | "PAST_SALES"
+    | "SUPPLIER_BALANCES"
+    | "PAST_PURCHASES";
+
+  @IsString()
+  rawText!: string;
+
+  @IsOptional()
+  @IsIn(["SET", "ADD", "SKIP_EXISTING"])
+  openingBalanceMode?: "SET" | "ADD" | "SKIP_EXISTING";
+
+  @IsOptional()
+  @IsString()
+  fileName?: string;
+}
+
 @Controller("api/v1/crusher/finance")
 @UseGuards(AuthGuard, PermissionsGuard)
 export class CrusherFinanceController {
@@ -325,5 +352,38 @@ export class CrusherFinanceController {
   @Header("Cache-Control", "private, no-store")
   profitability(@Req() req: Request & { user: AuthenticatedUser }) {
     return this.svc.getCostAnalysisAndProfitability(req.user.organizationId);
+  }
+
+  @Get("past-records/history")
+  @RequirePermission("crusher", "manage")
+  @Header("Cache-Control", "private, no-store")
+  pastRecordsHistory(@Req() req: Request & { user: AuthenticatedUser }) {
+    return this.svc.listPastRecordsImportHistory(req.user.organizationId);
+  }
+
+  @Post("past-records/preview")
+  @UseGuards(CsrfGuard)
+  @RequirePermission("crusher", "manage")
+  @Header("Cache-Control", "private, no-store")
+  previewPastRecords(
+    @Req() req: Request & { user: AuthenticatedUser },
+    @Body() dto: PastRecordsImportDto
+  ) {
+    return this.svc.previewPastRecordsImport(req.user.organizationId, dto);
+  }
+
+  @Post("past-records/import")
+  @UseGuards(CsrfGuard)
+  @RequirePermission("crusher", "manage")
+  @Header("Cache-Control", "private, no-store")
+  commitPastRecords(
+    @Req() req: Request & { user: AuthenticatedUser },
+    @Body() dto: PastRecordsImportDto
+  ) {
+    return this.svc.commitPastRecordsImport(
+      req.user.organizationId,
+      req.user.userId,
+      dto
+    );
   }
 }
