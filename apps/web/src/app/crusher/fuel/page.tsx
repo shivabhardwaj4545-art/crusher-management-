@@ -80,6 +80,7 @@ interface FuelDashboardData {
     fuelType?: string;
     supplierName: string;
     purchaseDate: string;
+    createdAt?: string;
     quantityLitres: string;
     ratePerLitre: string;
     totalCost: string;
@@ -174,7 +175,12 @@ function FuelContent({
     "HSD_DIESEL"
   );
   const [tankCap, setTankCap] = useState("10000");
-  const [tankOpen, setTankOpen] = useState("0");
+  const [tankOpen, setTankOpen] = useState("");
+  const [tankRate, setTankRate] = useState("91.50");
+  const [tankFilledAt, setTankFilledAt] = useState(() =>
+    getLocalDateTimeValue()
+  );
+  const [tankSupplier, setTankSupplier] = useState("");
 
   // Refill / Purchase form
   const [pMode, setPMode] = useState<
@@ -187,6 +193,9 @@ function FuelContent({
   const [pSupplier, setPSupplier] = useState("");
   const [pQty, setPQty] = useState("");
   const [pRate, setPRate] = useState("91.50");
+  const [pPurchasedAt, setPPurchasedAt] = useState(() =>
+    getLocalDateTimeValue()
+  );
   const [pInv, setPInv] = useState("");
 
   // Simple Fuel Ticket form
@@ -429,28 +438,44 @@ function FuelContent({
   }, [filteredIssues]);
 
   const createTank = useMutation({
-    mutationFn: () =>
-      apiFetch("/api/v1/fuel/tanks", {
+    mutationFn: () => {
+      const filledIso = tankFilledAt
+        ? new Date(tankFilledAt).toISOString()
+        : new Date().toISOString();
+      const qtyNum = Number(tankOpen || 0);
+      const capNum = Number(tankCap || 0);
+      const effectiveCap =
+        capNum > 0 ? Math.max(capNum, qtyNum) : Math.max(10000, qtyNum);
+      return apiFetch("/api/v1/fuel/tanks", {
         method: "POST",
         body: JSON.stringify({
-          code: tankCode,
-          name: tankName,
+          code: tankCode.trim() || undefined,
+          name: tankName.trim(),
           fuelType: tankFuelType,
-          capacityLitres: tankCap,
-          openingBalance: tankOpen,
+          capacityLitres: String(effectiveCap),
+          openingBalance: String(qtyNum || 0),
+          ratePerLitre: tankRate.trim() || undefined,
+          filledAt: filledIso,
+          supplierName: tankSupplier.trim() || undefined,
         }),
-      }),
-    onSuccess: () => {
+      });
+    },
+    onSuccess: (created) => {
+      const createdTank = created as FuelTankItem;
       setErrorMsg(null);
       setSuccessMsg(
-        `${formatFuelTypeLabel(tankFuelType)} tank ${tankCode.toUpperCase()} added successfully.`
+        `${formatFuelTypeLabel(tankFuelType)} tank "${createdTank?.name || tankName}" (${createdTank?.code || ""}) added${
+          Number(tankOpen || 0) > 0 ? ` with ${Number(tankOpen)} L` : ""
+        }.`
       );
       setTankCode("");
       setTankName("");
-      setTankOpen("0");
+      setTankOpen("");
+      setTankSupplier("");
+      setTankFilledAt(getLocalDateTimeValue());
       setModal(null);
       queryClient.invalidateQueries({ queryKey: ["fuel"] });
-      queryClient.invalidateQueries({ queryKey: ["crusher-dashboard"] });
+      queryClient.invalidateQueries({ queryKey: ["crusher-executive-dash"] });
     },
     onError: (e) => {
       setSuccessMsg(null);
@@ -461,14 +486,18 @@ function FuelContent({
   const recordPurchase = useMutation({
     mutationFn: () => {
       const targetTank = pMode === "BULK_TANK" ? selectedPurchaseTank : null;
+      const purchasedIso = pPurchasedAt
+        ? new Date(pPurchasedAt).toISOString()
+        : new Date().toISOString();
       return apiFetch("/api/v1/fuel/purchases", {
         method: "POST",
         body: JSON.stringify({
           purchaseMode: pMode,
           tankId: targetTank?.id,
           fuelType: targetTank ? targetTank.fuelType : pFuelType,
-          supplierName: pSupplier,
-          purchaseDate: new Date().toISOString().slice(0, 10),
+          supplierName: pSupplier.trim() || "Tank Refill",
+          purchaseDate: purchasedIso.slice(0, 10),
+          purchasedAt: purchasedIso,
           quantityLitres: pQty,
           ratePerLitre: pRate,
           invoiceNumber: pInv || undefined,
@@ -478,13 +507,20 @@ function FuelContent({
     },
     onSuccess: () => {
       setErrorMsg(null);
-      setSuccessMsg(`Added ${pQty} L to tank / fuel stock.`);
+      setSuccessMsg(
+        `Refilled ${pQty} L @ ₹${pRate}/L into ${
+          pMode === "BULK_TANK"
+            ? selectedPurchaseTank?.name || "tank"
+            : formatFuelTypeLabel(pFuelType)
+        }.`
+      );
       setPSupplier("");
       setPQty("");
       setPInv("");
+      setPPurchasedAt(getLocalDateTimeValue());
       setModal(null);
       queryClient.invalidateQueries({ queryKey: ["fuel"] });
-      queryClient.invalidateQueries({ queryKey: ["crusher-dashboard"] });
+      queryClient.invalidateQueries({ queryKey: ["crusher-executive-dash"] });
     },
     onError: (e) => {
       setSuccessMsg(null);
@@ -525,7 +561,9 @@ function FuelContent({
             }
           : undefined;
 
-      const created = await apiFetch<FuelIssueItem>("/api/v1/fuel/issues", {
+      const created = await apiFetch<
+        FuelIssueItem & { tankBalanceBefore?: string; tankBalanceAfter?: string }
+      >("/api/v1/fuel/issues", {
         method: "POST",
         body: JSON.stringify({
           tankId: tankIdToUse,
@@ -584,8 +622,9 @@ function FuelContent({
       return {
         issue: hydratedIssue,
         metrics: snapshotMetrics,
-        tankBalanceBefore: balBefore.toFixed(2),
-        tankBalanceAfter: Math.max(0, balBefore - qtyVal).toFixed(2),
+        tankBalanceBefore: created.tankBalanceBefore ?? balBefore.toFixed(2),
+        tankBalanceAfter:
+          created.tankBalanceAfter ?? Math.max(0, balBefore - qtyVal).toFixed(2),
       };
     },
     onSuccess: (payload) => {
@@ -598,7 +637,9 @@ function FuelContent({
       setSuccessMsg(
         `Fuel Ticket ${payload.issue.issueNumber} saved${avgNote} — ${Number(
           payload.issue.quantityLitres
-        )} L deducted from ${payload.issue.tank.code}.`
+        )} L deducted from ${payload.issue.tank.name || payload.issue.tank.code} (Balance left: ${Number(
+          payload.tankBalanceAfter ?? 0
+        ).toLocaleString("en-IN")} L).`
       );
       setActiveTicket(payload);
       setIQty("");
@@ -608,7 +649,7 @@ function FuelContent({
       setIIssuedAt(getLocalDateTimeValue());
       setModal(null);
       queryClient.invalidateQueries({ queryKey: ["fuel"] });
-      queryClient.invalidateQueries({ queryKey: ["crusher-dashboard"] });
+      queryClient.invalidateQueries({ queryKey: ["crusher-executive-dash"] });
       queryClient.invalidateQueries({ queryKey: ["crusher-fleet"] });
       if (shouldPrintAfterSave) {
         setShouldPrintAfterSave(false);
@@ -642,7 +683,7 @@ function FuelContent({
       setRReason("Dipstick / tank balance update");
       setModal(null);
       queryClient.invalidateQueries({ queryKey: ["fuel"] });
-      queryClient.invalidateQueries({ queryKey: ["crusher-dashboard"] });
+      queryClient.invalidateQueries({ queryKey: ["crusher-executive-dash"] });
     },
     onError: (e) => {
       setSuccessMsg(null);
@@ -687,13 +728,62 @@ function FuelContent({
               </button>
               <button
                 type="button"
-                onClick={() =>
-                  setModal(modal === "purchase" ? null : "purchase")
-                }
+                onClick={() => {
+                  const firstDiesel = (fuel?.tanks ?? []).find(
+                    (t) => !isPetrol(t.fuelType)
+                  );
+                  if (firstDiesel) {
+                    setPMode("BULK_TANK");
+                    setPFuelType("HSD_DIESEL");
+                    setPTankId(firstDiesel.id);
+                    setPPurchasedAt(getLocalDateTimeValue());
+                    setModal("purchase");
+                  } else {
+                    setTankFuelType("HSD_DIESEL");
+                    setTankRate("91.50");
+                    setTankFilledAt(getLocalDateTimeValue());
+                    setModal("tank");
+                  }
+                }}
+                className="inline-flex items-center gap-1 rounded-xl bg-[#09435B] px-3.5 py-2 text-xs font-bold text-white hover:bg-[#0F7097]"
+              >
+                <Droplets className="h-3.5 w-3.5 text-[#F58E26]" />
+                Refill Diesel
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const firstPetrol = (fuel?.tanks ?? []).find((t) =>
+                    isPetrol(t.fuelType)
+                  );
+                  if (firstPetrol) {
+                    setPMode("BULK_TANK");
+                    setPFuelType("PETROL");
+                    setPTankId(firstPetrol.id);
+                    setPPurchasedAt(getLocalDateTimeValue());
+                    setModal("purchase");
+                  } else {
+                    setTankFuelType("PETROL");
+                    setTankRate("96.00");
+                    setTankFilledAt(getLocalDateTimeValue());
+                    setModal("tank");
+                  }
+                }}
                 className="inline-flex items-center gap-1 rounded-xl bg-[#0F7097] px-3.5 py-2 text-xs font-bold text-white hover:bg-[#094B66]"
               >
                 <Droplets className="h-3.5 w-3.5" />
-                + Refill Tank
+                Refill Petrol
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setTankFilledAt(getLocalDateTimeValue());
+                  setModal(modal === "tank" ? null : "tank");
+                }}
+                className="inline-flex items-center gap-1 rounded-xl border-2 border-[#09435B] bg-white px-3.5 py-2 text-xs font-bold text-[#09435B] hover:bg-sky-50"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                Add Tank (Diesel / Petrol)
               </button>
               <button
                 type="button"
@@ -704,14 +794,6 @@ function FuelContent({
               >
                 <RefreshCw className="h-3.5 w-3.5" />
                 Update Stock
-              </button>
-              <button
-                type="button"
-                onClick={() => setModal(modal === "tank" ? null : "tank")}
-                className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-              >
-                <Plus className="h-3.5 w-3.5" />
-                Add Diesel / Petrol Tank
               </button>
             </div>
           )}
@@ -792,110 +874,173 @@ function FuelContent({
           </div>
         )}
 
-        {/* Action Form 1: Add Diesel / Petrol Tank */}
+        {/* Action Form 1: Add Diesel / Petrol Tank (with Quantity to Refill, Rate, Date & Time) */}
         {modal === "tank" && (
           <form
             onSubmit={(e) => {
               e.preventDefault();
               createTank.mutate();
             }}
-            className="space-y-3 rounded-2xl border-2 border-[#0F7097]/30 bg-white p-4 shadow-xs"
+            className="space-y-3 rounded-2xl border-2 border-[#09435B] bg-white p-5 shadow-sm"
           >
-            <div className="flex items-center justify-between">
-              <h2 className="text-sm font-bold text-slate-900">
-                Add New Diesel / Petrol Storage Tank
-              </h2>
-              <button
-                type="button"
-                onClick={() => setModal(null)}
-                className="text-slate-400 hover:text-slate-700"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-6">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
               <div>
-                <label className="mb-1 block text-[11px] font-semibold text-slate-600">
-                  Fuel Type *
-                </label>
-                <select
-                  value={tankFuelType}
-                  onChange={(e) =>
-                    setTankFuelType(e.target.value as "HSD_DIESEL" | "PETROL")
-                  }
-                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold"
+                <h2 className="text-sm font-bold text-slate-900">
+                  Add Tank ({formatFuelTypeLabel(tankFuelType)})
+                </h2>
+                <p className="text-[11px] text-slate-500">
+                  Enter tank name, quantity to refill, rate per litre, and date &amp; time.
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5 text-[11px] font-bold">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTankFuelType("HSD_DIESEL");
+                      if (tankRate === "96.00") setTankRate("91.50");
+                    }}
+                    className={`rounded-md px-3 py-1 ${
+                      tankFuelType === "HSD_DIESEL"
+                        ? "bg-[#09435B] text-[#F58E26]"
+                        : "text-slate-600 hover:text-slate-900"
+                    }`}
+                  >
+                    Diesel Tank
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTankFuelType("PETROL");
+                      if (tankRate === "91.50") setTankRate("96.00");
+                    }}
+                    className={`rounded-md px-3 py-1 ${
+                      tankFuelType === "PETROL"
+                        ? "bg-[#0F7097] text-white"
+                        : "text-slate-600 hover:text-slate-900"
+                    }`}
+                  >
+                    Petrol Tank
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setModal(null)}
+                  className="text-slate-400 hover:text-slate-700"
                 >
-                  <option value="HSD_DIESEL">Diesel (HSD)</option>
-                  <option value="PETROL">Petrol</option>
-                </select>
+                  <X className="h-4 w-4" />
+                </button>
               </div>
-              <div>
-                <label className="mb-1 block text-[11px] font-semibold text-slate-600">
-                  Tank Code *
+            </div>
+
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-6">
+              <div className="lg:col-span-2">
+                <label className="mb-1 block text-[11px] font-semibold text-slate-700">
+                  Name of Tank *
                 </label>
                 <input
                   type="text"
                   required
                   placeholder={
                     tankFuelType === "PETROL"
-                      ? "e.g. PETROL-01"
-                      : "e.g. DIESEL-02"
-                  }
-                  value={tankCode}
-                  onChange={(e) => setTankCode(e.target.value)}
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-[11px] font-semibold text-slate-600">
-                  Tank Name *
-                </label>
-                <input
-                  type="text"
-                  required
-                  placeholder={
-                    tankFuelType === "PETROL"
-                      ? "Petrol Drum / Tank"
-                      : "Main Diesel Tank"
+                      ? "e.g. Yard Petrol Tank"
+                      : "e.g. Main Diesel Tank"
                   }
                   value={tankName}
                   onChange={(e) => setTankName(e.target.value)}
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold"
                 />
               </div>
               <div>
-                <label className="mb-1 block text-[11px] font-semibold text-slate-600">
-                  Capacity (Litres) *
+                <label className="mb-1 block text-[11px] font-semibold text-slate-700">
+                  Quantity to Refill (L) *
                 </label>
                 <input
                   type="number"
+                  step="0.01"
+                  min="0"
                   required
+                  placeholder="e.g. 2000"
+                  value={tankOpen}
+                  onChange={(e) => setTankOpen(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs font-bold text-[#09435B]"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-[11px] font-semibold text-slate-700">
+                  Rate (₹ / Litre) *
+                </label>
+                <input
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  required
+                  value={tankRate}
+                  onChange={(e) => setTankRate(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs font-bold"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-[11px] font-semibold text-slate-700">
+                  Date &amp; Time *
+                </label>
+                <input
+                  type="datetime-local"
+                  required
+                  value={tankFilledAt}
+                  onChange={(e) => setTankFilledAt(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-xs"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-[11px] font-semibold text-slate-700">
+                  Capacity (L)
+                </label>
+                <input
+                  type="number"
+                  min="1"
                   value={tankCap}
                   onChange={(e) => setTankCap(e.target.value)}
                   className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
                 />
               </div>
-              <div>
-                <label className="mb-1 block text-[11px] font-semibold text-slate-600">
-                  Opening Stock (L) *
-                </label>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs">
+              <div className="flex flex-wrap items-center gap-3">
                 <input
-                  type="number"
-                  required
-                  value={tankOpen}
-                  onChange={(e) => setTankOpen(e.target.value)}
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
+                  type="text"
+                  placeholder="Supplier / Pump (optional)"
+                  value={tankSupplier}
+                  onChange={(e) => setTankSupplier(e.target.value)}
+                  className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
                 />
+                <input
+                  type="text"
+                  placeholder="Tank Code (auto if blank)"
+                  value={tankCode}
+                  onChange={(e) => setTankCode(e.target.value)}
+                  className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono text-xs"
+                />
+                {Number(tankOpen || 0) > 0 && Number(tankRate || 0) > 0 && (
+                  <span className="font-mono font-bold text-[#09435B]">
+                    Total: ₹
+                    {(Number(tankOpen || 0) * Number(tankRate || 0)).toLocaleString(
+                      "en-IN",
+                      { maximumFractionDigits: 2 }
+                    )}
+                  </span>
+                )}
               </div>
-              <div className="flex items-end">
-                <button
-                  type="submit"
-                  disabled={createTank.isPending}
-                  className="w-full rounded-lg bg-[#0F7097] px-4 py-2 text-xs font-bold text-white hover:bg-[#094B66]"
-                >
-                  {createTank.isPending ? "Saving..." : "Save Tank"}
-                </button>
-              </div>
+              <button
+                type="submit"
+                disabled={createTank.isPending}
+                className="rounded-lg bg-[#09435B] px-5 py-2 text-xs font-bold text-white hover:bg-[#0F7097]"
+              >
+                {createTank.isPending
+                  ? "Saving..."
+                  : `Save ${formatFuelTypeLabel(tankFuelType)} Tank`}
+              </button>
             </div>
           </form>
         )}
@@ -907,20 +1052,39 @@ function FuelContent({
               e.preventDefault();
               recordPurchase.mutate();
             }}
-            className="space-y-3 rounded-2xl border-2 border-[#0F7097]/30 bg-white p-4 shadow-xs"
+            className="space-y-3 rounded-2xl border-2 border-[#0F7097]/40 bg-white p-5 shadow-sm"
           >
-            <div className="flex items-center justify-between">
-              <h2 className="text-sm font-bold text-slate-900">
-                Refill Diesel / Petrol Tank (Add Purchased Fuel)
-              </h2>
-              <button
-                type="button"
-                onClick={() => setModal(null)}
-                className="text-slate-400 hover:text-slate-700"
-              >
-                <X className="h-4 w-4" />
-              </button>
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
+              <div>
+                <h2 className="text-sm font-bold text-slate-900">
+                  Refill Diesel / Petrol Tank
+                </h2>
+                <p className="text-[11px] text-slate-500">
+                  Select tank name, quantity to refill, rate, and date &amp; time.
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTankFuelType(pFuelType);
+                    setTankFilledAt(getLocalDateTimeValue());
+                    setModal("tank");
+                  }}
+                  className="rounded-lg border border-[#09435B]/30 bg-sky-50 px-2.5 py-1 text-[11px] font-bold text-[#09435B] hover:bg-sky-100"
+                >
+                  + Add New Tank Instead
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setModal(null)}
+                  className="text-slate-400 hover:text-slate-700"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
             </div>
+
             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-6">
               <div>
                 <label className="mb-1 block text-[11px] font-semibold text-slate-600">
@@ -938,9 +1102,9 @@ function FuelContent({
                 </select>
               </div>
               {pMode === "BULK_TANK" ? (
-                <div>
+                <div className="lg:col-span-2">
                   <label className="mb-1 block text-[11px] font-semibold text-slate-600">
-                    Select Tank (Diesel / Petrol)
+                    Name of Tank (Diesel / Petrol) *
                   </label>
                   <select
                     value={pTankId || fuel?.tanks[0]?.id || ""}
@@ -949,14 +1113,14 @@ function FuelContent({
                   >
                     {(fuel?.tanks ?? []).map((t) => (
                       <option key={t.id} value={t.id}>
-                        {t.code} ({formatFuelTypeLabel(t.fuelType)}) —{" "}
-                        {Number(t.currentBalance)} L
+                        {t.name} ({t.code} · {formatFuelTypeLabel(t.fuelType)}) —{" "}
+                        {Number(t.currentBalance).toLocaleString("en-IN")} L
                       </option>
                     ))}
                   </select>
                 </div>
               ) : (
-                <div>
+                <div className="lg:col-span-2">
                   <label className="mb-1 block text-[11px] font-semibold text-slate-600">
                     Fuel Type
                   </label>
@@ -974,20 +1138,7 @@ function FuelContent({
               )}
               <div>
                 <label className="mb-1 block text-[11px] font-semibold text-slate-600">
-                  Supplier / Pump Name *
-                </label>
-                <input
-                  type="text"
-                  required
-                  placeholder="IOCL / HPCL / Pump"
-                  value={pSupplier}
-                  onChange={(e) => setPSupplier(e.target.value)}
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-[11px] font-semibold text-slate-600">
-                  Added Litres *
+                  Quantity to Refill (L) *
                 </label>
                 <input
                   type="number"
@@ -996,12 +1147,12 @@ function FuelContent({
                   placeholder="e.g. 2000"
                   value={pQty}
                   onChange={(e) => setPQty(e.target.value)}
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs font-bold text-[#09435B]"
                 />
               </div>
               <div>
                 <label className="mb-1 block text-[11px] font-semibold text-slate-600">
-                  Rate / Litre (₹) *
+                  Rate (₹ / Litre) *
                 </label>
                 <input
                   type="number"
@@ -1009,20 +1160,65 @@ function FuelContent({
                   required
                   value={pRate}
                   onChange={(e) => setPRate(e.target.value)}
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs font-bold"
                 />
               </div>
-              <div className="flex items-end">
-                <button
-                  type="submit"
-                  disabled={recordPurchase.isPending}
-                  className="w-full rounded-lg bg-[#0F7097] px-4 py-2 text-xs font-bold text-white hover:bg-[#094B66]"
-                >
-                  {recordPurchase.isPending
-                    ? "Updating..."
-                    : "Update Tank Stock"}
-                </button>
+              <div>
+                <label className="mb-1 block text-[11px] font-semibold text-slate-600">
+                  Date &amp; Time *
+                </label>
+                <input
+                  type="datetime-local"
+                  required
+                  value={pPurchasedAt}
+                  onChange={(e) => setPPurchasedAt(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-xs"
+                />
               </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs">
+              <div className="flex flex-wrap items-center gap-3">
+                <input
+                  type="text"
+                  placeholder="Supplier / Pump Name (optional)"
+                  value={pSupplier}
+                  onChange={(e) => setPSupplier(e.target.value)}
+                  className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                />
+                {pMode === "BULK_TANK" && selectedPurchaseTank && (
+                  <span className="font-mono text-slate-700">
+                    Stock: {Number(selectedPurchaseTank.currentBalance).toLocaleString("en-IN")} L
+                    {Number(pQty || 0) > 0 && (
+                      <>
+                        {" "}→{" "}
+                        <strong className="text-emerald-700">
+                          {(
+                            Number(selectedPurchaseTank.currentBalance) +
+                            Number(pQty || 0)
+                          ).toLocaleString("en-IN")}{" "}
+                          L
+                        </strong>
+                      </>
+                    )}
+                  </span>
+                )}
+                {Number(pQty || 0) > 0 && Number(pRate || 0) > 0 && (
+                  <span className="font-mono font-bold text-[#09435B]">
+                    Total: ₹
+                    {(Number(pQty || 0) * Number(pRate || 0)).toLocaleString("en-IN", {
+                      maximumFractionDigits: 2,
+                    })}
+                  </span>
+                )}
+              </div>
+              <button
+                type="submit"
+                disabled={recordPurchase.isPending}
+                className="rounded-lg bg-[#0F7097] px-5 py-2 text-xs font-bold text-white hover:bg-[#094B66]"
+              >
+                {recordPurchase.isPending ? "Updating..." : "Refill Tank Stock"}
+              </button>
             </div>
           </form>
         )}
@@ -1582,6 +1778,8 @@ function FuelContent({
                         onClick={() => {
                           setPMode("BULK_TANK");
                           setPTankId(t.id);
+                          setPFuelType(isPetrol(t.fuelType) ? "PETROL" : "HSD_DIESEL");
+                          setPPurchasedAt(getLocalDateTimeValue());
                           setModal("purchase");
                         }}
                         className="rounded-lg border border-[#0F7097]/30 bg-sky-50 px-2.5 py-1.5 text-[11px] font-semibold text-[#094B66] hover:bg-sky-100"
@@ -1895,12 +2093,18 @@ function FuelContent({
                   >
                     <div>
                       <p className="font-semibold text-slate-900">
-                        {p.purchaseNumber} · {p.supplierName}
+                        {p.tank?.name || p.purchaseNumber} ·{" "}
+                        {formatFuelTypeLabel(p.tank?.fuelType ?? p.fuelType)}
                       </p>
                       <p className="text-slate-500">
-                        {formatFuelTypeLabel(p.tank?.fuelType ?? p.fuelType)}
-                        {p.tank ? ` → ${p.tank.code}` : ` (${p.purchaseMode})`}{" "}
-                        · {p.purchaseDate.slice(0, 10)}
+                        {p.supplierName} · ₹{Number(p.ratePerLitre).toFixed(2)}/L ·{" "}
+                        {new Date(p.createdAt || p.purchaseDate).toLocaleString("en-IN", {
+                          day: "2-digit",
+                          month: "short",
+                          year: "numeric",
+                          hour: "2-digit",
+                          minute: "2-digit",
+                        })}
                       </p>
                     </div>
                     <div className="text-right font-mono">

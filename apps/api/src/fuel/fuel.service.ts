@@ -264,23 +264,59 @@ export class FuelService {
     organizationId: string,
     input: {
       crusherPlantId?: string;
-      code: string;
+      code?: string;
       name: string;
       location?: string;
       fuelType?: string;
-      capacityLitres: string;
+      capacityLitres?: string;
       openingBalance?: string;
+      ratePerLitre?: string;
+      filledAt?: string;
+      supplierName?: string;
       minStockThreshold?: string;
-    }
+    },
+    userId?: string
   ) {
-    const capacity = dec(input.capacityLitres);
+    const cleanName = input.name.trim();
+    if (!cleanName) {
+      throw new BadRequestException("Tank name is required");
+    }
+    const fuelType = (input.fuelType || "HSD_DIESEL").trim().toUpperCase();
     const opening = dec(input.openingBalance);
-    if (capacity.lte(0)) throw new BadRequestException("Tank capacity must be positive");
-    if (opening.lt(0) || opening.gt(capacity)) {
-      throw new BadRequestException("Opening balance must be between 0 and capacity");
+    const rate = dec(input.ratePerLitre);
+    if (opening.lt(0)) {
+      throw new BadRequestException("Quantity to refill cannot be negative");
+    }
+    if (rate.lt(0)) {
+      throw new BadRequestException("Fuel rate cannot be negative");
     }
 
-    const code = input.code.trim().toUpperCase();
+    const rawCap = dec(input.capacityLitres);
+    const capacity = rawCap.gt(0)
+      ? rawCap
+      : opening.gt(10000)
+      ? opening
+      : new Prisma.Decimal("10000");
+
+    if (opening.gt(capacity)) {
+      throw new BadRequestException("Quantity to refill cannot exceed tank capacity");
+    }
+
+    const fillDt = input.filledAt ? new Date(input.filledAt) : new Date();
+    if (Number.isNaN(fillDt.getTime())) {
+      throw new BadRequestException("Invalid date & time");
+    }
+
+    const prefix = fuelType.includes("PETROL") ? "PTR" : "DSL";
+    const slug = cleanName
+      .toUpperCase()
+      .replace(/[^A-Z0-9]+/g, "")
+      .slice(0, 6)
+      .padEnd(3, "X");
+    const code = input.code?.trim()
+      ? input.code.trim().toUpperCase()
+      : `${prefix}-${slug}-${Math.floor(100 + Math.random() * 899)}`;
+
     return this.prisma.runInTenantTransaction(organizationId, async (tx) => {
       const exists = await tx.fuelTank.findUnique({
         where: { organizationId_code: { organizationId, code } },
@@ -288,20 +324,47 @@ export class FuelService {
       });
       if (exists) throw new ConflictException(`Fuel tank ${code} already exists`);
 
-      return tx.fuelTank.create({
+      const tank = await tx.fuelTank.create({
         data: {
           organizationId,
           crusherPlantId: input.crusherPlantId || null,
           code,
-          name: input.name.trim(),
+          name: cleanName,
           location: input.location?.trim() || null,
-          fuelType: input.fuelType || "HSD_DIESEL",
+          fuelType,
           capacityLitres: capacity,
           openingBalance: opening,
           currentBalance: opening,
           minStockThreshold: dec(input.minStockThreshold || "200"),
         },
       });
+
+      if (opening.gt(0) && rate.gt(0) && userId && tx.fuelPurchase?.create) {
+        const totalCost = opening.mul(rate).toDecimalPlaces(2);
+        const purchaseNumber = `FP-${Date.now().toString().slice(-6)}-${Math.floor(
+          10 + Math.random() * 89
+        )}`;
+        await tx.fuelPurchase.create({
+          data: {
+            organizationId,
+            purchaseNumber,
+            purchaseMode: "BULK_TANK",
+            tankId: tank.id,
+            supplierName: input.supplierName?.trim() || "Initial Tank Refill",
+            fuelType,
+            purchaseDate: fillDt,
+            createdAt: fillDt,
+            quantityLitres: opening,
+            ratePerLitre: rate,
+            totalCost,
+            paymentStatus: "PAID",
+            remarks: `Opening refill on tank ${cleanName}`,
+            createdById: userId,
+          },
+        });
+      }
+
+      return tank;
     });
   }
 
@@ -313,9 +376,10 @@ export class FuelService {
       tankId?: string;
       vehicleId?: string;
       machineryId?: string;
-      supplierName: string;
+      supplierName?: string;
       fuelType?: string;
-      purchaseDate: string;
+      purchaseDate?: string;
+      purchasedAt?: string;
       quantityLitres: string;
       ratePerLitre: string;
       invoiceNumber?: string;
@@ -331,6 +395,15 @@ export class FuelService {
     }
     if (input.purchaseMode === "BULK_TANK" && !input.tankId) {
       throw new BadRequestException("BULK_TANK purchase requires tankId");
+    }
+
+    const fillDt = input.purchasedAt
+      ? new Date(input.purchasedAt)
+      : input.purchaseDate
+      ? new Date(input.purchaseDate)
+      : new Date();
+    if (Number.isNaN(fillDt.getTime())) {
+      throw new BadRequestException("Invalid refill date & time");
     }
 
     const totalCost = qty.mul(rate).toDecimalPlaces(2);
@@ -365,9 +438,14 @@ export class FuelService {
         }
 
         const nextBal = new Prisma.Decimal(tankRows[0].current_balance).plus(qty);
+        const cap = new Prisma.Decimal(tankRows[0].capacity_litres);
         await tx.fuelTank.update({
           where: { id: input.tankId },
-          data: { currentBalance: nextBal, version: { increment: 1 } },
+          data: {
+            currentBalance: nextBal,
+            ...(nextBal.gt(cap) ? { capacityLitres: nextBal } : {}),
+            version: { increment: 1 },
+          },
         });
       }
 
@@ -383,9 +461,10 @@ export class FuelService {
           tankId: input.tankId || null,
           vehicleId: input.vehicleId || null,
           machineryId: input.machineryId || null,
-          supplierName: input.supplierName.trim(),
+          supplierName: input.supplierName?.trim() || "Tank Refill",
           fuelType: resolvedFuelType || "HSD_DIESEL",
-          purchaseDate: new Date(input.purchaseDate),
+          purchaseDate: fillDt,
+          createdAt: fillDt,
           quantityLitres: qty,
           ratePerLitre: rate,
           totalCost,
@@ -493,7 +572,16 @@ export class FuelService {
 
         const threshold = dec(input.abnormalThresholdLitres || "300");
         const abnormalFlag = qty.gt(threshold);
-        const rateEst = dec(input.ratePerLitreEstimate || "91.50");
+        let rateEst = dec(input.ratePerLitreEstimate);
+        if (rateEst.lte(0) && tx.fuelPurchase?.findFirst) {
+          const latestPurchase = await tx.fuelPurchase.findFirst({
+            where: { organizationId, tankId: input.tankId },
+            orderBy: [{ createdAt: "desc" }],
+            select: { ratePerLitre: true },
+          });
+          if (latestPurchase) rateEst = new Prisma.Decimal(latestPurchase.ratePerLitre);
+        }
+        if (rateEst.lte(0)) rateEst = new Prisma.Decimal("91.50");
         const estimatedCost = qty.mul(rateEst).toDecimalPlaces(2);
 
         const issueNumber = `FI-${Date.now().toString().slice(-6)}-${Math.floor(
@@ -589,14 +677,24 @@ export class FuelService {
           },
         });
 
-        return { issue, outboxIds, deduplicated: false };
+        return {
+          issue,
+          outboxIds,
+          deduplicated: false,
+          tankBalanceBefore: currentBal.toFixed(2),
+          tankBalanceAfter: nextBal.toFixed(2),
+        };
       }
     );
 
     if (!result.deduplicated && result.outboxIds.length > 0) {
       await this.outbox.publishAfterCommit(organizationId, result.outboxIds);
     }
-    return result.issue;
+    return {
+      ...result.issue,
+      tankBalanceBefore: result.tankBalanceBefore,
+      tankBalanceAfter: result.tankBalanceAfter,
+    };
   }
 
   async returnFuel(

@@ -378,4 +378,51 @@ describe("Crusher Phase 3: Fuel, Vehicles, Trips, Machinery & Maintenance", () =
       })
     ).toThrow(BadRequestException);
   });
+
+  it("FuelService.createTank supports Petrol/Diesel auto-code, initial refill rate, and filledAt date/time", async () => {
+    const tankCreate = vi.fn().mockImplementation(async ({ data }) => ({
+      id: "tank-pet-1",
+      ...data,
+    }));
+    const purchaseCreate = vi.fn().mockResolvedValue({ id: "fp-init-1" });
+    const outbox = { enqueueInTx: vi.fn(), publishAfterCommit: vi.fn() } as unknown as OutboxService;
+
+    const prisma = {
+      runInTenantTransaction: vi.fn(async (_orgId, fn) =>
+        fn({
+          fuelTank: {
+            findUnique: vi.fn().mockResolvedValue(null),
+            create: tankCreate,
+          },
+          fuelPurchase: { create: purchaseCreate },
+        })
+      ),
+    } as never;
+
+    const svc = new FuelService(prisma, outbox);
+    const created = await svc.createTank(
+      "org-1",
+      {
+        name: "Yard Petrol Tank",
+        fuelType: "PETROL",
+        openingBalance: "500",
+        ratePerLitre: "96.50",
+        filledAt: "2026-12-29T06:30:00.000Z",
+      },
+      "u-1"
+    );
+
+    expect(created.code).toMatch(/^PTR-YARDPE-\d{3}$/);
+    expect(created.currentBalance).toEqual(new Prisma.Decimal("500"));
+    expect(purchaseCreate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          fuelType: "PETROL",
+          quantityLitres: new Prisma.Decimal("500"),
+          ratePerLitre: new Prisma.Decimal("96.50"),
+          totalCost: new Prisma.Decimal("48250.00"),
+        }),
+      })
+    );
+  });
 });

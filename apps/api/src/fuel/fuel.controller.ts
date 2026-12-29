@@ -27,8 +27,9 @@ class CreateFuelTankDto {
   @IsUUID()
   crusherPlantId?: string;
 
+  @IsOptional()
   @IsString()
-  code!: string;
+  code?: string;
 
   @IsString()
   name!: string;
@@ -41,12 +42,25 @@ class CreateFuelTankDto {
   @IsString()
   fuelType?: string;
 
+  @IsOptional()
   @IsNumberString()
-  capacityLitres!: string;
+  capacityLitres?: string;
 
   @IsOptional()
   @IsNumberString()
   openingBalance?: string;
+
+  @IsOptional()
+  @IsNumberString()
+  ratePerLitre?: string;
+
+  @IsOptional()
+  @IsDateString()
+  filledAt?: string;
+
+  @IsOptional()
+  @IsString()
+  supplierName?: string;
 
   @IsOptional()
   @IsNumberString()
@@ -73,15 +87,21 @@ class RecordFuelPurchaseDto {
   @IsUUID()
   machineryId?: string;
 
+  @IsOptional()
   @IsString()
-  supplierName!: string;
+  supplierName?: string;
 
   @IsOptional()
   @IsString()
   fuelType?: string;
 
+  @IsOptional()
   @IsDateString()
-  purchaseDate!: string;
+  purchaseDate?: string;
+
+  @IsOptional()
+  @IsDateString()
+  purchasedAt?: string;
 
   @IsNumberString()
   quantityLitres!: string;
@@ -214,7 +234,11 @@ export class FuelController {
     @Req() req: Request & { user: AuthenticatedUser },
     @Body() dto: CreateFuelTankDto
   ) {
-    return this.fuelService.createTank(req.user.organizationId, dto);
+    return this.fuelService.createTank(
+      req.user.organizationId,
+      dto,
+      req.user.userId
+    );
   }
 
   @Post("purchases")
