@@ -542,7 +542,7 @@ export function CrusherShell({
                 Jadumoni Stone Crusher
               </p>
               <p className="text-[10px] font-medium text-sky-200/85">
-                JB Electronics ERP
+                JB Crusher ERP
               </p>
             </div>
           )}

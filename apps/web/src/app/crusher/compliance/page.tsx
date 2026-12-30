@@ -106,7 +106,7 @@ function ComplianceContent({
     sourceName: "",
     materialName: "Raw Stone / Boulders",
     quantity: "",
-    unitCode: "MT",
+    unitCode: "CM",
     royaltyAmount: "",
     issueDate: new Date().toISOString().slice(0, 10),
   });

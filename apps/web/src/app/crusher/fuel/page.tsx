@@ -23,6 +23,7 @@ import {
   hasCrusherPermission,
 } from "@/components/crusher/CrusherShell";
 import { apiFetch } from "@/lib/api";
+import { invalidateCrusherGroups } from "@/lib/crusher-invalidate";
 
 interface FuelTankItem {
   id: string;
@@ -474,8 +475,7 @@ function FuelContent({
       setTankSupplier("");
       setTankFilledAt(getLocalDateTimeValue());
       setModal(null);
-      queryClient.invalidateQueries({ queryKey: ["fuel"] });
-      queryClient.invalidateQueries({ queryKey: ["crusher-executive-dash"] });
+      invalidateCrusherGroups(queryClient, ["fuel", "dashboard"]);
     },
     onError: (e) => {
       setSuccessMsg(null);
@@ -519,8 +519,7 @@ function FuelContent({
       setPInv("");
       setPPurchasedAt(getLocalDateTimeValue());
       setModal(null);
-      queryClient.invalidateQueries({ queryKey: ["fuel"] });
-      queryClient.invalidateQueries({ queryKey: ["crusher-executive-dash"] });
+      invalidateCrusherGroups(queryClient, ["fuel", "dashboard"]);
     },
     onError: (e) => {
       setSuccessMsg(null);
@@ -648,9 +647,7 @@ function FuelContent({
       setILastOdoOverride(null);
       setIIssuedAt(getLocalDateTimeValue());
       setModal(null);
-      queryClient.invalidateQueries({ queryKey: ["fuel"] });
-      queryClient.invalidateQueries({ queryKey: ["crusher-executive-dash"] });
-      queryClient.invalidateQueries({ queryKey: ["crusher-fleet"] });
+      invalidateCrusherGroups(queryClient, ["fuel", "fleet", "dashboard"]);
       if (shouldPrintAfterSave) {
         setShouldPrintAfterSave(false);
         setTimeout(() => window.print(), 250);
@@ -682,8 +679,7 @@ function FuelContent({
       setRPhysical("");
       setRReason("Dipstick / tank balance update");
       setModal(null);
-      queryClient.invalidateQueries({ queryKey: ["fuel"] });
-      queryClient.invalidateQueries({ queryKey: ["crusher-executive-dash"] });
+      invalidateCrusherGroups(queryClient, ["fuel", "dashboard"]);
     },
     onError: (e) => {
       setSuccessMsg(null);

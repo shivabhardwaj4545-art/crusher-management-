@@ -14,6 +14,7 @@ import {
   hasCrusherPermission,
 } from "@/components/crusher/CrusherShell";
 import { apiFetch } from "@/lib/api";
+import { invalidateCrusherGroups } from "@/lib/crusher-invalidate";
 
 interface SalesRegisterData {
   summary: {
@@ -97,10 +98,7 @@ function SalesRegisterContent({
       setCancelTarget(null);
       setCancelReason("");
       setErrorMsg(null);
-      qc.invalidateQueries({ queryKey: ["crusher-sales-register"] });
-      qc.invalidateQueries({ queryKey: ["crusher-customer-ledger"] });
-      qc.invalidateQueries({ queryKey: ["crusher-inv"] });
-      qc.invalidateQueries({ queryKey: ["crusher-production-inventory"] });
+      invalidateCrusherGroups(qc, ["sales", "payments", "ledger", "inventory", "dashboard"]);
     },
     onError: (e: Error) => setErrorMsg(e.message),
   });

@@ -646,6 +646,23 @@ export class FuelService {
               data: { currentOdometer: odo },
             });
           }
+        } else if (
+          input.targetType === "MACHINERY" &&
+          input.machineryId &&
+          input.hourMeterReading &&
+          tx.machinery?.findUnique
+        ) {
+          const hmr = dec(input.hourMeterReading);
+          const mach = await tx.machinery.findUnique({
+            where: { id: input.machineryId },
+            select: { currentHourMeter: true },
+          });
+          if (mach && hmr.gt(mach.currentHourMeter)) {
+            await tx.machinery.update({
+              where: { id: input.machineryId },
+              data: { currentHourMeter: hmr },
+            });
+          }
         }
 
         const outboxIds: string[] = [];

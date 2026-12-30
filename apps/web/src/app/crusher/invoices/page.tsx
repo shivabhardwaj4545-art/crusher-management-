@@ -8,6 +8,7 @@ import {
   hasCrusherPermission,
 } from "@/components/crusher/CrusherShell";
 import { apiFetch } from "@/lib/api";
+import { invalidateCrusherGroups } from "@/lib/crusher-invalidate";
 
 interface SalesBillingData {
   dispatches: Array<{
@@ -122,7 +123,7 @@ function InvoicesContent({
     customerId: "",
     warehouseId: "",
     materialId: "",
-    unitCode: "MT",
+    unitCode: "CM",
     returnedQty: "",
     unitRate: "",
     taxPercent: "0",
@@ -175,7 +176,7 @@ function InvoicesContent({
       setShowGenModal(false);
       setSelectedDispatchIds([]);
       setErrorMsg(null);
-      qc.invalidateQueries({ queryKey: ["crusher-sales-register"] });
+      invalidateCrusherGroups(qc, ["sales", "ledger", "dashboard"]);
     },
     onError: (e: Error) => setErrorMsg(e.message),
   });
@@ -188,7 +189,7 @@ function InvoicesContent({
       }),
     onSuccess: () => {
       setErrorMsg(null);
-      qc.invalidateQueries({ queryKey: ["crusher-sales-register"] });
+      invalidateCrusherGroups(qc, ["sales", "ledger", "dashboard"]);
     },
     onError: (e: Error) => setErrorMsg(e.message),
   });
@@ -202,8 +203,7 @@ function InvoicesContent({
     onSuccess: () => {
       setShowReturnModal(false);
       setErrorMsg(null);
-      qc.invalidateQueries({ queryKey: ["crusher-sales-register"] });
-      qc.invalidateQueries({ queryKey: ["crusher-inv"] });
+      invalidateCrusherGroups(qc, ["sales", "ledger", "inventory", "dashboard"]);
     },
     onError: (e: Error) => setErrorMsg(e.message),
   });
@@ -659,7 +659,7 @@ function InvoicesContent({
                   setRetForm({
                     ...retForm,
                     materialId: e.target.value,
-                    unitCode: m?.unit.code || "MT",
+                    unitCode: m?.unit.code || "CM",
                   });
                 }}
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"

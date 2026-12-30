@@ -8,6 +8,7 @@ import {
   hasCrusherPermission,
 } from "@/components/crusher/CrusherShell";
 import { apiFetch } from "@/lib/api";
+import { invalidateCrusherGroups } from "@/lib/crusher-invalidate";
 
 interface ExpensesOverviewResponse {
   builtinCategories: Array<{
@@ -135,8 +136,7 @@ function ExpensesContent({
     onSuccess: () => {
       setModal(null);
       setErrorMsg(null);
-      qc.invalidateQueries({ queryKey: ["crusher-expenses"] });
-      qc.invalidateQueries({ queryKey: ["crusher-profitability"] });
+      invalidateCrusherGroups(qc, ["expenses", "dashboard"]);
     },
     onError: (e: Error) => setErrorMsg(e.message),
   });
@@ -162,7 +162,7 @@ function ExpensesContent({
         body: JSON.stringify({ decision }),
       }),
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ["crusher-expenses"] });
+      invalidateCrusherGroups(qc, ["expenses", "dashboard"]);
     },
     onError: (e: Error) => setErrorMsg(e.message),
   });

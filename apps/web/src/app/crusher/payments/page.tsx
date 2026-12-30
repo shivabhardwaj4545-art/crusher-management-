@@ -10,6 +10,7 @@ import {
   hasCrusherPermission,
 } from "@/components/crusher/CrusherShell";
 import { apiFetch } from "@/lib/api";
+import { invalidateCrusherGroups } from "@/lib/crusher-invalidate";
 
 interface PaymentsOverviewData {
   summary: {
@@ -118,9 +119,13 @@ function PaymentsContent({
       setShowModal(false);
       setAllocMap({});
       setErrorMsg(null);
-      qc.invalidateQueries({ queryKey: ["crusher-payments"] });
-      qc.invalidateQueries({ queryKey: ["crusher-sales-register"] });
-      qc.invalidateQueries({ queryKey: ["crusher-customer-ledger"] });
+      invalidateCrusherGroups(qc, [
+        "payments",
+        "sales",
+        "ledger",
+        "parties",
+        "dashboard",
+      ]);
     },
     onError: (e: Error) => setErrorMsg(e.message),
   });
@@ -135,8 +140,13 @@ function PaymentsContent({
       setReverseId(null);
       setReverseReason("");
       setErrorMsg(null);
-      qc.invalidateQueries({ queryKey: ["crusher-payments"] });
-      qc.invalidateQueries({ queryKey: ["crusher-customer-ledger"] });
+      invalidateCrusherGroups(qc, [
+        "payments",
+        "sales",
+        "ledger",
+        "parties",
+        "dashboard",
+      ]);
     },
     onError: (e: Error) => setErrorMsg(e.message),
   });

@@ -8,6 +8,7 @@ import {
   hasCrusherPermission,
 } from "@/components/crusher/CrusherShell";
 import { apiFetch } from "@/lib/api";
+import { invalidateCrusherGroups } from "@/lib/crusher-invalidate";
 
 interface RenewalOverviewData {
   documents: Array<{
@@ -68,8 +69,7 @@ function RenewalsContent({ canCreate }: { canCreate: boolean }) {
       }),
     onSuccess: () => {
       setRenewDoc(null);
-      qc.invalidateQueries({ queryKey: ["crusher-compliance"] });
-      qc.invalidateQueries({ queryKey: ["crusher-expenses"] });
+      invalidateCrusherGroups(qc, ["compliance", "expenses", "dashboard"]);
     },
   });
 

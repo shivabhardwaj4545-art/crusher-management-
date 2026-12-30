@@ -99,7 +99,7 @@ export class SourcingService {
       const todayStr = new Date().toISOString().slice(0, 10);
       const todayDate = new Date(todayStr);
 
-      const [records, invoices, payments, returns] = await Promise.all([
+      const [records, invoices, payments, returns, breakdownRecords] = await Promise.all([
         tx.sourcingRecord.findMany({
           where: { organizationId },
           include: {
@@ -159,6 +159,21 @@ export class SourcingService {
           orderBy: { returnDate: "desc" },
           take: 50,
         }),
+        tx.sourcingRecord.findMany({
+          where: { organizationId, status: { not: "CANCELLED" } },
+          select: {
+            sourcingMode: true,
+            status: true,
+            totalAcquisitionCost: true,
+            items: {
+              select: {
+                unitCode: true,
+                orderedQty: true,
+                receivedQty: true,
+              },
+            },
+          },
+        }),
       ]);
 
       const todayRecords = records.filter(
@@ -187,6 +202,50 @@ export class SourcingService {
           new Prisma.Decimal(0)
         );
 
+      const summarizeBucket = (
+        rows: typeof breakdownRecords
+      ): {
+        count: number;
+        totalQty: string;
+        byUnit: Record<string, string>;
+        totalCost: string;
+      } => {
+        let totalQty = new Prisma.Decimal(0);
+        let totalCost = new Prisma.Decimal(0);
+        const unitMap = new Map<string, Prisma.Decimal>();
+
+        for (const r of rows) {
+          totalCost = totalCost.plus(r.totalAcquisitionCost);
+          for (const it of r.items) {
+            const qty = new Prisma.Decimal(
+              r.status === "RECEIVED" ? it.receivedQty : it.orderedQty
+            );
+            totalQty = totalQty.plus(qty);
+            const code = (it.unitCode || "CM").trim().toUpperCase();
+            unitMap.set(code, (unitMap.get(code) ?? new Prisma.Decimal(0)).plus(qty));
+          }
+        }
+
+        const byUnit: Record<string, string> = {};
+        for (const [k, v] of unitMap.entries()) {
+          byUnit[k] = v.toFixed(2);
+        }
+
+        return {
+          count: rows.length,
+          totalQty: totalQty.toFixed(2),
+          byUnit,
+          totalCost: totalCost.toFixed(2),
+        };
+      };
+
+      const ownSourceRows = breakdownRecords.filter((r) => r.sourcingMode === "OWN_SOURCE");
+      const supplierDroppedRows = breakdownRecords.filter(
+        (r) => r.sourcingMode === "SUPPLIER_DELIVERY"
+      );
+      const selfDroppedRows = breakdownRecords.filter((r) => r.sourcingMode === "SELF_PICKUP");
+      const partyRows = [...supplierDroppedRows, ...selfDroppedRows];
+
       const outstandingPayable = invoices.reduce((acc, inv) => {
         const due = new Prisma.Decimal(inv.totalAmount)
           .minus(inv.paidAmount)
@@ -204,6 +263,12 @@ export class SourcingService {
           totalRecords: records.length,
           openInvoicesCount: invoices.filter((i) => i.status !== "PAID").length,
           outstandingPayable: outstandingPayable.toFixed(2),
+          breakdown: {
+            ownSource: summarizeBucket(ownSourceRows),
+            partyTotal: summarizeBucket(partyRows),
+            supplierDropped: summarizeBucket(supplierDroppedRows),
+            selfDropped: summarizeBucket(selfDroppedRows),
+          },
         },
         records,
         invoices,

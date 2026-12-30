@@ -73,7 +73,7 @@ export class CrusherConfigService implements OnModuleInit, OnModuleDestroy {
           orderBy: { code: "asc" },
         }),
         tx.unitOfMeasure.findMany({
-          where: { organizationId },
+          where: { organizationId, code: { in: ["CM", "TRIP"] } },
           orderBy: { code: "asc" },
         }),
         tx.material.findMany({

@@ -8,6 +8,7 @@ import {
   hasCrusherPermission,
 } from "@/components/crusher/CrusherShell";
 import { apiFetch } from "@/lib/api";
+import { invalidateCrusherGroups } from "@/lib/crusher-invalidate";
 
 interface TransferRow {
   id: string;
@@ -115,8 +116,7 @@ function CivilTransfersContent({ canCreate }: { canCreate: boolean }) {
     onSuccess: () => {
       setShowCreate(false);
       setErrorMsg(null);
-      qc.invalidateQueries({ queryKey: ["crusher-civil-transfers"] });
-      qc.invalidateQueries({ queryKey: ["crusher-inv"] });
+      invalidateCrusherGroups(qc, ["inventory", "dashboard"]);
     },
     onError: (e: Error) => setErrorMsg(e.message),
   });
@@ -139,8 +139,7 @@ function CivilTransfersContent({ canCreate }: { canCreate: boolean }) {
     onSuccess: () => {
       setReceiveTarget(null);
       setErrorMsg(null);
-      qc.invalidateQueries({ queryKey: ["crusher-civil-transfers"] });
-      qc.invalidateQueries({ queryKey: ["crusher-inv"] });
+      invalidateCrusherGroups(qc, ["inventory", "dashboard"]);
     },
     onError: (e: Error) => setErrorMsg(e.message),
   });

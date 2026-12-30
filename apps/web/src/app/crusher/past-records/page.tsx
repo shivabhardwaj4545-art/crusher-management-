@@ -29,6 +29,7 @@ import {
   type CrusherMeUser,
 } from "@/components/crusher/CrusherShell";
 import { API_BASE_URL, apiFetch, refreshSessionOnce } from "@/lib/api";
+import { invalidateCrusherGroups } from "@/lib/crusher-invalidate";
 
 type PastImportType =
   | "CUSTOMER_BALANCES"
@@ -242,7 +243,7 @@ const IMPORT_CONFIGS: Record<
     sampleFileName: "template_past_sales_bills.csv",
     sampleCsv: [
       "Date,Bill / Slip No,Customer Name,Phone,Material,Quantity,Unit,Rate (Rs),GST %,Paid Amount (Rs),Payment Mode,Vehicle No",
-      "2026-11-10,OLD-SL-001,Raja Builders,9876543210,20mm Aggregate,15,MT,950,5,5000,CASH,AR-01-AB-1234",
+      "2026-11-10,OLD-SL-001,Raja Builders,9876543210,20mm Aggregate,15,CM,950,5,5000,CASH,AR-01-AB-1234",
       "18/11/2026,OLD-SL-002,Nandan Infra,9876501122,Stone Dust,10,CM,700,0,7000,UPI,AR-01-XY-7788",
     ].join("\n"),
     quickFields: [
@@ -252,7 +253,7 @@ const IMPORT_CONFIGS: Record<
       { key: "Phone", label: "Phone", placeholder: "9876543210" },
       { key: "Material", label: "Material", placeholder: "20mm Aggregate", defaultValue: "20mm Aggregate" },
       { key: "Quantity", label: "Qty *", placeholder: "10", defaultValue: "10" },
-      { key: "Unit", label: "Unit (MT/CM)", placeholder: "MT", defaultValue: "MT" },
+      { key: "Unit", label: "Unit (CM/TRIP)", placeholder: "CM", defaultValue: "CM" },
       { key: "Rate (Rs)", label: "Rate (Rs) *", placeholder: "950" },
       { key: "GST %", label: "GST %", placeholder: "5", defaultValue: "0" },
       { key: "Paid Amount (Rs)", label: "Paid (Rs)", placeholder: "0", defaultValue: "0" },
@@ -290,7 +291,7 @@ const IMPORT_CONFIGS: Record<
     sampleFileName: "template_past_purchases.csv",
     sampleCsv: [
       "Date,Bill / Invoice No,Supplier Name,Phone,Material / Description,Subtotal (Rs),GST Amount (Rs),Other Charges (Rs),Total Amount (Rs),Paid Amount (Rs),Payment Mode",
-      "2026-11-12,PUR-OLD-01,Siang Quarry Works,9876512345,Raw Boulders (200 MT),60000,3000,0,63000,20000,BANK_TRANSFER",
+      "2026-11-12,PUR-OLD-01,Siang Quarry Works,9876512345,Raw Boulders (200 CM),60000,3000,0,63000,20000,BANK_TRANSFER",
     ].join("\n"),
     quickFields: [
       { key: "Date", label: "Bill Date *", placeholder: "YYYY-MM-DD", defaultValue: "2026-11-15" },
@@ -461,11 +462,16 @@ function PastRecordsContent({ user }: { user: CrusherMeUser }) {
       setErrorMsg(null);
       setCommitResult(res);
       setPreviewData(res);
-      qc.invalidateQueries({ queryKey: ["crusher-past-records-history"] });
-      qc.invalidateQueries({ queryKey: ["crusher-customer-ledger"] });
-      qc.invalidateQueries({ queryKey: ["crusher-hub-overview"] });
-      qc.invalidateQueries({ queryKey: ["crusher-parties"] });
-      qc.invalidateQueries({ queryKey: ["crusher-payments"] });
+      invalidateCrusherGroups(qc, [
+        "pastRecords",
+        "ledger",
+        "payments",
+        "sales",
+        "sourcing",
+        "expenses",
+        "parties",
+        "dashboard",
+      ]);
     },
     onError: (err) => {
       setErrorMsg(err instanceof Error ? err.message : "Import failed");
@@ -820,7 +826,7 @@ function PastRecordsContent({ user }: { user: CrusherMeUser }) {
                   type="text"
                   value={pdfTitle}
                   onChange={(e) => setPdfTitle(e.target.value)}
-                  placeholder="e.g. JB Electronics Ledger Apr-Nov 2026"
+                  placeholder="e.g. JB Crusher Ledger Apr-Nov 2026"
                   className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs text-slate-900 focus:border-[#0F7097] focus:outline-none"
                 />
               </div>

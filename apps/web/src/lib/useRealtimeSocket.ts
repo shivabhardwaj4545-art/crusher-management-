@@ -8,19 +8,43 @@ import { API_BASE_URL } from "./api";
 export type ConnectionStatus = "live" | "reconnecting" | "offline";
 
 const EVENT_QUERY_MAP: Record<string, string[]> = {
-  "dashboard.kpi.updated": ["dashboard"],
-  "approval.requested": ["approvals"],
-  "approval.decided": ["approvals"],
+  "dashboard.kpi.updated": ["dashboard", "crusher-executive-dash", "crusher-profitability"],
+  "approval.requested": ["approvals", "crusher-orders", "crusher-expenses", "crusher-stock-adjustments"],
+  "approval.decided": ["approvals", "crusher-orders", "crusher-expenses", "crusher-stock-adjustments"],
   "notification.created": ["notifications"],
-  "inventory.low_stock": ["inventory"],
-  "inventory.movement.posted": ["inventory"],
-  "transfer.status_changed": ["transfers", "inventory"],
-  "dispatch.status_changed": ["crusher", "inventory"],
-  "weighment.completed": ["crusher"],
+  "inventory.low_stock": ["inventory", "crusher-inv", "crusher-production-inventory", "fuel", "crusher-executive-dash"],
+  "inventory.movement.posted": ["inventory", "crusher-inv", "crusher-production-inventory", "crusher-executive-dash"],
+  "transfer.status_changed": ["transfers", "crusher-civil-transfers", "inventory", "crusher-inv"],
+  "dispatch.status_changed": [
+    "crusher",
+    "crusher-sales-register",
+    "crusher-customer-ledger",
+    "crusher-executive-dash",
+    "crusher-inv",
+    "crusher-production-inventory",
+    "inventory",
+  ],
+  "weighment.completed": ["crusher", "crusher-sales-register", "crusher-executive-dash"],
   "dpr.submitted": ["dpr", "projects"],
   "dpr.reviewed": ["dpr", "projects"],
-  "payment.received": ["finance"],
-  "invoice.issued": ["finance"],
+  "payment.received": [
+    "finance",
+    "crusher-payments",
+    "crusher-customer-ledger",
+    "crusher-customer-statement",
+    "crusher-customer-gst-statement",
+    "crusher-sales-register",
+    "crusher-executive-dash",
+  ],
+  "invoice.issued": [
+    "finance",
+    "crusher-invoices",
+    "crusher-sales-register",
+    "crusher-customer-ledger",
+    "crusher-customer-statement",
+    "crusher-customer-gst-statement",
+    "crusher-executive-dash",
+  ],
 };
 
 export function useRealtimeSocket(enabled: boolean) {

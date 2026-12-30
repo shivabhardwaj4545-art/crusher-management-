@@ -104,7 +104,8 @@ export class CrusherHubService {
         salaryRecords,
         staffLoginsCount,
         salesReturns,
-        customerOpeningRows,
+        partyBalances,
+        purchaseReturns,
       ] = await Promise.all([
         tx.sourcingRecord.findMany({
           where: { organizationId, status: { not: "CANCELLED" }, ...plantFilter },
@@ -270,8 +271,18 @@ export class CrusherHubService {
           : Promise.resolve([]),
         tx.businessParty?.findMany
           ? tx.businessParty.findMany({
-              where: { organizationId, isCustomer: true, isActive: true },
-              select: { openingBalance: true },
+              where: {
+                organizationId,
+                isActive: true,
+                OR: [{ isCustomer: true }, { isSupplier: true }],
+              },
+              select: { isCustomer: true, isSupplier: true, openingBalance: true },
+            })
+          : Promise.resolve([]),
+        tx.purchaseReturn?.findMany
+          ? tx.purchaseReturn.findMany({
+              where: { organizationId },
+              select: { creditNoteAmount: true },
             })
           : Promise.resolve([]),
       ]);
@@ -327,10 +338,9 @@ export class CrusherHubService {
         .filter((e) => e.expenseDate.toISOString().slice(0, 7) === monthPrefix)
         .reduce((s, e) => s.plus(e.amount), new Prisma.Decimal(0));
 
-      const customerOpeningTotal = customerOpeningRows.reduce(
-        (s, c) => s.plus(c.openingBalance),
-        new Prisma.Decimal(0)
-      );
+      const customerOpeningTotal = partyBalances
+        .filter((p) => p.isCustomer !== false)
+        .reduce((s, c) => s.plus(c.openingBalance), new Prisma.Decimal(0));
       const totalCustomerInvoiced = invoices.reduce(
         (s, i) => s.plus(i.totalAmount),
         new Prisma.Decimal(0)
@@ -348,12 +358,28 @@ export class CrusherHubService {
         .minus(totalCustomerPayments)
         .minus(totalSalesReturns);
 
-      const outstandingSupplierRs = purchaseInvoices.reduce((s, p) => {
-        const due = new Prisma.Decimal(p.totalAmount)
-          .minus(p.paidAmount)
-          .minus(p.creditedAmount ?? 0);
-        return due.gt(0) ? s.plus(due) : s;
-      }, new Prisma.Decimal(0));
+      const supplierOpeningTotal = partyBalances
+        .filter((p) => Boolean(p.isSupplier))
+        .reduce((s, p) => s.plus(p.openingBalance), new Prisma.Decimal(0));
+      const totalSupInvoiced = purchaseInvoices.reduce(
+        (s, p) => s.plus(p.totalAmount),
+        new Prisma.Decimal(0)
+      );
+      const totalSupPaid = supplierPayments.reduce(
+        (s, p) => s.plus(p.amount),
+        new Prisma.Decimal(0)
+      );
+      const totalSupReturns = purchaseReturns.reduce(
+        (s, r) => s.plus(r.creditNoteAmount),
+        new Prisma.Decimal(0)
+      );
+      const outstandingSupplierRs = Prisma.Decimal.max(
+        new Prisma.Decimal(0),
+        supplierOpeningTotal
+          .plus(totalSupInvoiced)
+          .minus(totalSupPaid)
+          .minus(totalSupReturns)
+      );
 
       // Operational KPIs
       const todaySourcing = sourcing.filter((r) => inPeriod(r.purchaseDate));
@@ -1340,6 +1366,7 @@ export class CrusherHubService {
         suppliers,
         purchaseInvoices,
         supplierPayments,
+        purchaseReturns,
       ] = await Promise.all([
         tx.firmProfile.findUnique({ where: { organizationId } }),
         tx.salesDispatch.findMany({
@@ -1417,10 +1444,29 @@ export class CrusherHubService {
           },
           select: {
             customerId: true,
+            invoiceNumber: true,
+            customerName: true,
+            vehicleNumbers: true,
+            subtotal: true,
+            discountAmount: true,
+            transportCharges: true,
+            royaltyCharges: true,
             totalAmount: true,
             paidAmount: true,
             taxAmount: true,
+            status: true,
             createdAt: true,
+            items: {
+              select: {
+                description: true,
+                quantity: true,
+                unitCode: true,
+                unitRate: true,
+              },
+            },
+            dispatchAllocations: {
+              select: { dispatchId: true },
+            },
           },
         }),
         tx.customerPayment.findMany({
@@ -1452,6 +1498,7 @@ export class CrusherHubService {
             code: true,
             name: true,
             phone: true,
+            openingBalance: true,
           },
           orderBy: { name: "asc" },
         }),
@@ -1472,7 +1519,7 @@ export class CrusherHubService {
         tx.supplierPayment.findMany({
           where: {
             organizationId,
-            paymentDate: { gte: startUtc, lte: endUtc },
+            paymentDate: { lte: endUtc },
           },
           select: {
             supplierId: true,
@@ -1481,6 +1528,19 @@ export class CrusherHubService {
             paymentDate: true,
           },
         }),
+        tx.purchaseReturn?.findMany
+          ? tx.purchaseReturn.findMany({
+              where: {
+                organizationId,
+                returnDate: { lte: endUtc },
+              },
+              select: {
+                supplierId: true,
+                creditNoteAmount: true,
+                returnDate: true,
+              },
+            })
+          : Promise.resolve([]),
       ]);
 
       const firm = {
@@ -1490,7 +1550,7 @@ export class CrusherHubService {
         gstin: firmProfile?.gstin || null,
       };
 
-      const salesRecords = dispatches.map((d) => {
+      const dispatchSalesRecords = dispatches.map((d) => {
         const itemsSubtotal = d.items.reduce(
           (s, i) => s.plus(i.lineAmount).minus(i.discountAmount),
           new Prisma.Decimal(0)
@@ -1530,6 +1590,54 @@ export class CrusherHubService {
           status: linkedInv?.status || d.status,
         };
       });
+
+      const standaloneInvoiceSales = invoices
+        .filter(
+          (inv) =>
+            Array.isArray(inv.dispatchAllocations) &&
+            inv.dispatchAllocations.length === 0 &&
+            inv.createdAt >= startUtc &&
+            inv.createdAt <= endUtc
+        )
+        .map((inv) => {
+          const itemsSub = new Prisma.Decimal(inv.subtotal ?? 0).minus(
+            inv.discountAmount ?? 0
+          );
+          const gstDec = new Prisma.Decimal(inv.taxAmount ?? 0);
+          const extra = new Prisma.Decimal(inv.transportCharges ?? 0).plus(
+            inv.royaltyCharges ?? 0
+          );
+          const total = new Prisma.Decimal(inv.totalAmount);
+          const paid = Prisma.Decimal.min(total, new Prisma.Decimal(inv.paidAmount));
+          const due = Prisma.Decimal.max(new Prisma.Decimal(0), total.minus(paid));
+          return {
+            date: inv.createdAt.toISOString().slice(0, 10),
+            serialNo: inv.invoiceNumber,
+            dispatchNumber: inv.invoiceNumber,
+            challanNumber: inv.invoiceNumber,
+            transitDocNo: "",
+            customerName: inv.customerName || "Customer",
+            vehicleNumber: inv.vehicleNumbers || "",
+            driverName: "",
+            materialsSummary: (inv.items ?? [])
+              .map(
+                (i) =>
+                  `${i.description} (${Number(i.quantity)} ${i.unitCode} @ ${Number(i.unitRate)})`
+              )
+              .join("; "),
+            subtotalRs: itemsSub.toFixed(2),
+            gstRs: gstDec.toFixed(2),
+            transportRoyaltyRs: extra.toFixed(2),
+            totalAmountRs: total.toFixed(2),
+            paidAmountRs: paid.toFixed(2),
+            balanceDueRs: due.toFixed(2),
+            status: inv.status,
+          };
+        });
+
+      const salesRecords = [...dispatchSalesRecords, ...standaloneInvoiceSales].sort(
+        (a, b) => a.date.localeCompare(b.date)
+      );
 
       const purchaseRecords = sourcingRecords.map((r) => {
         const extraDec = new Prisma.Decimal(r.transportCharges)
@@ -1655,28 +1763,47 @@ export class CrusherHubService {
             Math.abs(Number(row.closingDueRs)) > 0.009
         );
 
+      const monthSupplierPayments = supplierPayments.filter(
+        (p) => p.paymentDate >= startUtc && p.paymentDate <= endUtc
+      );
+
       const supplierCreditSummary = suppliers
         .map((s) => {
           const supInvs = purchaseInvoices.filter((p) => p.supplierId === s.id);
+          const supPays = supplierPayments.filter((p) => p.supplierId === s.id);
+          const supRets = purchaseReturns.filter((r) => r.supplierId === s.id);
           const monthPurchases = supInvs
             .filter((p) => p.invoiceDate >= startUtc && p.invoiceDate <= endUtc)
             .reduce((acc, p) => acc.plus(p.totalAmount), new Prisma.Decimal(0));
-          const monthPaid = supplierPayments
+          const monthPaid = monthSupplierPayments
             .filter((p) => p.supplierId === s.id)
             .reduce((acc, p) => acc.plus(p.amount), new Prisma.Decimal(0));
-          const closingPayable = supInvs.reduce((acc, p) => {
-            const open = new Prisma.Decimal(p.totalAmount)
-              .minus(p.paidAmount)
-              .minus(p.creditedAmount ?? 0);
-            return open.gt(0) ? acc.plus(open) : acc;
-          }, new Prisma.Decimal(0));
+          const totalInvoicedToEnd = supInvs.reduce(
+            (acc, p) => acc.plus(p.totalAmount),
+            new Prisma.Decimal(0)
+          );
+          const totalPaidToEnd = supPays.reduce(
+            (acc, p) => acc.plus(p.amount),
+            new Prisma.Decimal(0)
+          );
+          const totalReturnsToEnd = supRets.reduce(
+            (acc, r) => acc.plus(r.creditNoteAmount),
+            new Prisma.Decimal(0)
+          );
+          const closingPayable = new Prisma.Decimal(s.openingBalance ?? 0)
+            .plus(totalInvoicedToEnd)
+            .minus(totalPaidToEnd)
+            .minus(totalReturnsToEnd);
           return {
             code: s.code,
             name: s.name,
             phone: s.phone || "",
             monthPurchasesRs: monthPurchases.toFixed(2),
             monthPaidRs: monthPaid.toFixed(2),
-            closingPayableDueRs: closingPayable.toFixed(2),
+            closingPayableDueRs: Prisma.Decimal.max(
+              new Prisma.Decimal(0),
+              closingPayable
+            ).toFixed(2),
           };
         })
         .filter(
@@ -1702,7 +1829,7 @@ export class CrusherHubService {
 
       const purchasesMaterialRs = sumDec(purchaseRecords.map((r) => r.materialValueRs));
       const purchasesTotalCostRs = sumDec(purchaseRecords.map((r) => r.totalCostRs));
-      const supplierPaidInMonthRs = supplierPayments.reduce(
+      const supplierPaidInMonthRs = monthSupplierPayments.reduce(
         (s, p) => s.plus(p.amount),
         new Prisma.Decimal(0)
       );

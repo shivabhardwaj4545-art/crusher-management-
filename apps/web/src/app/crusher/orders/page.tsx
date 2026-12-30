@@ -96,7 +96,7 @@ function OrdersContent({
     remarks: "",
   });
   const [orderItems, setOrderItems] = useState([
-    { materialId: "", unitCode: "MT", orderedQty: "", requestedRate: "", reason: "" },
+    { materialId: "", unitCode: "CM", orderedQty: "", requestedRate: "", reason: "" },
   ]);
 
   const [plForm, setPlForm] = useState({
@@ -104,7 +104,7 @@ function OrdersContent({
     customerCategory: "ALL",
     effectiveDate: new Date().toISOString().slice(0, 10),
     materialId: "",
-    unitCode: "MT",
+    unitCode: "CM",
     standardRate: "",
     minimumRate: "",
     taxPercent: "5",
@@ -461,7 +461,7 @@ function OrdersContent({
                       ...orderItems,
                       {
                         materialId: "",
-                        unitCode: "MT",
+                        unitCode: "CM",
                         orderedQty: "",
                         requestedRate: "",
                         reason: "",
@@ -496,16 +496,18 @@ function OrdersContent({
                       </option>
                     ))}
                   </select>
-                  <input
-                    type="text"
-                    value={line.unitCode}
+                  <select
+                    value={line.unitCode === "TRIP" ? "TRIP" : "CM"}
                     onChange={(e) => {
                       const next = [...orderItems];
                       next[idx].unitCode = e.target.value;
                       setOrderItems(next);
                     }}
-                    className="col-span-1 rounded border border-slate-300 px-2 py-1.5 text-xs"
-                  />
+                    className="col-span-1 rounded border border-slate-300 bg-white px-1.5 py-1.5 text-xs font-semibold"
+                  >
+                    <option value="CM">CM</option>
+                    <option value="TRIP">TRIP</option>
+                  </select>
                   <input
                     type="number"
                     placeholder="Qty"
@@ -595,7 +597,7 @@ function OrdersContent({
                   setPlForm({
                     ...plForm,
                     materialId: e.target.value,
-                    unitCode: mat?.unit.code || "MT",
+                    unitCode: mat?.unit.code || "CM",
                   });
                 }}
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"

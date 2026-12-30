@@ -8,6 +8,7 @@ import {
   hasCrusherPermission,
 } from "@/components/crusher/CrusherShell";
 import { apiFetch } from "@/lib/api";
+import { invalidateCrusherGroups } from "@/lib/crusher-invalidate";
 
 interface PurchaseInvoiceRow {
   id: string;
@@ -141,8 +142,7 @@ function PurchasePaymentsContent({
       setInvNo("");
       setInvSubtotal("");
       setShowAddInv(false);
-      queryClient.invalidateQueries({ queryKey: ["sourcing"] });
-      queryClient.invalidateQueries({ queryKey: ["crusher-executive-dash"] });
+      invalidateCrusherGroups(queryClient, ["sourcing", "parties", "dashboard"]);
     },
     onError: (err) =>
       setErrorMsg(err instanceof Error ? err.message : "Failed to save invoice"),
@@ -169,8 +169,7 @@ function PurchasePaymentsContent({
       setPayRef("");
       setPayInvoiceId("");
       setShowAddPay(false);
-      queryClient.invalidateQueries({ queryKey: ["sourcing"] });
-      queryClient.invalidateQueries({ queryKey: ["crusher-executive-dash"] });
+      invalidateCrusherGroups(queryClient, ["sourcing", "parties", "dashboard"]);
     },
     onError: (err) =>
       setErrorMsg(err instanceof Error ? err.message : "Failed to record payment"),
@@ -193,8 +192,7 @@ function PurchasePaymentsContent({
       setRetAmount("");
       setRetReason("");
       setShowAddReturn(false);
-      queryClient.invalidateQueries({ queryKey: ["sourcing"] });
-      queryClient.invalidateQueries({ queryKey: ["crusher-executive-dash"] });
+      invalidateCrusherGroups(queryClient, ["sourcing", "parties", "inventory", "dashboard"]);
     },
     onError: (err) =>
       setErrorMsg(err instanceof Error ? err.message : "Failed to post return"),

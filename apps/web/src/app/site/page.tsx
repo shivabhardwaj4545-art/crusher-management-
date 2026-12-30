@@ -236,7 +236,7 @@ export default function EmployeeSitePortalPage() {
       {
         materialId: firstNonCement?.id ?? "CUSTOM",
         customName: "",
-        unitLabel: firstNonCement?.unit.code ?? "MT",
+        unitLabel: firstNonCement?.unit.code ?? "CM",
         quantity: "",
       },
     ]);

@@ -9,6 +9,7 @@ import {
 } from "@/components/crusher/CrusherShell";
 import { MaterialAutocompleteInput } from "@/components/crusher/MaterialAutocompleteInput";
 import { apiFetch } from "@/lib/api";
+import { invalidateCrusherGroups } from "@/lib/crusher-invalidate";
 
 interface SourceRow {
   id: string;
@@ -80,7 +81,7 @@ function SourcesContent({
   const [newName, setNewName] = useState("");
   const [materialId, setMaterialId] = useState("");
   const [materialName, setMaterialName] = useState("");
-  const [unitCode, setUnitCode] = useState("MT");
+  const [unitCode, setUnitCode] = useState("CM");
   const [location, setLocation] = useState<string | null>(null);
   const [ownershipType, setOwnershipType] = useState("OWNED");
   const [quantitySourced, setQuantitySourced] = useState("");
@@ -149,7 +150,7 @@ function SourcesContent({
     [productOptions, materialId, materialName]
   );
 
-  const activeUnitCode = effectiveMaterial?.unit.code || unitCode || "MT";
+  const activeUnitCode = effectiveMaterial?.unit.code || unitCode || "CM";
 
   const displayLocation =
     location !== null ? location : effectiveSource?.location ?? "";
@@ -327,13 +328,14 @@ function SourcesContent({
       setNewName("");
       setMaterialId("");
       setMaterialName("");
-      setUnitCode("MT");
+      setUnitCode("CM");
       setLocation(null);
-      queryClient.invalidateQueries({ queryKey: ["crusher-master"] });
-      queryClient.invalidateQueries({ queryKey: ["crusher-materials-list"] });
-      queryClient.invalidateQueries({ queryKey: ["sourcing"] });
-      queryClient.invalidateQueries({ queryKey: ["inventory"] });
-      queryClient.invalidateQueries({ queryKey: ["crusher-dashboard"] });
+      invalidateCrusherGroups(queryClient, [
+        "master",
+        "sourcing",
+        "inventory",
+        "dashboard",
+      ]);
     },
     onError: (err) => {
       setSuccessMsg(null);
@@ -494,9 +496,9 @@ function SourcesContent({
                   className="w-20 shrink-0 rounded-xl border border-slate-300 bg-white px-2 py-2.5 text-xs font-semibold disabled:bg-slate-50 disabled:text-slate-600"
                   title="Unit"
                 >
-                  <option value="MT">MT</option>
                   <option value="CM">CM (m³)</option>
-                  {activeUnitCode && !["MT", "CM"].includes(activeUnitCode) && (
+                  <option value="TRIP">TRIP</option>
+                  {activeUnitCode && !["CM", "TRIP"].includes(activeUnitCode) && (
                     <option value={activeUnitCode}>{activeUnitCode}</option>
                   )}
                 </select>
@@ -681,7 +683,7 @@ function SourcesContent({
                       Total Material Sourced
                     </span>
                     <span className="font-mono text-sm font-bold text-emerald-700">
-                      {Number(s.extractedToDate).toLocaleString("en-IN")} MT
+                      {Number(s.extractedToDate).toLocaleString("en-IN")} CM
                     </span>
                   </div>
 

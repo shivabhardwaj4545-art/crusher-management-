@@ -793,6 +793,21 @@ export class ProductionService {
         };
       });
 
+      const allUnitCodes = new Set(
+        [...normalizedInputs, ...normalizedOutputs].map((x) => x.unitCode.trim().toUpperCase())
+      );
+      if (hasMixedUnits && allUnitCodes.size === 1) {
+        hasMixedUnits = false;
+        totalInputMt = preparedInputs.reduce(
+          (s, i) => s.plus(i.quantityConsumed),
+          new Prisma.Decimal(0)
+        );
+        totalOutputMt = rawOutputs.reduce(
+          (s, o) => s.plus(o.qty),
+          new Prisma.Decimal(0)
+        );
+      }
+
       // Cost allocation
       const method = input.costAllocationMethod || "PROPORTIONAL_OUTPUT_QTY";
       const mainOutputs = rawOutputs.some((o) => !o.isByProduct)

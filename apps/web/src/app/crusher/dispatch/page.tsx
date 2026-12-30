@@ -30,6 +30,7 @@ import {
   type CustomerOption,
 } from "@/components/crusher/CustomerAutocompleteInput";
 import { apiFetch } from "@/lib/api";
+import { invalidateCrusherGroups } from "@/lib/crusher-invalidate";
 
 interface WarehouseOption {
   id: string;
@@ -151,7 +152,7 @@ function DispatchContent({
   const [lines, setLines] = useState<SlipLineItem[]>([
     {
       materialId: "",
-      unitCode: "MT",
+      unitCode: "CM",
       rate: "",
       quantity: "",
       amount: "",
@@ -366,7 +367,7 @@ function DispatchContent({
     setLines([
       {
         materialId: "",
-        unitCode: "MT",
+        unitCode: "CM",
         rate: "",
         quantity: "",
         amount: "",
@@ -438,7 +439,7 @@ function DispatchContent({
             items: validLines.map((l) => ({
               warehouseId: finishedWarehouse.id,
               materialId: l.materialId,
-              unitCode: l.unitCode || "MT",
+              unitCode: l.unitCode || "CM",
               loadedQty: String(l.quantity),
               dispatchedQty: String(l.quantity),
               lineAmount: String(l.amount),
@@ -460,15 +461,15 @@ function DispatchContent({
       setLastCreated(slip);
       resetForNextSlip();
 
-      qc.invalidateQueries({ queryKey: ["crusher-sales-register"] });
-      qc.invalidateQueries({ queryKey: ["crusher-customer-ledger"] });
-      qc.invalidateQueries({ queryKey: ["crusher-payments"] });
-      qc.invalidateQueries({ queryKey: ["crusher-fleet-vehicles"] });
-      qc.invalidateQueries({ queryKey: ["crusher-fleet"] });
-      qc.invalidateQueries({ queryKey: ["crusher-invoices"] });
-      qc.invalidateQueries({ queryKey: ["parties-customers"] });
-      qc.invalidateQueries({ queryKey: ["crusher-orders"] });
-      qc.invalidateQueries({ queryKey: ["crusher-production-inventory"] });
+      invalidateCrusherGroups(qc, [
+        "sales",
+        "payments",
+        "ledger",
+        "inventory",
+        "fleet",
+        "parties",
+        "dashboard",
+      ]);
 
       if (shouldPrint) {
         let initialWhatsapp: (WhatsappDispatchResult & { pdfBlob?: Blob; error?: string }) | null =
@@ -522,7 +523,7 @@ function DispatchContent({
     setLines((prev) =>
       prev.map((l, i) => {
         if (i !== idx) return l;
-        const unitCode = mat?.unit?.code || "MT";
+        const unitCode = mat?.unit?.code || "CM";
         const stdRate = Number(mat?.defaultSellingRate || 0);
         const rateStr = stdRate > 0 ? String(stdRate) : "";
         const qty = Number(l.quantity || 0);
@@ -919,7 +920,7 @@ function DispatchContent({
                     ...prev,
                     {
                       materialId: "",
-                      unitCode: "MT",
+                      unitCode: "CM",
                       rate: "",
                       quantity: "",
                       amount: "",
@@ -980,17 +981,34 @@ function DispatchContent({
 
                   <div className="min-w-0 sm:col-span-3">
                     <label className="block whitespace-nowrap text-[11px] font-medium leading-4 text-slate-600">
-                      Quantity ({line.unitCode}) *
+                      Quantity &amp; Unit *
                     </label>
-                    <input
-                      type="number"
-                      step="any"
-                      min="0"
-                      value={line.quantity}
-                      onChange={(e) => handleQtyChange(idx, e.target.value)}
-                      placeholder="e.g. 250"
-                      className="mt-1 h-[38px] w-full min-w-0 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-semibold"
-                    />
+                    <div className="mt-1 flex gap-1.5">
+                      <input
+                        type="number"
+                        step="any"
+                        min="0"
+                        value={line.quantity}
+                        onChange={(e) => handleQtyChange(idx, e.target.value)}
+                        placeholder="e.g. 250"
+                        className="h-[38px] w-full min-w-0 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-semibold"
+                      />
+                      <select
+                        value={line.unitCode === "TRIP" ? "TRIP" : "CM"}
+                        onChange={(e) =>
+                          setLines((prev) =>
+                            prev.map((row, i) =>
+                              i === idx ? { ...row, unitCode: e.target.value } : row
+                            )
+                          )
+                        }
+                        className="h-[38px] w-20 shrink-0 rounded-lg border border-slate-300 bg-white px-2 text-xs font-bold text-slate-800"
+                        title="Unit"
+                      >
+                        <option value="CM">CM</option>
+                        <option value="TRIP">TRIP</option>
+                      </select>
+                    </div>
                   </div>
 
                   <div className="min-w-0 sm:col-span-2">

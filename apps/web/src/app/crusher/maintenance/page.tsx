@@ -8,6 +8,7 @@ import {
   hasCrusherPermission,
 } from "@/components/crusher/CrusherShell";
 import { apiFetch } from "@/lib/api";
+import { invalidateCrusherGroups } from "@/lib/crusher-invalidate";
 
 interface FleetOverview {
   vehicles: Array<{ id: string; registrationNo: string; model: string }>;
@@ -74,7 +75,7 @@ function MaintenanceContent({ canCreate }: { canCreate: boolean }) {
       setPartsCost("0");
       setLabourCost("0");
       setShowAdd(false);
-      queryClient.invalidateQueries({ queryKey: ["crusher-fleet"] });
+      invalidateCrusherGroups(queryClient, ["fleet", "expenses", "dashboard"]);
     },
   });
 

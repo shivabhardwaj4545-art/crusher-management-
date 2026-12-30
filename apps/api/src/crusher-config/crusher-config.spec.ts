@@ -200,7 +200,7 @@ describe("Crusher Phase 1: Foundation, Master Data & Role Matrix", () => {
       classification: "RAW_MATERIAL",
       defaultPurchaseRate: new Prisma.Decimal("450"),
       defaultSellingRate: new Prisma.Decimal("0"),
-      unit: { id: "u-mt", code: "MT", name: "Metric Ton" },
+      unit: { id: "u-cm", code: "CM", name: "Cubic Meter (CM)" },
     });
     const auditCreate = vi.fn().mockResolvedValue({});
 
@@ -208,13 +208,13 @@ describe("Crusher Phase 1: Foundation, Master Data & Role Matrix", () => {
       {
         material: { findFirst: vi.fn().mockResolvedValue(null), create: matCreate },
         unitOfMeasure: {
-          findFirst: vi.fn().mockResolvedValue({ id: "u-mt", code: "MT", name: "Metric Ton" }),
+          findFirst: vi.fn().mockResolvedValue({ id: "u-cm", code: "CM", name: "Cubic Meter (CM)" }),
         },
         auditLog: { create: auditCreate },
       } as never,
       "org-1",
       "user-1",
-      { name: "River Sand", unitCode: "MT", defaultPurchaseRate: "450" }
+      { name: "River Sand", unitCode: "CM", defaultPurchaseRate: "450" }
     );
 
     expect(created.id).toBe("mat-new");
@@ -236,7 +236,7 @@ describe("Crusher Phase 1: Foundation, Master Data & Role Matrix", () => {
       classification: "RAW_MATERIAL",
       defaultPurchaseRate: new Prisma.Decimal("320"),
       defaultSellingRate: new Prisma.Decimal("500"),
-      unit: { id: "u-mt", code: "MT", name: "Metric Ton" },
+      unit: { id: "u-cm", code: "CM", name: "Cubic Meter (CM)" },
     });
     const reused = await resolveOrCreateMaterialInTx(
       {
@@ -253,7 +253,7 @@ describe("Crusher Phase 1: Foundation, Master Data & Role Matrix", () => {
             isActive: true,
             defaultPurchaseRate: new Prisma.Decimal("0"),
             defaultSellingRate: new Prisma.Decimal("500"),
-            unit: { id: "u-mt", code: "MT", name: "Metric Ton" },
+            unit: { id: "u-cm", code: "CM", name: "Cubic Meter (CM)" },
           }),
           update: matUpdate,
         },

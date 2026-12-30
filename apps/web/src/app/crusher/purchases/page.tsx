@@ -7,11 +7,13 @@ import {
   ArrowLeft,
   CheckCircle2,
   History,
+  Mountain,
   PackageCheck,
   Plus,
   Search,
   ShoppingCart,
   Truck,
+  Users,
 } from "lucide-react";
 import {
   CrusherShell,
@@ -20,6 +22,14 @@ import {
 import { CustomerAutocompleteInput } from "@/components/crusher/CustomerAutocompleteInput";
 import { MaterialAutocompleteInput } from "@/components/crusher/MaterialAutocompleteInput";
 import { apiFetch } from "@/lib/api";
+import { invalidateCrusherGroups } from "@/lib/crusher-invalidate";
+
+interface ProcurementBucket {
+  count: number;
+  totalQty: string;
+  byUnit: Record<string, string>;
+  totalCost: string;
+}
 
 interface SourcingOverviewResponse {
   todayDate: string;
@@ -31,6 +41,12 @@ interface SourcingOverviewResponse {
     totalRecords: number;
     openInvoicesCount: number;
     outstandingPayable: string;
+    breakdown?: {
+      ownSource: ProcurementBucket;
+      partyTotal: ProcurementBucket;
+      supplierDropped: ProcurementBucket;
+      selfDropped: ProcurementBucket;
+    };
   };
   records: Array<{
     id: string;
@@ -82,9 +98,18 @@ interface WarehouseOption {
 
 function shipmentLabel(mode: string): string {
   if (mode === "SUPPLIER_DELIVERY") return "Supplier Dropped";
-  if (mode === "SELF_PICKUP") return "Self Bought";
+  if (mode === "SELF_PICKUP") return "Self Dropped";
   if (mode === "OWN_SOURCE") return "Own Source";
   return mode;
+}
+
+function formatBucketQty(bucket?: ProcurementBucket): string {
+  if (!bucket || !bucket.byUnit) return "0 CM";
+  const entries = Object.entries(bucket.byUnit).filter(([, v]) => Number(v) > 0);
+  if (entries.length === 0) return "0 CM";
+  return entries
+    .map(([unit, val]) => `${Number(val).toLocaleString("en-IN")} ${unit}`)
+    .join(" · ");
 }
 
 function PurchasesContent({ canCreate }: { canCreate: boolean }) {
@@ -100,7 +125,7 @@ function PurchasesContent({ canCreate }: { canCreate: boolean }) {
   );
   const [materialId, setMaterialId] = useState("");
   const [materialName, setMaterialName] = useState("");
-  const [unitCode, setUnitCode] = useState("MT");
+  const [unitCode, setUnitCode] = useState("CM");
   const [quantity, setQuantity] = useState("");
   const [rate, setRate] = useState<string | null>(null);
   const [totalAmount, setTotalAmount] = useState("");
@@ -164,7 +189,7 @@ function PurchasesContent({ canCreate }: { canCreate: boolean }) {
     [purchasableMaterials, materialId, materialName]
   );
 
-  const activeUnitCode = selectedMaterial?.unit.code || unitCode || "MT";
+  const activeUnitCode = selectedMaterial?.unit.code || unitCode || "CM";
   const activeRate =
     rate !== null ? rate : selectedMaterial?.defaultPurchaseRate ?? "";
 
@@ -213,7 +238,11 @@ function PurchasesContent({ canCreate }: { canCreate: boolean }) {
     const list = overview?.records ?? [];
     const q = search.trim().toLowerCase();
     return list.filter((r) => {
-      if (shipmentFilter !== "ALL" && r.sourcingMode !== shipmentFilter) {
+      if (shipmentFilter === "PARTY_ALL") {
+        if (r.sourcingMode !== "SUPPLIER_DELIVERY" && r.sourcingMode !== "SELF_PICKUP") {
+          return false;
+        }
+      } else if (shipmentFilter !== "ALL" && r.sourcingMode !== shipmentFilter) {
         return false;
       }
       if (!q) return true;
@@ -296,7 +325,7 @@ function PurchasesContent({ canCreate }: { canCreate: boolean }) {
       setSupplierName("");
       setMaterialId("");
       setMaterialName("");
-      setUnitCode("MT");
+      setUnitCode("CM");
       setQuantity("");
       setRate(null);
       setTotalAmount("");
@@ -304,13 +333,13 @@ function PurchasesContent({ canCreate }: { canCreate: boolean }) {
       setPaymentMethod("CASH");
       setPaidAmount("");
       setPaymentRef("");
-      queryClient.invalidateQueries({ queryKey: ["sourcing"] });
-      queryClient.invalidateQueries({ queryKey: ["parties", "supplier"] });
-      queryClient.invalidateQueries({ queryKey: ["inventory"] });
-      queryClient.invalidateQueries({ queryKey: ["crusher-master"] });
-      queryClient.invalidateQueries({ queryKey: ["crusher-materials-list"] });
-      queryClient.invalidateQueries({ queryKey: ["crusher-dashboard"] });
-      queryClient.invalidateQueries({ queryKey: ["crusher-executive-dash"] });
+      invalidateCrusherGroups(queryClient, [
+        "sourcing",
+        "parties",
+        "inventory",
+        "master",
+        "dashboard",
+      ]);
     },
     onError: (err) => {
       setSuccessMsg(null);
@@ -327,12 +356,17 @@ function PurchasesContent({ canCreate }: { canCreate: boolean }) {
         }),
       }),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["sourcing"] });
-      queryClient.invalidateQueries({ queryKey: ["inventory"] });
+      invalidateCrusherGroups(queryClient, ["sourcing", "inventory", "dashboard"]);
     },
   });
 
   const records = overview?.records ?? [];
+  const breakdown = overview?.summary?.breakdown;
+
+  const openFilteredPast = (modeFilter: string) => {
+    setShipmentFilter(modeFilter);
+    setView("past");
+  };
 
   return (
     <div className="space-y-5">
@@ -347,12 +381,18 @@ function PurchasesContent({ canCreate }: { canCreate: boolean }) {
               Purchase &amp; Sourcing
             </h1>
             <p className="text-xs text-slate-500">
-              Record raw material purchases and track supplier-dropped or self-bought shipments.
+              Record raw material purchases and track own source vs party (supplier-dropped / self-dropped) shipments.
             </p>
           </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <Link
+            href="/crusher/sources"
+            className="rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+          >
+            Own Source Master →
+          </Link>
           <Link
             href="/crusher/purchase-payments"
             className="rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
@@ -382,6 +422,89 @@ function PurchasesContent({ canCreate }: { canCreate: boolean }) {
             </button>
           )}
         </div>
+      </div>
+
+      {/* Own Source vs Party (Supplier Dropped / Self Dropped) Breakdown */}
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        <button
+          type="button"
+          onClick={() => openFilteredPast("OWN_SOURCE")}
+          className="rounded-2xl border border-[#0F7097]/30 bg-white p-4 text-left shadow-xs transition hover:border-[#0F7097] hover:bg-[#0F7097]/5"
+        >
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-bold tracking-wide text-[#0F7097] uppercase">
+              Own Source Procured
+            </span>
+            <Mountain className="h-4 w-4 text-[#0F7097]" />
+          </div>
+          <p className="mt-2 font-mono text-lg font-extrabold text-slate-900">
+            {formatBucketQty(breakdown?.ownSource)}
+          </p>
+          <p className="mt-1 text-[11px] text-slate-500">
+            {breakdown?.ownSource.count ?? 0} entries · Cost ₹
+            {Number(breakdown?.ownSource.totalCost ?? 0).toLocaleString("en-IN")}
+          </p>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => openFilteredPast("PARTY_ALL")}
+          className="rounded-2xl border border-slate-200 bg-white p-4 text-left shadow-xs transition hover:border-slate-400 hover:bg-slate-50"
+        >
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-bold tracking-wide text-slate-600 uppercase">
+              Procured From Party
+            </span>
+            <Users className="h-4 w-4 text-slate-600" />
+          </div>
+          <p className="mt-2 font-mono text-lg font-extrabold text-slate-900">
+            {formatBucketQty(breakdown?.partyTotal)}
+          </p>
+          <p className="mt-1 text-[11px] text-slate-500">
+            {breakdown?.partyTotal.count ?? 0} party purchases · ₹
+            {Number(breakdown?.partyTotal.totalCost ?? 0).toLocaleString("en-IN")}
+          </p>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => openFilteredPast("SUPPLIER_DELIVERY")}
+          className="rounded-2xl border border-emerald-200 bg-emerald-50/40 p-4 text-left shadow-xs transition hover:border-emerald-400 hover:bg-emerald-50"
+        >
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-bold tracking-wide text-emerald-800 uppercase">
+              Supplier Dropped
+            </span>
+            <Truck className="h-4 w-4 text-emerald-700" />
+          </div>
+          <p className="mt-2 font-mono text-lg font-extrabold text-slate-900">
+            {formatBucketQty(breakdown?.supplierDropped)}
+          </p>
+          <p className="mt-1 text-[11px] text-emerald-800/80">
+            {breakdown?.supplierDropped.count ?? 0} trips/entries · ₹
+            {Number(breakdown?.supplierDropped.totalCost ?? 0).toLocaleString("en-IN")}
+          </p>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => openFilteredPast("SELF_PICKUP")}
+          className="rounded-2xl border border-[#F58E26]/40 bg-[#FFF8F1] p-4 text-left shadow-xs transition hover:border-[#F58E26] hover:bg-[#FFEEDF]"
+        >
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-bold tracking-wide text-[#B8590B] uppercase">
+              Self Dropped
+            </span>
+            <ShoppingCart className="h-4 w-4 text-[#B8590B]" />
+          </div>
+          <p className="mt-2 font-mono text-lg font-extrabold text-slate-900">
+            {formatBucketQty(breakdown?.selfDropped)}
+          </p>
+          <p className="mt-1 text-[11px] text-[#B8590B]/90">
+            {breakdown?.selfDropped.count ?? 0} trips/entries · ₹
+            {Number(breakdown?.selfDropped.totalCost ?? 0).toLocaleString("en-IN")}
+          </p>
+        </button>
       </div>
 
       {successMsg && (
@@ -494,9 +617,9 @@ function PurchasesContent({ canCreate }: { canCreate: boolean }) {
                   className="w-20 shrink-0 rounded-xl border border-slate-300 bg-white px-2 py-2.5 text-xs font-semibold disabled:bg-slate-50 disabled:text-slate-600"
                   title="Unit"
                 >
-                  <option value="MT">MT</option>
                   <option value="CM">CM (m³)</option>
-                  {activeUnitCode && !["MT", "CM"].includes(activeUnitCode) && (
+                  <option value="TRIP">TRIP</option>
+                  {activeUnitCode && !["CM", "TRIP"].includes(activeUnitCode) && (
                     <option value={activeUnitCode}>{activeUnitCode}</option>
                   )}
                 </select>
@@ -583,9 +706,9 @@ function PurchasesContent({ canCreate }: { canCreate: boolean }) {
                 >
                   <ShoppingCart className="h-4 w-4 shrink-0" />
                   <div>
-                    <p className="font-semibold">Self Bought</p>
+                    <p className="font-semibold">Self Dropped</p>
                     <p className="text-[11px] opacity-75">
-                      Picked up &amp; brought using own/hired transport
+                      Picked up &amp; dropped in own/hired vehicle
                     </p>
                   </div>
                 </button>
@@ -730,9 +853,11 @@ function PurchasesContent({ canCreate }: { canCreate: boolean }) {
                 </button>
               )}
               {[
-                { id: "ALL", label: "All Past Purchases" },
+                { id: "ALL", label: "All Records" },
+                { id: "OWN_SOURCE", label: "Own Source" },
+                { id: "PARTY_ALL", label: "From Party (All)" },
                 { id: "SUPPLIER_DELIVERY", label: "Supplier Dropped" },
-                { id: "SELF_PICKUP", label: "Self Bought" },
+                { id: "SELF_PICKUP", label: "Self Dropped" },
               ].map((t) => (
                 <button
                   key={t.id}

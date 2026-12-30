@@ -274,7 +274,7 @@ export function CrusherFuelTicketModal({
                   {resolvedFirmName} · Fuel Issue Ticket
                 </h2>
                 <p className="text-xs text-slate-500">
-                  Diesel &amp; Petrol Issue Voucher · JB Electronics ERP
+                  Diesel &amp; Petrol Issue Voucher · JB Crusher ERP
                 </p>
               </div>
             </div>

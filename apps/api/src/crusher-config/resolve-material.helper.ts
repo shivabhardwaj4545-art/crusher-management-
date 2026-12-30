@@ -81,36 +81,19 @@ export async function resolveOrCreateMaterialInTx(
     return existing;
   }
 
-  const rawUnitCode = (input.unitCode || "MT").trim().toUpperCase();
-  const desiredUnitCode =
-    rawUnitCode === "CUM" || rawUnitCode === "M3" ? "CM" : rawUnitCode;
+  const rawUnitCode = (input.unitCode || "CM").trim().toUpperCase();
+  const desiredUnitCode: "CM" | "TRIP" =
+    rawUnitCode === "TRIP" || rawUnitCode === "TRIPS" ? "TRIP" : "CM";
   let unit = await tx.unitOfMeasure.findFirst({
     where: { organizationId, code: { equals: desiredUnitCode, mode: "insensitive" } },
     select: { id: true, code: true, name: true },
   });
-  if (!unit && (desiredUnitCode === "CM" || desiredUnitCode === "MT")) {
+  if (!unit) {
     unit = await tx.unitOfMeasure.create({
       data: {
         organizationId,
         code: desiredUnitCode,
-        name: desiredUnitCode === "CM" ? "Cubic Meter (m³)" : "Metric Tonne",
-      },
-      select: { id: true, code: true, name: true },
-    });
-  }
-  if (!unit) {
-    unit = await tx.unitOfMeasure.findFirst({
-      where: { organizationId },
-      orderBy: { code: "asc" },
-      select: { id: true, code: true, name: true },
-    });
-  }
-  if (!unit) {
-    unit = await tx.unitOfMeasure.create({
-      data: {
-        organizationId,
-        code: desiredUnitCode || "MT",
-        name: desiredUnitCode || "Metric Ton",
+        name: desiredUnitCode === "TRIP" ? "Trip" : "Cubic Meter (CM)",
       },
       select: { id: true, code: true, name: true },
     });

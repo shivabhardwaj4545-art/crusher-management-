@@ -95,7 +95,7 @@ function MaterialsContent({ canManage }: { canManage: boolean }) {
   });
 
   const units = useMemo(() => {
-    const primary = rawUnits.filter((u) => ["MT", "CM", "LTR"].includes(u.code));
+    const primary = rawUnits.filter((u) => ["CM", "TRIP"].includes(u.code));
     return primary.length > 0 ? primary : rawUnits;
   }, [rawUnits]);
 
@@ -268,7 +268,7 @@ function MaterialsContent({ canManage }: { canManage: boolean }) {
             <input
               type="text"
               required
-              placeholder="Unit Code (e.g. CM)"
+              placeholder="Unit Code (e.g. CM or TRIP)"
               value={unitCode}
               onChange={(e) => setUnitCode(e.target.value)}
               className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs"
@@ -276,7 +276,7 @@ function MaterialsContent({ canManage }: { canManage: boolean }) {
             <input
               type="text"
               required
-              placeholder="Unit Name (e.g. Cubic Meter (CM))"
+              placeholder="Unit Name (e.g. Cubic Meter (CM) or Trip)"
               value={unitName}
               onChange={(e) => setUnitName(e.target.value)}
               className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs"

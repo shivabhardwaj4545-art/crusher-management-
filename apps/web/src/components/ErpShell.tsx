@@ -90,7 +90,7 @@ export function ErpShell({
           {!collapsed && (
             <div className="truncate">
               <p className="text-xs font-bold tracking-tight text-[#094B66]">
-                JB Electronics
+                JB Crusher
               </p>
               <p className="text-[10px] text-[#D97214]">
                 Operations Control
@@ -231,7 +231,7 @@ export function ErpShell({
                 <PanelLeftClose className="h-4 w-4" />
               )}
             </button>
-            <span className="font-semibold text-slate-900">JB Electronics</span>
+            <span className="font-semibold text-slate-900">JB Crusher</span>
             <span className="text-slate-300">/</span>
             <span className="font-medium text-slate-600">{activeItem.label}</span>
           </div>

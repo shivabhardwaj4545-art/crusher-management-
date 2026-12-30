@@ -376,4 +376,87 @@ describe("Crusher Phase 2: Sourcing, Trips, Invoices & Supplier Ledger", () => {
       })
     );
   });
+
+  it("getOverview summarizes Own Source vs Party (Supplier Dropped and Self Dropped)", async () => {
+    const sampleRecords = [
+      {
+        id: "r-1",
+        referenceNo: "SRC-OWN-1",
+        sourcingMode: "OWN_SOURCE",
+        procurementType: "RAW_STONE",
+        status: "RECEIVED",
+        purchaseDate: new Date("2026-12-30T00:00:00.000Z"),
+        totalAcquisitionCost: new Prisma.Decimal("0.00"),
+        items: [{ unitCode: "CM", orderedQty: new Prisma.Decimal("40"), receivedQty: new Prisma.Decimal("40") }],
+      },
+      {
+        id: "r-2",
+        referenceNo: "SRC-SUP-1",
+        sourcingMode: "SUPPLIER_DELIVERY",
+        procurementType: "RAW_STONE",
+        status: "RECEIVED",
+        purchaseDate: new Date("2026-12-30T00:00:00.000Z"),
+        totalAcquisitionCost: new Prisma.Decimal("25000.00"),
+        items: [{ unitCode: "CM", orderedQty: new Prisma.Decimal("25"), receivedQty: new Prisma.Decimal("25") }],
+      },
+      {
+        id: "r-3",
+        referenceNo: "SRC-SELF-1",
+        sourcingMode: "SELF_PICKUP",
+        procurementType: "RAW_STONE",
+        status: "RECEIVED",
+        purchaseDate: new Date("2026-12-29T00:00:00.000Z"),
+        totalAcquisitionCost: new Prisma.Decimal("12000.00"),
+        items: [{ unitCode: "TRIP", orderedQty: new Prisma.Decimal("3"), receivedQty: new Prisma.Decimal("3") }],
+      },
+    ];
+
+    const prisma = {
+      runInTenantTransaction: vi.fn(async (_orgId, fn) =>
+        fn({
+          sourcingRecord: {
+            findMany: vi
+              .fn()
+              .mockResolvedValueOnce(sampleRecords)
+              .mockResolvedValueOnce(sampleRecords),
+          },
+          purchaseInvoice: { findMany: vi.fn().mockResolvedValue([]) },
+          supplierPayment: { findMany: vi.fn().mockResolvedValue([]) },
+          purchaseReturn: { findMany: vi.fn().mockResolvedValue([]) },
+        })
+      ),
+    } as never;
+
+    const svc = new SourcingService(
+      prisma,
+      {} as never,
+      { publishAfterCommit: vi.fn() } as never
+    );
+
+    const overview = await svc.getOverview("org-1");
+    expect(overview.summary.breakdown.ownSource).toEqual({
+      count: 1,
+      totalQty: "40.00",
+      byUnit: { CM: "40.00" },
+      totalCost: "0.00",
+    });
+    expect(overview.summary.breakdown.partyTotal).toEqual({
+      count: 2,
+      totalQty: "28.00",
+      byUnit: { CM: "25.00", TRIP: "3.00" },
+      totalCost: "37000.00",
+    });
+    expect(overview.summary.breakdown.supplierDropped).toEqual({
+      count: 1,
+      totalQty: "25.00",
+      byUnit: { CM: "25.00" },
+      totalCost: "25000.00",
+    });
+    expect(overview.summary.breakdown.selfDropped).toEqual({
+      count: 1,
+      totalQty: "3.00",
+      byUnit: { TRIP: "3.00" },
+      totalCost: "12000.00",
+    });
+  });
 });

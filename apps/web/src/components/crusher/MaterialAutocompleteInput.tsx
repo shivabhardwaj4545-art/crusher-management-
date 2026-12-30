@@ -164,7 +164,7 @@ export function MaterialAutocompleteInput({
                 <div>
                   <span className="font-semibold">{m.name}</span>
                   <span className="ml-1.5 text-[11px] text-slate-400">
-                    ({m.unit?.code || "MT"})
+                    ({m.unit?.code || "CM"})
                   </span>
                 </div>
                 <div className="flex items-center gap-2">

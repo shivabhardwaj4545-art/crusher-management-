@@ -8,6 +8,7 @@ import {
   hasCrusherPermission,
 } from "@/components/crusher/CrusherShell";
 import { apiFetch } from "@/lib/api";
+import { invalidateCrusherGroups } from "@/lib/crusher-invalidate";
 
 interface HrSalaryData {
   summary: {
@@ -184,8 +185,7 @@ function SalaryContent({ canCreate }: { canCreate: boolean }) {
     onSuccess: () => {
       setPartPayTarget(null);
       setErrorMsg(null);
-      qc.invalidateQueries({ queryKey: ["crusher-hr"] });
-      qc.invalidateQueries({ queryKey: ["crusher-expenses"] });
+      invalidateCrusherGroups(qc, ["hr", "expenses", "dashboard"]);
     },
     onError: (e: Error) => setErrorMsg(e.message),
   });
@@ -209,8 +209,7 @@ function SalaryContent({ canCreate }: { canCreate: boolean }) {
     onSuccess: () => {
       setPartPayTarget(null);
       setErrorMsg(null);
-      qc.invalidateQueries({ queryKey: ["crusher-hr"] });
-      qc.invalidateQueries({ queryKey: ["crusher-expenses"] });
+      invalidateCrusherGroups(qc, ["hr", "expenses", "dashboard"]);
     },
     onError: (e: Error) => setErrorMsg(e.message),
   });
@@ -234,7 +233,7 @@ function SalaryContent({ canCreate }: { canCreate: boolean }) {
         paymentMethod: "CASH",
         reason: "",
       });
-      qc.invalidateQueries({ queryKey: ["crusher-hr"] });
+      invalidateCrusherGroups(qc, ["hr", "dashboard"]);
     },
     onError: (e: Error) => setErrorMsg(e.message),
   });

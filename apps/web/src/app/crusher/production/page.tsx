@@ -163,10 +163,10 @@ function ProductionContent({
 
   const [inputs, setInputs] = useState<
     Array<{ materialId: string; materialName: string; unitCode: string; qty: string }>
-  >([{ materialId: "", materialName: "", unitCode: "MT", qty: "" }]);
+  >([{ materialId: "", materialName: "", unitCode: "CM", qty: "" }]);
   const [outputs, setOutputs] = useState<
     Array<{ materialId: string; materialName: string; unitCode: string; qty: string }>
-  >([{ materialId: "", materialName: "", unitCode: "MT", qty: "" }]);
+  >([{ materialId: "", materialName: "", unitCode: "CM", qty: "" }]);
 
   const prodQ = useQuery({
     queryKey: ["crusher-production"],
@@ -310,7 +310,7 @@ function ProductionContent({
         return {
           warehouseId: rawYard.id,
           ...(mat ? { materialId: mat.id } : { materialName: cleanName }),
-          unitCode: mat?.unit.code || row.unitCode || "MT",
+          unitCode: mat?.unit.code || row.unitCode || "CM",
           quantityConsumed: String(q),
           ...(mat?.defaultPurchaseRate ? { unitCost: mat.defaultPurchaseRate } : {}),
         };
@@ -339,7 +339,7 @@ function ProductionContent({
         return {
           warehouseId: fgYard.id,
           ...(mat ? { materialId: mat.id } : { materialName: cleanName }),
-          unitCode: mat?.unit.code || row.unitCode || "MT",
+          unitCode: mat?.unit.code || row.unitCode || "CM",
           quantityProduced: String(q),
           isByProduct: /dust/i.test(mat?.name ?? cleanName),
         };
@@ -411,8 +411,8 @@ function ProductionContent({
       setLabourCount("");
       setDieselUsed("");
       setDailyNote("");
-      setInputs([{ materialId: "", materialName: "", unitCode: "MT", qty: "" }]);
-      setOutputs([{ materialId: "", materialName: "", unitCode: "MT", qty: "" }]);
+      setInputs([{ materialId: "", materialName: "", unitCode: "CM", qty: "" }]);
+      setOutputs([{ materialId: "", materialName: "", unitCode: "CM", qty: "" }]);
       qc.invalidateQueries({ queryKey: ["crusher-production"] });
       qc.invalidateQueries({ queryKey: ["crusher-inv"] });
       qc.invalidateQueries({ queryKey: ["crusher-master"] });
@@ -657,7 +657,7 @@ function ProductionContent({
                   onClick={() =>
                     setInputs([
                       ...inputs,
-                      { materialId: "", materialName: "", unitCode: "MT", qty: "" },
+                      { materialId: "", materialName: "", unitCode: "CM", qty: "" },
                     ])
                   }
                   className="inline-flex items-center gap-1 rounded-lg border border-amber-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-amber-800 hover:bg-amber-50"
@@ -672,7 +672,7 @@ function ProductionContent({
                   const selectedMat = inp.materialId
                     ? rawMaterials.find((m) => m.id === inp.materialId)
                     : undefined;
-                  const unitLabel = selectedMat?.unit.code || inp.unitCode || "MT";
+                  const unitLabel = selectedMat?.unit.code || inp.unitCode || "CM";
                   return (
                     <div key={idx} className="flex items-start gap-2">
                       <div className="flex-1">
@@ -704,9 +704,9 @@ function ProductionContent({
                         }}
                         className="w-16 shrink-0 rounded-xl border border-slate-300 bg-white px-2 py-2 text-xs font-semibold disabled:bg-slate-100"
                       >
-                        <option value="MT">MT</option>
                         <option value="CM">CM</option>
-                        {unitLabel && !["MT", "CM"].includes(unitLabel) && (
+                        <option value="TRIP">TRIP</option>
+                        {unitLabel && !["CM", "TRIP"].includes(unitLabel) && (
                           <option value={unitLabel}>{unitLabel}</option>
                         )}
                       </select>
@@ -758,7 +758,7 @@ function ProductionContent({
                   onClick={() =>
                     setOutputs([
                       ...outputs,
-                      { materialId: "", materialName: "", unitCode: "MT", qty: "" },
+                      { materialId: "", materialName: "", unitCode: "CM", qty: "" },
                     ])
                   }
                   className="inline-flex items-center gap-1 rounded-lg border border-emerald-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-50"
@@ -773,7 +773,7 @@ function ProductionContent({
                   const selectedMat = out.materialId
                     ? fgMaterials.find((m) => m.id === out.materialId)
                     : undefined;
-                  const unitLabel = selectedMat?.unit.code || out.unitCode || "MT";
+                  const unitLabel = selectedMat?.unit.code || out.unitCode || "CM";
                   return (
                     <div key={idx} className="flex items-start gap-2">
                       <div className="flex-1">
@@ -805,9 +805,9 @@ function ProductionContent({
                         }}
                         className="w-16 shrink-0 rounded-xl border border-slate-300 bg-white px-2 py-2 text-xs font-semibold disabled:bg-slate-100"
                       >
-                        <option value="MT">MT</option>
                         <option value="CM">CM</option>
-                        {unitLabel && !["MT", "CM"].includes(unitLabel) && (
+                        <option value="TRIP">TRIP</option>
+                        {unitLabel && !["CM", "TRIP"].includes(unitLabel) && (
                           <option value={unitLabel}>{unitLabel}</option>
                         )}
                       </select>
@@ -850,13 +850,13 @@ function ProductionContent({
               <span>
                 Total Raw Used:{" "}
                 <strong className="font-mono text-slate-900">
-                  {totalInputQty.toLocaleString("en-IN")} MT
+                  {totalInputQty.toLocaleString("en-IN")} CM
                 </strong>
               </span>
               <span>
                 Total Production Output:{" "}
                 <strong className="font-mono text-emerald-700">
-                  {totalOutputQty.toLocaleString("en-IN")} MT
+                  {totalOutputQty.toLocaleString("en-IN")} CM
                 </strong>
               </span>
               {liveYield && (
@@ -959,13 +959,13 @@ function ProductionContent({
             <div className="rounded-xl border border-slate-200 bg-white p-4">
               <p className="text-xs font-medium text-slate-500">Total Raw Used</p>
               <p className="mt-1 text-2xl font-bold text-slate-900">
-                {Number(s?.totalInputWeightMt ?? 0).toLocaleString("en-IN")} MT
+                {Number(s?.totalInputWeightMt ?? 0).toLocaleString("en-IN")} CM
               </p>
             </div>
             <div className="rounded-xl border border-slate-200 bg-white p-4">
               <p className="text-xs font-medium text-slate-500">Total Output</p>
               <p className="mt-1 text-2xl font-bold text-emerald-700">
-                {Number(s?.totalOutputWeightMt ?? 0).toLocaleString("en-IN")} MT
+                {Number(s?.totalOutputWeightMt ?? 0).toLocaleString("en-IN")} CM
               </p>
             </div>
           </div>

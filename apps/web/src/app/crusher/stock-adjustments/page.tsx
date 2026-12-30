@@ -8,6 +8,7 @@ import {
   hasCrusherPermission,
 } from "@/components/crusher/CrusherShell";
 import { apiFetch } from "@/lib/api";
+import { invalidateCrusherGroups } from "@/lib/crusher-invalidate";
 
 interface StockAdjustmentRow {
   id: string;
@@ -109,8 +110,7 @@ function StockAdjustmentsContent({
       }),
     onSuccess: () => {
       setErrorMsg(null);
-      qc.invalidateQueries({ queryKey: ["crusher-stock-adjustments"] });
-      qc.invalidateQueries({ queryKey: ["crusher-inv"] });
+      invalidateCrusherGroups(qc, ["inventory", "dashboard"]);
     },
     onError: (e: Error) => setErrorMsg(e.message),
   });

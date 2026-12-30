@@ -755,7 +755,7 @@ export function CrusherTabPanel() {
             type="number"
             step="0.01"
             required
-            placeholder="Tare Weight (MT)"
+            placeholder="Tare Weight (CM)"
             value={tareWeight}
             onChange={(e) => setTareWeight(e.target.value)}
             className="rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs"

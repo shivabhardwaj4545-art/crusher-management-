@@ -79,10 +79,10 @@ export default function LoginPage() {
           </div>
           <div>
             <p className="text-lg font-bold tracking-tight text-white">
-              JB Electronics ERP
+              JB Crusher ERP
             </p>
             <p className="text-xs font-medium text-[#FFD09B]">
-              JB Electronics • Official Operations Portal
+              JB Crusher • Official Operations Portal
             </p>
           </div>
         </div>
@@ -133,7 +133,7 @@ export default function LoginPage() {
                 Sign In
               </h1>
               <p className="text-xs text-slate-500">
-                JB Electronics Admin &amp; Department Portal
+                JB Crusher Admin &amp; Department Portal
               </p>
             </div>
           </div>

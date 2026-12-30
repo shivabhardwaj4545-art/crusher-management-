@@ -196,7 +196,7 @@ export class InventoryService {
       () =>
         this.prisma.runInTenantTransaction(organizationId, (tx) =>
           tx.unitOfMeasure.findMany({
-            where: { organizationId },
+            where: { organizationId, code: { in: ["CM", "TRIP"] } },
             orderBy: { code: "asc" },
           })
         )

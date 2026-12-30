@@ -174,7 +174,7 @@ function VehiclesTripsContent({
           vehicleCategory: vCat,
           ownershipType: ownership,
           loadCapacity: capacity,
-          capacityUnitCode: "MT",
+          capacityUnitCode: "CM",
         }),
       }),
     onSuccess: () => {
@@ -221,7 +221,7 @@ function VehiclesTripsContent({
           sourceLocation: tFrom,
           destinationLocation: tTo,
           quantityCarried: tQty || undefined,
-          unitCode: "MT",
+          unitCode: "CM",
           startOdometer: tStartOdo || undefined,
           endOdometer: tEndOdo || undefined,
           status: tEndOdo ? "COMPLETED" : "IN_TRANSIT",
@@ -555,7 +555,7 @@ function VehiclesTripsContent({
           </select>
           <input
             type="number"
-            placeholder="Capacity (MT)"
+            placeholder="Capacity (CM)"
             value={capacity}
             onChange={(e) => setCapacity(e.target.value)}
             className="rounded-lg border border-slate-300 px-3 py-2 text-xs"
@@ -675,7 +675,7 @@ function VehiclesTripsContent({
           <input
             type="number"
             step="0.01"
-            placeholder="Material Qty (MT)"
+            placeholder="Material Qty (CM / TRIP)"
             value={tQty}
             onChange={(e) => setTQty(e.target.value)}
             className="rounded-lg border border-slate-300 px-3 py-2 text-xs"

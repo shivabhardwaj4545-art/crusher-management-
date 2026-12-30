@@ -525,7 +525,8 @@ function normalizePastSaleRow(
     "Crushed Material (Past Record)";
   const quantity = parseMoney(pickField(raw, ["quantity", "qty"]), "1");
   if (quantity.lte(0)) throw new BadRequestException("Quantity must be greater than 0");
-  const unitCode = (pickField(raw, ["unit", "unit_code"]) || "MT").toUpperCase().slice(0, 24);
+  const rawUnit = (pickField(raw, ["unit", "unit_code"]) || "CM").trim().toUpperCase();
+  const unitCode = rawUnit === "TRIP" || rawUnit === "TRIPS" ? "TRIP" : "CM";
   const unitRateRaw = pickField(raw, ["rate_rs", "rate", "unit_rate", "price"]);
   const subtotalRaw = pickField(raw, ["subtotal_taxable_rs", "subtotal", "taxable_rs", "taxable_amount", "taxable"]);
   const taxPctRaw = pickField(raw, ["gst_pct", "gst", "tax_pct", "tax_percent"]);

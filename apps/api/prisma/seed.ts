@@ -7,9 +7,9 @@ const prisma = new PrismaClient();
 async function main() {
   const org = await prisma.organization.upsert({
     where: { slug: "aikodx-demo" },
-    update: { name: "JB Electronics" },
+    update: { name: "JB Crusher" },
     create: {
-      name: "JB Electronics",
+      name: "JB Crusher",
       slug: "aikodx-demo",
     },
   });
@@ -20,11 +20,11 @@ async function main() {
     // 1. Legal Entities & Financial Years (Section 4 & 31)
     await tx.legalEntity.upsert({
       where: { organizationId_code: { organizationId: org.id, code: "INFRA" } },
-      update: {},
+      update: { name: "JB Crusher Infra & Electricals" },
       create: {
         organizationId: org.id,
         code: "INFRA",
-        name: "JB Electronics Infra & Electricals",
+        name: "JB Crusher Infra & Electricals",
         gstin: "29AABCA1234F1Z5",
         pan: "AABCA1234F",
         stateCode: "29",
@@ -216,11 +216,11 @@ async function main() {
       where: {
         organizationId_email: { organizationId: org.id, email: "owner@aikodx.local" },
       },
-      update: { fullName: "JB Electronics" },
+      update: { fullName: "JB Crusher" },
       create: {
         organizationId: org.id,
         email: "owner@aikodx.local",
-        fullName: "JB Electronics",
+        fullName: "JB Crusher",
         passwordHash: await argon2.hash(ownerPass, { type: argon2.argon2id }),
       },
     });
@@ -256,26 +256,16 @@ async function main() {
       });
     }
 
-    // 4. Units, Crusher Plant, Warehouses, Categories & Materials
+    // 4. Units (CM and TRIP only), Crusher Plant, Warehouses, Categories & Materials
     await tx.unitOfMeasure.upsert({
       where: { organizationId_code: { organizationId: org.id, code: "CM" } },
-      update: { name: "Cubic Meter (m³)" },
-      create: { organizationId: org.id, code: "CM", name: "Cubic Meter (m³)" },
+      update: { name: "Cubic Meter (CM)" },
+      create: { organizationId: org.id, code: "CM", name: "Cubic Meter (CM)" },
     });
     await tx.unitOfMeasure.upsert({
-      where: { organizationId_code: { organizationId: org.id, code: "MT" } },
-      update: {},
-      create: { organizationId: org.id, code: "MT", name: "Metric Tonne" },
-    });
-    await tx.unitOfMeasure.upsert({
-      where: { organizationId_code: { organizationId: org.id, code: "KG" } },
-      update: {},
-      create: { organizationId: org.id, code: "KG", name: "Kilogram" },
-    });
-    await tx.unitOfMeasure.upsert({
-      where: { organizationId_code: { organizationId: org.id, code: "LTR" } },
-      update: {},
-      create: { organizationId: org.id, code: "LTR", name: "Litre" },
+      where: { organizationId_code: { organizationId: org.id, code: "TRIP" } },
+      update: { name: "Trip" },
+      create: { organizationId: org.id, code: "TRIP", name: "Trip" },
     });
 
     const crusherPlant = await tx.crusherPlant.upsert({
@@ -371,7 +361,7 @@ async function main() {
         permitValidFrom: new Date("2026-01-01"),
         permitValidUntil: new Date("2028-12-31"),
         royaltyRatePerUnit: new Prisma.Decimal("65.00"),
-        royaltyUnitCode: "MT",
+        royaltyUnitCode: "CM",
       },
     });
     await tx.materialSource.upsert({
@@ -392,7 +382,7 @@ async function main() {
         permitValidFrom: new Date("2026-02-01"),
         permitValidUntil: new Date("2027-06-30"),
         royaltyRatePerUnit: new Prisma.Decimal("55.00"),
-        royaltyUnitCode: "MT",
+        royaltyUnitCode: "CM",
       },
     });
 
@@ -817,7 +807,7 @@ async function main() {
             userId: ownerUser.id,
             severity: "info",
             title: "Weighbridge Dispatch WB-26-001",
-            detail: "20.6 MT 20mm Aggregate dispatched to Metro Rail Infra.",
+            detail: "20.6 CM 20mm Aggregate dispatched to Metro Rail Infra.",
             href: "crusher",
           },
           {
@@ -869,7 +859,7 @@ async function main() {
         ownershipType: "COMPANY",
         assignedDriverId: drv1.id,
         loadCapacity: new Prisma.Decimal("25.00"),
-        capacityUnitCode: "MT",
+        capacityUnitCode: "CM",
         currentOdometer: new Prisma.Decimal("48268"),
       },
     });
@@ -888,7 +878,7 @@ async function main() {
         ownershipType: "RENTED",
         ownerName: "Sri Balaji Transport [DEMO]",
         loadCapacity: new Prisma.Decimal("22.00"),
-        capacityUnitCode: "MT",
+        capacityUnitCode: "CM",
         currentOdometer: new Prisma.Decimal("31200"),
       },
     });
@@ -1060,27 +1050,9 @@ async function main() {
       });
     }
 
-    // 10. Phase 6 Demo Customer Payment & Categorized Crusher Overhead Expenses
-    if ((await tx.customerPayment.count({ where: { organizationId: org.id } })) === 0) {
+    // 10. Phase 6 Demo Categorized Crusher Overhead Expenses (no fake 50k advance receipt)
+    if ((await tx.expense.count({ where: { organizationId: org.id } })) === 0) {
       const todaySeed = new Date(new Date().toISOString().slice(0, 10));
-      await tx.customerPayment.create({
-        data: {
-          organizationId: org.id,
-          paymentNumber: "RCP-DEMO-001",
-          customerId: custMetro.id,
-          paymentDate: todaySeed,
-          amountReceived: new Prisma.Decimal("50000.00"),
-          unallocatedAdvance: new Prisma.Decimal("50000.00"),
-          paymentMethod: "BANK_TRANSFER",
-          accountName: "HDFC Current A/c 4411",
-          transactionRef: "UTR202612169981",
-          receivingEmployee: "Suresh Accounts [DEMO]",
-          status: "POSTED",
-          remarks: "Advance against NH-27 aggregate supply [DEMO]",
-          createdById: ownerUser.id,
-        },
-      });
-
       await tx.expense.createMany({
         data: [
           {

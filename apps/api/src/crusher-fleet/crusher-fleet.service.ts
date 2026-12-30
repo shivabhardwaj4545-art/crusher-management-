@@ -986,6 +986,39 @@ export class CrusherFleetService {
         });
       }
 
+      if (input.odometerOrHourMeter) {
+        const meterVal = dec(input.odometerOrHourMeter);
+        if (meterVal.gt(0)) {
+          if (input.assetType === "VEHICLE" && input.vehicleId && tx.vehicle?.findUnique) {
+            const veh = await tx.vehicle.findUnique({
+              where: { id: input.vehicleId },
+              select: { currentOdometer: true },
+            });
+            if (veh && meterVal.gt(veh.currentOdometer)) {
+              await tx.vehicle.update({
+                where: { id: input.vehicleId },
+                data: { currentOdometer: meterVal, version: { increment: 1 } },
+              });
+            }
+          } else if (
+            input.assetType === "MACHINERY" &&
+            input.machineryId &&
+            tx.machinery?.findUnique
+          ) {
+            const mach = await tx.machinery.findUnique({
+              where: { id: input.machineryId },
+              select: { currentHourMeter: true },
+            });
+            if (mach && meterVal.gt(mach.currentHourMeter)) {
+              await tx.machinery.update({
+                where: { id: input.machineryId },
+                data: { currentHourMeter: meterVal, version: { increment: 1 } },
+              });
+            }
+          }
+        }
+      }
+
       if (totalCost.gt(0)) {
         await tx.expense.create({
           data: {
