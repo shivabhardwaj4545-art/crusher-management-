@@ -39,7 +39,7 @@ export function MonthlyRecordDownloadCard({
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      a.download = `Jadumoni_Stone_Crusher_Monthly_Record_${payload.month}.${kind}`;
+      a.download = `JB_Stone_Crusher_Monthly_Record_${payload.month}.${kind}`;
       document.body.appendChild(a);
       a.click();
       a.remove();

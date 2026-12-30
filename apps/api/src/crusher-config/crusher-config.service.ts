@@ -349,6 +349,8 @@ export class CrusherConfigService implements OnModuleInit, OnModuleDestroy {
       canProduceInProd?: boolean;
       defaultPurchaseRate?: string;
       defaultSellingRate?: string;
+      tripPurchaseRate?: string;
+      tripSellingRate?: string;
       reorderLevel?: string;
       hsnCode?: string;
       description?: string;
@@ -380,6 +382,8 @@ export class CrusherConfigService implements OnModuleInit, OnModuleDestroy {
           canProduceInProd: input.canProduceInProd ?? false,
           defaultPurchaseRate: new Prisma.Decimal(input.defaultPurchaseRate || "0"),
           defaultSellingRate: new Prisma.Decimal(input.defaultSellingRate || "0"),
+          tripPurchaseRate: new Prisma.Decimal(input.tripPurchaseRate || "0"),
+          tripSellingRate: new Prisma.Decimal(input.tripSellingRate || "0"),
           reorderLevel: new Prisma.Decimal(input.reorderLevel || "0"),
           hsnCode: input.hsnCode?.trim() || null,
           description: input.description?.trim() || null,
@@ -413,6 +417,9 @@ export class CrusherConfigService implements OnModuleInit, OnModuleDestroy {
       unitCode?: string;
       classification?: "RAW_MATERIAL" | "FINISHED_GOOD";
       defaultPurchaseRate?: string;
+      defaultSellingRate?: string;
+      tripPurchaseRate?: string;
+      tripSellingRate?: string;
     }
   ) {
     return this.prisma.runInTenantTransaction(organizationId, (tx) =>
@@ -424,6 +431,9 @@ export class CrusherConfigService implements OnModuleInit, OnModuleDestroy {
         canSell: true,
         canConsumeInProd: true,
         defaultPurchaseRate: input.defaultPurchaseRate,
+        defaultSellingRate: input.defaultSellingRate,
+        tripPurchaseRate: input.tripPurchaseRate,
+        tripSellingRate: input.tripSellingRate,
       })
     );
   }
@@ -444,6 +454,8 @@ export class CrusherConfigService implements OnModuleInit, OnModuleDestroy {
       canProduceInProd?: boolean;
       defaultPurchaseRate?: string;
       defaultSellingRate?: string;
+      tripPurchaseRate?: string;
+      tripSellingRate?: string;
       reorderLevel?: string;
       hsnCode?: string | null;
       description?: string | null;
@@ -477,6 +489,12 @@ export class CrusherConfigService implements OnModuleInit, OnModuleDestroy {
             : {}),
           ...(input.defaultSellingRate !== undefined
             ? { defaultSellingRate: new Prisma.Decimal(input.defaultSellingRate || "0") }
+            : {}),
+          ...(input.tripPurchaseRate !== undefined
+            ? { tripPurchaseRate: new Prisma.Decimal(input.tripPurchaseRate || "0") }
+            : {}),
+          ...(input.tripSellingRate !== undefined
+            ? { tripSellingRate: new Prisma.Decimal(input.tripSellingRate || "0") }
             : {}),
           ...(input.reorderLevel !== undefined
             ? { reorderLevel: new Prisma.Decimal(input.reorderLevel || "0") }

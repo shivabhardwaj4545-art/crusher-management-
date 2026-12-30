@@ -470,6 +470,8 @@ model Material {
   canProduceInProd    Boolean  @default(false) @map("can_produce_in_prod")
   defaultPurchaseRate Decimal  @default(0) @map("default_purchase_rate") @db.Decimal(18, 2)
   defaultSellingRate  Decimal  @default(0) @map("default_selling_rate") @db.Decimal(18, 2)
+  tripPurchaseRate    Decimal  @default(0) @map("trip_purchase_rate") @db.Decimal(18, 2)
+  tripSellingRate     Decimal  @default(0) @map("trip_selling_rate") @db.Decimal(18, 2)
   reorderLevel        Decimal  @default(0) @map("reorder_level") @db.Decimal(18, 4)
   hsnCode             String?  @map("hsn_code") @db.VarChar(24)
   description         String?  @db.Text

@@ -826,7 +826,7 @@ function PastRecordsContent({ user }: { user: CrusherMeUser }) {
                   type="text"
                   value={pdfTitle}
                   onChange={(e) => setPdfTitle(e.target.value)}
-                  placeholder="e.g. JB Crusher Ledger Apr-Nov 2026"
+                  placeholder="e.g. JB Stone Crusher Ledger Apr-Nov 2026"
                   className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs text-slate-900 focus:border-[#0F7097] focus:outline-none"
                 />
               </div>

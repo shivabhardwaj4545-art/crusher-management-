@@ -11,6 +11,8 @@ export interface ResolveMaterialInput {
   canProduceInProd?: boolean;
   defaultPurchaseRate?: string;
   defaultSellingRate?: string;
+  tripPurchaseRate?: string;
+  tripSellingRate?: string;
 }
 
 export interface ResolvedMaterialRecord {
@@ -20,6 +22,8 @@ export interface ResolvedMaterialRecord {
   classification: string;
   defaultPurchaseRate: Prisma.Decimal;
   defaultSellingRate: Prisma.Decimal;
+  tripPurchaseRate?: Prisma.Decimal;
+  tripSellingRate?: Prisma.Decimal;
   unit: { id: string; code: string; name: string };
 }
 
@@ -49,6 +53,10 @@ export async function resolveOrCreateMaterialInTx(
     },
   });
 
+  const rawUnitCode = (input.unitCode || "CM").trim().toUpperCase();
+  const desiredUnitCode: "CM" | "TRIP" =
+    rawUnitCode === "TRIP" || rawUnitCode === "TRIPS" ? "TRIP" : "CM";
+
   if (existing) {
     const patchData: Prisma.MaterialUpdateInput = {};
     if (input.canPurchase && !existing.canPurchase) patchData.canPurchase = true;
@@ -59,12 +67,38 @@ export async function resolveOrCreateMaterialInTx(
     if (input.canProduceInProd && !existing.canProduceInProd) {
       patchData.canProduceInProd = true;
     }
-    if (
-      input.defaultPurchaseRate &&
-      Number(input.defaultPurchaseRate) > 0 &&
-      new Prisma.Decimal(existing.defaultPurchaseRate).lte(0)
-    ) {
-      patchData.defaultPurchaseRate = new Prisma.Decimal(input.defaultPurchaseRate);
+    if (desiredUnitCode === "TRIP") {
+      const tripBuy = input.tripPurchaseRate ?? input.defaultPurchaseRate;
+      if (
+        tripBuy &&
+        Number(tripBuy) > 0 &&
+        new Prisma.Decimal(existing.tripPurchaseRate ?? 0).lte(0)
+      ) {
+        patchData.tripPurchaseRate = new Prisma.Decimal(tripBuy);
+      }
+      const tripSell = input.tripSellingRate ?? input.defaultSellingRate;
+      if (
+        tripSell &&
+        Number(tripSell) > 0 &&
+        new Prisma.Decimal(existing.tripSellingRate ?? 0).lte(0)
+      ) {
+        patchData.tripSellingRate = new Prisma.Decimal(tripSell);
+      }
+    } else {
+      if (
+        input.defaultPurchaseRate &&
+        Number(input.defaultPurchaseRate) > 0 &&
+        new Prisma.Decimal(existing.defaultPurchaseRate).lte(0)
+      ) {
+        patchData.defaultPurchaseRate = new Prisma.Decimal(input.defaultPurchaseRate);
+      }
+      if (
+        input.defaultSellingRate &&
+        Number(input.defaultSellingRate) > 0 &&
+        new Prisma.Decimal(existing.defaultSellingRate).lte(0)
+      ) {
+        patchData.defaultSellingRate = new Prisma.Decimal(input.defaultSellingRate);
+      }
     }
     if (!existing.isActive) {
       patchData.isActive = true;
@@ -81,9 +115,6 @@ export async function resolveOrCreateMaterialInTx(
     return existing;
   }
 
-  const rawUnitCode = (input.unitCode || "CM").trim().toUpperCase();
-  const desiredUnitCode: "CM" | "TRIP" =
-    rawUnitCode === "TRIP" || rawUnitCode === "TRIPS" ? "TRIP" : "CM";
   let unit = await tx.unitOfMeasure.findFirst({
     where: { organizationId, code: { equals: desiredUnitCode, mode: "insensitive" } },
     select: { id: true, code: true, name: true },
@@ -118,8 +149,24 @@ export async function resolveOrCreateMaterialInTx(
       canSell: input.canSell ?? true,
       canConsumeInProd: input.canConsumeInProd ?? classification === "RAW_MATERIAL",
       canProduceInProd: input.canProduceInProd ?? classification === "FINISHED_GOOD",
-      defaultPurchaseRate: new Prisma.Decimal(input.defaultPurchaseRate || "0"),
-      defaultSellingRate: new Prisma.Decimal(input.defaultSellingRate || "0"),
+      defaultPurchaseRate: new Prisma.Decimal(
+        desiredUnitCode === "TRIP" && !input.tripPurchaseRate
+          ? "0"
+          : input.defaultPurchaseRate || "0"
+      ),
+      defaultSellingRate: new Prisma.Decimal(
+        desiredUnitCode === "TRIP" && !input.tripSellingRate
+          ? "0"
+          : input.defaultSellingRate || "0"
+      ),
+      tripPurchaseRate: new Prisma.Decimal(
+        input.tripPurchaseRate ||
+          (desiredUnitCode === "TRIP" ? input.defaultPurchaseRate || "0" : "0")
+      ),
+      tripSellingRate: new Prisma.Decimal(
+        input.tripSellingRate ||
+          (desiredUnitCode === "TRIP" ? input.defaultSellingRate || "0" : "0")
+      ),
       reorderLevel: new Prisma.Decimal("0"),
       isActive: true,
     },

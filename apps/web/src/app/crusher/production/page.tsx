@@ -117,6 +117,7 @@ interface MaterialOption {
   canConsumeInProd: boolean;
   canProduceInProd: boolean;
   defaultPurchaseRate: string;
+  tripPurchaseRate?: string;
   unit: { code: string };
 }
 
@@ -307,12 +308,17 @@ function ProductionContent({
             `Enter a valid quantity used for ${mat?.name ?? cleanName}.`
           );
         }
+        const resolvedUnit = row.unitCode || mat?.unit.code || "CM";
+        const unitCost =
+          resolvedUnit === "TRIP"
+            ? mat?.tripPurchaseRate ?? mat?.defaultPurchaseRate
+            : mat?.defaultPurchaseRate;
         return {
           warehouseId: rawYard.id,
           ...(mat ? { materialId: mat.id } : { materialName: cleanName }),
-          unitCode: mat?.unit.code || row.unitCode || "CM",
+          unitCode: resolvedUnit,
           quantityConsumed: String(q),
-          ...(mat?.defaultPurchaseRate ? { unitCost: mat.defaultPurchaseRate } : {}),
+          ...(unitCost ? { unitCost } : {}),
         };
       });
 

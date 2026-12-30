@@ -173,7 +173,7 @@ export function AdminCredentialsCard({ user }: { user: CrusherMeUser }) {
               required
               value={fullName}
               onChange={(e) => setFullName(e.target.value)}
-              placeholder="e.g. JB Crusher"
+              placeholder="e.g. JB Groups"
               className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm focus:border-[#09435B] focus:outline-none"
             />
           </div>

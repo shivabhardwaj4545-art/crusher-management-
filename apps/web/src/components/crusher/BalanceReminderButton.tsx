@@ -72,7 +72,7 @@ export function BalanceReminderButton({
     setStatusNote(null);
 
     try {
-      const firmName = firm?.firmName?.trim() || "JADUMONI STONE CRUSHER";
+      const firmName = firm?.firmName?.trim() || "JB STONE CRUSHER";
       const firmAddress = firm?.address?.trim() || "DIPA, DIST.- LOWER SIANG (A.P.)";
       const firmPhones = firm?.contactPhones?.trim() || "Mob.- 7002435921, 8822885116";
       const safeName = customerName.replace(/[^A-Za-z0-9_-]+/g, "_").slice(0, 28);

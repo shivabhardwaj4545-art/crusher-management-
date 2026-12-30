@@ -1544,7 +1544,7 @@ export class CrusherHubService {
       ]);
 
       const firm = {
-        firmName: firmProfile?.firmName || "JADUMONI STONE CRUSHER",
+        firmName: firmProfile?.firmName || "JB STONE CRUSHER",
         address: firmProfile?.address || "DIPA, DIST.- LOWER SIANG (A.P.)",
         contactPhones: firmProfile?.contactPhones || "Mob.- 7002435921, 8822885116",
         gstin: firmProfile?.gstin || null,

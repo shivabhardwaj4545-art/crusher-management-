@@ -265,6 +265,39 @@ describe("Crusher Phase 1: Foundation, Master Data & Role Matrix", () => {
 
     expect(reused.id).toBe("mat-old");
     expect(matUpdate).toHaveBeenCalled();
+
+    const matCreateTrip = vi.fn().mockResolvedValue({
+      id: "mat-trip",
+      code: "BOULDER-999",
+      name: "Boulder",
+      classification: "RAW_MATERIAL",
+      defaultPurchaseRate: new Prisma.Decimal("0"),
+      defaultSellingRate: new Prisma.Decimal("0"),
+      tripPurchaseRate: new Prisma.Decimal("2400"),
+      tripSellingRate: new Prisma.Decimal("0"),
+      unit: { id: "u-trip", code: "TRIP", name: "Trip" },
+    });
+    const tripCreated = await resolveOrCreateMaterialInTx(
+      {
+        material: { findFirst: vi.fn().mockResolvedValue(null), create: matCreateTrip },
+        unitOfMeasure: {
+          findFirst: vi.fn().mockResolvedValue({ id: "u-trip", code: "TRIP", name: "Trip" }),
+        },
+        auditLog: { create: auditCreate },
+      } as never,
+      "org-1",
+      "user-1",
+      { name: "Boulder", unitCode: "TRIP", tripPurchaseRate: "2400" }
+    );
+    expect(tripCreated.id).toBe("mat-trip");
+    expect(matCreateTrip).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          defaultPurchaseRate: new Prisma.Decimal("0"),
+          tripPurchaseRate: new Prisma.Decimal("2400"),
+        }),
+      })
+    );
   });
 
   it("resolveSafeBackupFilePath rejects path traversal and non-matching backup filenames", () => {

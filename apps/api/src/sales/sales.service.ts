@@ -342,7 +342,7 @@ export class SalesService {
             organizationId,
             id: { in: input.items.map((i) => i.materialId) },
           },
-          select: { id: true, defaultSellingRate: true, name: true },
+          select: { id: true, defaultSellingRate: true, tripSellingRate: true, name: true },
         }),
         tx.invoice.findMany({
           where: {
@@ -407,10 +407,14 @@ export class SalesService {
 
         const unitCode = item.unitCode.trim().toUpperCase();
         const plEntry = priceMap.get(`${item.materialId}:${unitCode}`);
+        const baseUnitSellRate =
+          unitCode === "TRIP" || unitCode === "TRIPS"
+            ? new Prisma.Decimal(mat.tripSellingRate ?? 0)
+            : new Prisma.Decimal(mat.defaultSellingRate ?? 0);
         const stdRate = plEntry
           ? plEntry.standardRate
-          : new Prisma.Decimal(mat.defaultSellingRate).gt(0)
-          ? new Prisma.Decimal(mat.defaultSellingRate)
+          : baseUnitSellRate.gt(0)
+          ? baseUnitSellRate
           : reqRate;
         const minFloor = plEntry ? plEntry.minimumRate : new Prisma.Decimal(0);
         const taxPct = plEntry ? plEntry.taxPercent : new Prisma.Decimal(0);
@@ -801,7 +805,7 @@ export class SalesService {
 
       const materials = await tx.material.findMany({
         where: { organizationId, id: { in: input.items.map((i) => i.materialId) } },
-        select: { id: true, defaultSellingRate: true, name: true },
+        select: { id: true, defaultSellingRate: true, tripSellingRate: true, name: true },
       });
       const matMap = new Map(materials.map((m) => [m.id, m]));
 
@@ -833,11 +837,17 @@ export class SalesService {
         const mat = matMap.get(line.materialId);
         if (!mat) throw new NotFoundException(`Material ${line.materialId} not found`);
 
+        const lineUnitUpper = line.unitCode.trim().toUpperCase();
+        const unitSellFallback =
+          lineUnitUpper === "TRIP" || lineUnitUpper === "TRIPS"
+            ? new Prisma.Decimal(mat.tripSellingRate ?? 0)
+            : new Prisma.Decimal(mat.defaultSellingRate ?? 0);
+
         let approvedRate = line.unitRate
           ? dec(line.unitRate).toDecimalPlaces(2)
           : !line.orderItemId && line.lineAmount
           ? dec(line.lineAmount).div(dispatched).toDecimalPlaces(2)
-          : new Prisma.Decimal(mat.defaultSellingRate).toDecimalPlaces(2);
+          : unitSellFallback.toDecimalPlaces(2);
         let orderedQty: Prisma.Decimal | null = null;
         let taxPct =
           line.taxPercent !== undefined
@@ -2068,7 +2078,7 @@ export class SalesService {
     });
 
     const { dispatch, resolvedPhone, totalOutstanding, firmHeader, allocLinks } = data;
-    const firmName = firmHeader?.firmName?.trim() || "JADUMONI STONE CRUSHER";
+    const firmName = firmHeader?.firmName?.trim() || "JB STONE CRUSHER";
     const firmPhones = firmHeader?.contactPhones?.trim() || "Mob.- 7002435921, 8822885116";
     const slipNo = dispatch.serialNo || dispatch.dispatchNumber;
     const dateStr = dispatch.dispatchDate.toISOString().slice(0, 10);

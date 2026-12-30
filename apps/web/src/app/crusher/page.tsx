@@ -115,6 +115,8 @@ interface DashboardMaterialRow {
   canSell: boolean;
   defaultPurchaseRate: string;
   defaultSellingRate: string;
+  tripPurchaseRate: string;
+  tripSellingRate: string;
   unit: { code: string };
 }
 
@@ -126,7 +128,10 @@ function DashboardInner({ user }: { user: CrusherMeUser }) {
   const [dateTo, setDateTo] = useState("");
   const [rateSearch, setRateSearch] = useState("");
   const [rateDrafts, setRateDrafts] = useState<
-    Record<string, { purchase: string; selling: string }>
+    Record<
+      string,
+      { cmBuy: string; cmSell: string; tripBuy: string; tripSell: string }
+    >
   >({});
   const [rateSavedId, setRateSavedId] = useState<string | null>(null);
   const [rateError, setRateError] = useState<string | null>(null);
@@ -213,17 +218,25 @@ function DashboardInner({ user }: { user: CrusherMeUser }) {
       id,
       defaultPurchaseRate,
       defaultSellingRate,
+      tripPurchaseRate,
+      tripSellingRate,
     }: {
       id: string;
       defaultPurchaseRate: string;
       defaultSellingRate: string;
+      tripPurchaseRate: string;
+      tripSellingRate: string;
     }) =>
       apiFetch(`/api/v1/crusher-master/materials/${id}`, {
         method: "PATCH",
         body: JSON.stringify({
           defaultPurchaseRate: defaultPurchaseRate || "0",
           defaultSellingRate: defaultSellingRate || "0",
-          ...(Number(defaultSellingRate) > 0 ? { canSell: true } : {}),
+          tripPurchaseRate: tripPurchaseRate || "0",
+          tripSellingRate: tripSellingRate || "0",
+          ...(Number(defaultSellingRate) > 0 || Number(tripSellingRate) > 0
+            ? { canSell: true }
+            : {}),
         }),
       }),
     onSuccess: (_data, vars) => {
@@ -255,8 +268,16 @@ function DashboardInner({ user }: { user: CrusherMeUser }) {
         );
       })
       .sort((a, b) => {
-        const aUnrated = Number(a.defaultSellingRate || 0) <= 0 ? 0 : 1;
-        const bUnrated = Number(b.defaultSellingRate || 0) <= 0 ? 0 : 1;
+        const aUnrated =
+          Number(a.defaultSellingRate || 0) <= 0 &&
+          Number(a.tripSellingRate || 0) <= 0
+            ? 0
+            : 1;
+        const bUnrated =
+          Number(b.defaultSellingRate || 0) <= 0 &&
+          Number(b.tripSellingRate || 0) <= 0
+            ? 0
+            : 1;
         if (aUnrated !== bUnrated) return aUnrated - bUnrated;
         return a.name.localeCompare(b.name);
       });
@@ -265,7 +286,9 @@ function DashboardInner({ user }: { user: CrusherMeUser }) {
   const unratedMaterialsCount = useMemo(
     () =>
       (materialsQ.data ?? []).filter(
-        (m) => Number(m.defaultSellingRate || 0) <= 0
+        (m) =>
+          Number(m.defaultSellingRate || 0) <= 0 &&
+          Number(m.tripSellingRate || 0) <= 0
       ).length,
     [materialsQ.data]
   );
@@ -285,17 +308,17 @@ function DashboardInner({ user }: { user: CrusherMeUser }) {
           <div className="space-y-1">
             <div className="inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-widest text-[#F58E26]">
               <span className="h-1.5 w-1.5 rounded-full bg-[#F58E26]" />
-              JADUMONI STONE CRUSHER · COMMAND CENTRE
+              JB STONE CRUSHER · COMMAND CENTRE
             </div>
             <h1 className="text-xl font-extrabold tracking-tight text-white sm:text-2xl">
               {greeting},{" "}
               {user.fullName === "aiKODX Owner"
-                ? "Jadumoni Stone Crusher"
+                ? "JB Stone Crusher"
                 : user.fullName || user.email || "Administrator"}
               .
             </h1>
             <p className="text-xs text-sky-100/90">
-              Production, dispatch, customer ledger, GST, sourcing, fuel &amp; compliance powered by JB Crusher.
+              Production, dispatch, customer ledger, GST, sourcing, fuel &amp; compliance powered by JB Groups.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2.5">
@@ -997,8 +1020,10 @@ function DashboardInner({ user }: { user: CrusherMeUser }) {
               <tr>
                 <th className="px-3 py-2">Material Name</th>
                 <th className="px-3 py-2">Category</th>
-                <th className="px-3 py-2">Purchase Rate (₹ / Unit)</th>
-                <th className="px-3 py-2">Selling Rate (₹ / Unit)</th>
+                <th className="px-3 py-2">CM Buy (₹/CM)</th>
+                <th className="px-3 py-2">CM Sell (₹/CM)</th>
+                <th className="px-3 py-2">TRIP Buy (₹/TRIP)</th>
+                <th className="px-3 py-2">TRIP Sell (₹/TRIP)</th>
                 <th className="px-3 py-2 text-right">Action</th>
               </tr>
             </thead>
@@ -1006,7 +1031,7 @@ function DashboardInner({ user }: { user: CrusherMeUser }) {
               {sortedRateMaterials.length === 0 ? (
                 <tr>
                   <td
-                    colSpan={5}
+                    colSpan={7}
                     className="px-3 py-4 text-center text-slate-500"
                   >
                     No materials found.
@@ -1015,11 +1040,33 @@ function DashboardInner({ user }: { user: CrusherMeUser }) {
               ) : (
                 sortedRateMaterials.map((m) => {
                   const draft = rateDrafts[m.id];
-                  const buyVal = draft ? draft.purchase : m.defaultPurchaseRate;
-                  const sellVal = draft ? draft.selling : m.defaultSellingRate;
-                  const isUnrated = Number(sellVal || 0) <= 0;
+                  const cmBuyVal = draft ? draft.cmBuy : m.defaultPurchaseRate;
+                  const cmSellVal = draft ? draft.cmSell : m.defaultSellingRate;
+                  const tripBuyVal = draft
+                    ? draft.tripBuy
+                    : m.tripPurchaseRate ?? "0";
+                  const tripSellVal = draft
+                    ? draft.tripSell
+                    : m.tripSellingRate ?? "0";
+                  const isUnrated =
+                    Number(cmSellVal || 0) <= 0 && Number(tripSellVal || 0) <= 0;
                   const isDirty = Boolean(draft);
                   const justSaved = rateSavedId === m.id;
+                  const updateDraftField = (
+                    field: "cmBuy" | "cmSell" | "tripBuy" | "tripSell",
+                    val: string
+                  ) =>
+                    setRateDrafts((prev) => ({
+                      ...prev,
+                      [m.id]: {
+                        cmBuy: prev[m.id]?.cmBuy ?? m.defaultPurchaseRate,
+                        cmSell: prev[m.id]?.cmSell ?? m.defaultSellingRate,
+                        tripBuy: prev[m.id]?.tripBuy ?? m.tripPurchaseRate ?? "0",
+                        tripSell:
+                          prev[m.id]?.tripSell ?? m.tripSellingRate ?? "0",
+                        [field]: val,
+                      },
+                    }));
                   return (
                     <tr
                       key={m.id}
@@ -1052,17 +1099,35 @@ function DashboardInner({ user }: { user: CrusherMeUser }) {
                           step="0.01"
                           min="0"
                           disabled={!canManageRates}
-                          value={buyVal}
-                          onChange={(e) =>
-                            setRateDrafts((prev) => ({
-                              ...prev,
-                              [m.id]: {
-                                purchase: e.target.value,
-                                selling: prev[m.id]?.selling ?? m.defaultSellingRate,
-                              },
-                            }))
-                          }
-                          className="w-28 rounded-lg border border-slate-300 bg-white px-2.5 py-1 font-mono text-xs disabled:bg-slate-100"
+                          value={cmBuyVal}
+                          onChange={(e) => updateDraftField("cmBuy", e.target.value)}
+                          className="w-24 rounded-lg border border-slate-300 bg-white px-2 py-1 font-mono text-xs disabled:bg-slate-100"
+                        />
+                      </td>
+                      <td className="px-3 py-2">
+                        <input
+                          type="number"
+                          step="0.01"
+                          min="0"
+                          disabled={!canManageRates}
+                          value={cmSellVal}
+                          onChange={(e) => updateDraftField("cmSell", e.target.value)}
+                          className={`w-24 rounded-lg border bg-white px-2 py-1 font-mono text-xs font-bold disabled:bg-slate-100 ${
+                            isUnrated
+                              ? "border-[#F58E26] text-[#B8590B]"
+                              : "border-slate-300 text-slate-900"
+                          }`}
+                        />
+                      </td>
+                      <td className="px-3 py-2">
+                        <input
+                          type="number"
+                          step="0.01"
+                          min="0"
+                          disabled={!canManageRates}
+                          value={tripBuyVal}
+                          onChange={(e) => updateDraftField("tripBuy", e.target.value)}
+                          className="w-24 rounded-lg border border-slate-300 bg-white px-2 py-1 font-mono text-xs disabled:bg-slate-100"
                         />
                       </td>
                       <td className="px-3 py-2">
@@ -1072,18 +1137,11 @@ function DashboardInner({ user }: { user: CrusherMeUser }) {
                             step="0.01"
                             min="0"
                             disabled={!canManageRates}
-                            value={sellVal}
+                            value={tripSellVal}
                             onChange={(e) =>
-                              setRateDrafts((prev) => ({
-                                ...prev,
-                                [m.id]: {
-                                  purchase:
-                                    prev[m.id]?.purchase ?? m.defaultPurchaseRate,
-                                  selling: e.target.value,
-                                },
-                              }))
+                              updateDraftField("tripSell", e.target.value)
                             }
-                            className={`w-28 rounded-lg border bg-white px-2.5 py-1 font-mono text-xs font-bold disabled:bg-slate-100 ${
+                            className={`w-24 rounded-lg border bg-white px-2 py-1 font-mono text-xs font-bold disabled:bg-slate-100 ${
                               isUnrated
                                 ? "border-[#F58E26] text-[#B8590B]"
                                 : "border-slate-300 text-slate-900"
@@ -1104,8 +1162,10 @@ function DashboardInner({ user }: { user: CrusherMeUser }) {
                             onClick={() =>
                               saveMaterialRateMut.mutate({
                                 id: m.id,
-                                defaultPurchaseRate: buyVal,
-                                defaultSellingRate: sellVal,
+                                defaultPurchaseRate: cmBuyVal,
+                                defaultSellingRate: cmSellVal,
+                                tripPurchaseRate: tripBuyVal,
+                                tripSellingRate: tripSellVal,
                               })
                             }
                             className={`inline-flex items-center gap-1 rounded-lg px-3 py-1 text-[11px] font-bold transition ${
@@ -1415,12 +1475,12 @@ function DepartmentQuickHome({ user }: { user: CrusherMeUser }) {
         <div className="pointer-events-none absolute -top-20 -right-12 h-56 w-56 rounded-full bg-[#F58E26]/15 blur-3xl" />
         <p className="inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-widest text-[#F58E26]">
           <span className="h-1.5 w-1.5 rounded-full bg-[#F58E26]" />
-          JADUMONI STONE CRUSHER · {roleLabel} WORKSPACE
+          JB STONE CRUSHER · {roleLabel} WORKSPACE
         </p>
         <h1 className="mt-1 text-2xl font-extrabold text-white">
           Welcome,{" "}
           {user.fullName === "aiKODX Owner"
-            ? "Jadumoni Stone Crusher"
+            ? "JB Stone Crusher"
             : user.fullName || user.email}
         </h1>
         <p className="mt-1 text-xs text-slate-300">

@@ -228,7 +228,7 @@ export default function DashboardPage() {
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h1 className="text-xl font-bold tracking-tight text-slate-900">
-                Three-Department Overview
+                JB Groups — Three-Department Overview
               </h1>
               <p className="text-xs text-slate-500">
                 Civil Construction, Electrical, and Stone Crusher projects, employee

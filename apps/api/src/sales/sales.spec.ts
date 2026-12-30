@@ -734,7 +734,7 @@ describe("Crusher Phase 5: Customer Orders, Rate Approvals, Dispatch & Billing",
               transportCharges: new Prisma.Decimal("0"),
               royaltyCharges: new Prisma.Decimal("0"),
               customer: { id: "cust-1", name: "Robin", phone: null, code: "CUST-1" },
-              crusherPlant: { name: "Jadumoni Crusher", address: "Dipa" },
+              crusherPlant: { name: "JB Stone Crusher", address: "Dipa" },
               items: [
                 {
                   dispatchedQty: new Prisma.Decimal("20"),

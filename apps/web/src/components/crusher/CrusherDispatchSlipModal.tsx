@@ -256,7 +256,7 @@ export function CrusherDispatchSlipModal({
     return () => clearTimeout(timer);
   }, [autoPrint, firmQ.isLoading]);
 
-  const resolvedName = firmName ?? firmQ.data?.firmName ?? "JADUMONI STONE CRUSHER";
+  const resolvedName = firmName ?? firmQ.data?.firmName ?? "JB STONE CRUSHER";
   const resolvedAddr =
     firmAddress ?? firmQ.data?.address ?? "DIPA, DIST.- LOWER SIANG (A.P.)";
   const resolvedPhones =

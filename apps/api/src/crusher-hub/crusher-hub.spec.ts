@@ -235,7 +235,7 @@ describe("Crusher Phase 8: Civil Transfers, GPS Telemetry, Reports & Executive D
         fn({
           firmProfile: {
             findUnique: vi.fn().mockResolvedValue({
-              firmName: "Jadumoni Stone Crusher",
+              firmName: "JB Stone Crusher",
               address: "Dipa, Lower Siang",
               contactPhones: "7002435921",
               gstin: null,

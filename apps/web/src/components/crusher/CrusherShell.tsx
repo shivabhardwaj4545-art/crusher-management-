@@ -539,10 +539,10 @@ export function CrusherShell({
           {!collapsed && (
             <div className="truncate">
               <p className="text-sm font-bold tracking-tight text-white">
-                Jadumoni Stone Crusher
+                JB Stone Crusher
               </p>
               <p className="text-[10px] font-medium text-sky-200/85">
-                JB Crusher ERP
+                JB Groups ERP
               </p>
             </div>
           )}
@@ -638,7 +638,7 @@ export function CrusherShell({
 
   const rawName = user.fullName || user.email;
   const displayName =
-    rawName === "aiKODX Owner" ? "Jadumoni Stone Crusher" : rawName;
+    rawName === "aiKODX Owner" ? "JB Stone Crusher" : rawName;
   const roleLabel = user.roles?.[0] ?? "USER";
 
   return (

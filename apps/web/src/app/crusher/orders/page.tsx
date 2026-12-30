@@ -72,6 +72,7 @@ interface MaterialOption {
   canSell: boolean;
   classification: string;
   defaultSellingRate: string;
+  tripSellingRate: string;
   unit: { code: string };
 }
 
@@ -482,8 +483,12 @@ function OrdersContent({
                       const next = [...orderItems];
                       next[idx].materialId = e.target.value;
                       if (mat) {
-                        next[idx].unitCode = mat.unit.code;
-                        next[idx].requestedRate = mat.defaultSellingRate;
+                        const u = mat.unit.code === "TRIP" ? "TRIP" : "CM";
+                        next[idx].unitCode = u;
+                        next[idx].requestedRate =
+                          u === "TRIP"
+                            ? mat.tripSellingRate ?? mat.defaultSellingRate
+                            : mat.defaultSellingRate;
                       }
                       setOrderItems(next);
                     }}
@@ -492,15 +497,23 @@ function OrdersContent({
                     <option value="">Material...</option>
                     {sellMaterials.map((m) => (
                       <option key={m.id} value={m.id}>
-                        {m.code} — {m.name} (Std ₹{m.defaultSellingRate})
+                        {m.code} — {m.name} (CM ₹{m.defaultSellingRate} · TRIP ₹{m.tripSellingRate ?? "0"})
                       </option>
                     ))}
                   </select>
                   <select
                     value={line.unitCode === "TRIP" ? "TRIP" : "CM"}
                     onChange={(e) => {
+                      const nextUnit = e.target.value;
+                      const mat = sellMaterials.find((m) => m.id === line.materialId);
                       const next = [...orderItems];
-                      next[idx].unitCode = e.target.value;
+                      next[idx].unitCode = nextUnit;
+                      if (mat) {
+                        next[idx].requestedRate =
+                          nextUnit === "TRIP"
+                            ? mat.tripSellingRate ?? "0"
+                            : mat.defaultSellingRate;
+                      }
                       setOrderItems(next);
                     }}
                     className="col-span-1 rounded border border-slate-300 bg-white px-1.5 py-1.5 text-xs font-semibold"

@@ -2139,7 +2139,7 @@ export default function CrusherFuelPage() {
           canCreate={hasCrusherPermission(user.permissions, "fuel", "create")}
           issuerName={
             !user.fullName || user.fullName === "aiKODX Owner"
-              ? "Jadumoni Stone Crusher"
+              ? "JB Stone Crusher"
               : user.fullName
           }
         />

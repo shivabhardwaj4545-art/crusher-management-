@@ -10,6 +10,8 @@ export interface AutocompleteMaterialOption {
   classification?: string;
   defaultPurchaseRate?: string;
   defaultSellingRate?: string;
+  tripPurchaseRate?: string;
+  tripSellingRate?: string;
   unit?: { code: string };
 }
 
@@ -168,9 +170,19 @@ export function MaterialAutocompleteInput({
                   </span>
                 </div>
                 <div className="flex items-center gap-2">
-                  {Number(m.defaultSellingRate || 0) > 0 && (
+                  {(Number(m.defaultSellingRate || 0) > 0 ||
+                    Number(m.tripSellingRate || 0) > 0) && (
                     <span className="font-mono text-[10px] text-slate-500">
-                      Sell ₹{m.defaultSellingRate}
+                      {[
+                        Number(m.defaultSellingRate || 0) > 0
+                          ? `₹${m.defaultSellingRate}/CM`
+                          : null,
+                        Number(m.tripSellingRate || 0) > 0
+                          ? `₹${m.tripSellingRate}/TRIP`
+                          : null,
+                      ]
+                        .filter(Boolean)
+                        .join(" · ")}
                     </span>
                   )}
                   {isSelected && <Check className="h-3.5 w-3.5 text-emerald-600" />}

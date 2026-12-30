@@ -431,12 +431,39 @@ export class SourcingService {
                 canPurchase: true,
                 canSell: true,
                 canConsumeInProd: true,
-                defaultPurchaseRate: rate.gt(0) ? rate.toFixed(2) : undefined,
+                ...(resolvedUnit === "TRIP" || resolvedUnit === "TRIPS"
+                  ? { tripPurchaseRate: rate.gt(0) ? rate.toFixed(2) : undefined }
+                  : { defaultPurchaseRate: rate.gt(0) ? rate.toFixed(2) : undefined }),
               }
             );
             resolvedMatId = mat.id;
             resolvedDesc = resolvedDesc || mat.name;
             resolvedUnit = resolvedUnit || mat.unit.code;
+          } else if (resolvedMatId && rate.gt(0) && tx.material?.findFirst) {
+            const existingMat = await tx.material.findFirst({
+              where: { id: resolvedMatId, organizationId },
+              select: { id: true, defaultPurchaseRate: true, tripPurchaseRate: true },
+            });
+            if (existingMat) {
+              const isTripUnit = resolvedUnit === "TRIP" || resolvedUnit === "TRIPS";
+              if (
+                isTripUnit &&
+                new Prisma.Decimal(existingMat.tripPurchaseRate ?? 0).lte(0)
+              ) {
+                await tx.material.update({
+                  where: { id: existingMat.id },
+                  data: { tripPurchaseRate: rate, version: { increment: 1 } },
+                });
+              } else if (
+                !isTripUnit &&
+                new Prisma.Decimal(existingMat.defaultPurchaseRate ?? 0).lte(0)
+              ) {
+                await tx.material.update({
+                  where: { id: existingMat.id },
+                  data: { defaultPurchaseRate: rate, version: { increment: 1 } },
+                });
+              }
+            }
           }
 
           if (isStockTracked && !resolvedMatId) {

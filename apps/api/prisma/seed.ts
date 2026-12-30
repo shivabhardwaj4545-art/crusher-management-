@@ -7,9 +7,9 @@ const prisma = new PrismaClient();
 async function main() {
   const org = await prisma.organization.upsert({
     where: { slug: "aikodx-demo" },
-    update: { name: "JB Crusher" },
+    update: { name: "JB Groups" },
     create: {
-      name: "JB Crusher",
+      name: "JB Groups",
       slug: "aikodx-demo",
     },
   });
@@ -20,11 +20,11 @@ async function main() {
     // 1. Legal Entities & Financial Years (Section 4 & 31)
     await tx.legalEntity.upsert({
       where: { organizationId_code: { organizationId: org.id, code: "INFRA" } },
-      update: { name: "JB Crusher Infra & Electricals" },
+      update: { name: "JB Groups Infra & Electricals" },
       create: {
         organizationId: org.id,
         code: "INFRA",
-        name: "JB Crusher Infra & Electricals",
+        name: "JB Groups Infra & Electricals",
         gstin: "29AABCA1234F1Z5",
         pan: "AABCA1234F",
         stateCode: "29",
@@ -32,11 +32,11 @@ async function main() {
     });
     await tx.legalEntity.upsert({
       where: { organizationId_code: { organizationId: org.id, code: "CRUSH" } },
-      update: {},
+      update: { name: "JB Stone Crusher" },
       create: {
         organizationId: org.id,
         code: "CRUSH",
-        name: "Jadumoni Stone Crusher",
+        name: "JB Stone Crusher",
         gstin: "29AABCA5678G1Z2",
         pan: "AABCA5678G",
         stateCode: "29",
@@ -216,11 +216,11 @@ async function main() {
       where: {
         organizationId_email: { organizationId: org.id, email: "owner@aikodx.local" },
       },
-      update: { fullName: "JB Crusher" },
+      update: { fullName: "JB Groups" },
       create: {
         organizationId: org.id,
         email: "owner@aikodx.local",
-        fullName: "JB Crusher",
+        fullName: "JB Groups",
         passwordHash: await argon2.hash(ownerPass, { type: argon2.argon2id }),
       },
     });
@@ -1120,8 +1120,8 @@ async function main() {
       update: {},
       create: {
         organizationId: org.id,
-        firmName: "JADUMONI STONE CRUSHER",
-        legalEntityName: "Jadumoni Stone Crusher Enterprise",
+        firmName: "JB STONE CRUSHER",
+        legalEntityName: "JB Stone Crusher Enterprise",
         registrationNumber: "REG-AP-LS-2026-01",
         address: "DIPA, DIST.- LOWER SIANG (A.P.)",
         contactPhones: "Mob.- 7002435921, 8822885116",

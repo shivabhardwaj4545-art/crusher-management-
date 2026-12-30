@@ -834,7 +834,7 @@ export class CrusherFinanceService {
 
       return {
         firm: {
-          firmName: firm?.firmName || "JADUMONI STONE CRUSHER",
+          firmName: firm?.firmName || "JB STONE CRUSHER",
           address: firm?.address || "Dipa, Dist. Lower Siang (Arunachal Pradesh)",
           contactPhones: firm?.contactPhones || "7002435921, 8822885116",
           gstin: firm?.gstin || null,
@@ -1648,7 +1648,7 @@ export class CrusherFinanceService {
     });
 
     const { customer, resolvedPhone, opening, totalInvoiced, totalPaid, outstanding, firmHeader } = data;
-    const firmName = firmHeader?.firmName?.trim() || "JADUMONI STONE CRUSHER";
+    const firmName = firmHeader?.firmName?.trim() || "JB STONE CRUSHER";
     const firmPhones = firmHeader?.contactPhones?.trim() || "Mob.- 7002435921, 8822885116";
 
     const lines = [

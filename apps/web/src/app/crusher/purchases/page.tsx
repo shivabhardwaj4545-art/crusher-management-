@@ -86,6 +86,7 @@ interface MaterialOption {
   classification: string;
   canPurchase: boolean;
   defaultPurchaseRate: string;
+  tripPurchaseRate: string;
   unit: { code: string };
 }
 
@@ -189,9 +190,18 @@ function PurchasesContent({ canCreate }: { canCreate: boolean }) {
     [purchasableMaterials, materialId, materialName]
   );
 
-  const activeUnitCode = selectedMaterial?.unit.code || unitCode || "CM";
+  const activeUnitCode = unitCode || selectedMaterial?.unit.code || "CM";
+  const getBuyRateForUnit = (
+    mat: { defaultPurchaseRate?: string; tripPurchaseRate?: string } | undefined,
+    uCode: string
+  ): string => {
+    if (!mat) return "";
+    return uCode.toUpperCase() === "TRIP"
+      ? mat.tripPurchaseRate ?? "0"
+      : mat.defaultPurchaseRate ?? "0";
+  };
   const activeRate =
-    rate !== null ? rate : selectedMaterial?.defaultPurchaseRate ?? "";
+    rate !== null ? rate : getBuyRateForUnit(selectedMaterial, activeUnitCode);
 
   const computedTotal = useMemo(() => {
     if (totalAmount !== "") return totalAmount;
@@ -597,24 +607,38 @@ function PurchasesContent({ canCreate }: { canCreate: boolean }) {
                     setMaterialId(nextId);
                     setMaterialName(nextName);
                     if (material) {
-                      if (material.unit?.code) {
-                        setUnitCode(material.unit.code);
-                      }
-                      const nextRate = material.defaultPurchaseRate || "";
+                      const nextUnit = material.unit?.code || activeUnitCode || "CM";
+                      setUnitCode(nextUnit);
+                      const nextRate = getBuyRateForUnit(material, nextUnit);
                       setRate(nextRate);
                       const q = Number(quantity);
                       const r = Number(nextRate);
                       if (Number.isFinite(q) && q > 0 && Number.isFinite(r) && r > 0) {
                         setTotalAmount((q * r).toFixed(2));
+                      } else {
+                        setTotalAmount("");
                       }
                     }
                   }}
                 />
                 <select
                   value={activeUnitCode}
-                  disabled={Boolean(selectedMaterial)}
-                  onChange={(e) => setUnitCode(e.target.value)}
-                  className="w-20 shrink-0 rounded-xl border border-slate-300 bg-white px-2 py-2.5 text-xs font-semibold disabled:bg-slate-50 disabled:text-slate-600"
+                  onChange={(e) => {
+                    const nextUnit = e.target.value;
+                    setUnitCode(nextUnit);
+                    if (selectedMaterial) {
+                      const nextRate = getBuyRateForUnit(selectedMaterial, nextUnit);
+                      setRate(nextRate);
+                      const q = Number(quantity);
+                      const r = Number(nextRate);
+                      if (Number.isFinite(q) && q > 0 && Number.isFinite(r) && r > 0) {
+                        setTotalAmount((q * r).toFixed(2));
+                      } else {
+                        setTotalAmount("");
+                      }
+                    }
+                  }}
+                  className="w-24 shrink-0 rounded-xl border border-slate-300 bg-white px-2 py-2.5 text-xs font-semibold"
                   title="Unit"
                 >
                   <option value="CM">CM (m³)</option>

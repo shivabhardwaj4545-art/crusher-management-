@@ -3,9 +3,9 @@ import { Providers } from "@/components/Providers";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "JB Crusher — Crusher & Operations ERP",
+  title: "JB Groups — Crusher & Operations ERP",
   description:
-    "JB Crusher Operations, Customer Ledger, GST & Dispatch ERP.",
+    "JB Groups Operations, Customer Ledger, GST & Dispatch ERP.",
 };
 
 export default function RootLayout({

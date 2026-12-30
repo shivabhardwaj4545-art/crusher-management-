@@ -90,7 +90,7 @@ export function CrusherFuelTicketModal({
       }>("/api/v1/crusher/admin/firm-header"),
   });
 
-  const resolvedFirmName = firmQ.data?.firmName ?? "JADUMONI STONE CRUSHER";
+  const resolvedFirmName = firmQ.data?.firmName ?? "JB STONE CRUSHER";
   const resolvedFirmAddr =
     firmQ.data?.address ?? "DIPA, DIST.- LOWER SIANG (A.P.)";
   const resolvedFirmPhones =
@@ -274,7 +274,7 @@ export function CrusherFuelTicketModal({
                   {resolvedFirmName} · Fuel Issue Ticket
                 </h2>
                 <p className="text-xs text-slate-500">
-                  Diesel &amp; Petrol Issue Voucher · JB Crusher ERP
+                  Diesel &amp; Petrol Issue Voucher · JB Groups ERP
                 </p>
               </div>
             </div>

@@ -35,6 +35,8 @@ interface MaterialRow {
   code: string;
   name: string;
   classification: string;
+  defaultPurchaseRate?: string;
+  tripPurchaseRate?: string;
   unit: { code: string };
 }
 
@@ -85,6 +87,7 @@ function SourcesContent({
   const [location, setLocation] = useState<string | null>(null);
   const [ownershipType, setOwnershipType] = useState("OWNED");
   const [quantitySourced, setQuantitySourced] = useState("");
+  const [unitRate, setUnitRate] = useState("");
   const [showPastLogs, setShowPastLogs] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
@@ -150,7 +153,18 @@ function SourcesContent({
     [productOptions, materialId, materialName]
   );
 
-  const activeUnitCode = effectiveMaterial?.unit.code || unitCode || "CM";
+  const activeUnitCode = unitCode || effectiveMaterial?.unit.code || "CM";
+  const getSourceRateForUnit = (
+    mat: { defaultPurchaseRate?: string; tripPurchaseRate?: string } | undefined,
+    uCode: string
+  ): string => {
+    if (!mat) return "";
+    const val =
+      uCode.toUpperCase() === "TRIP"
+        ? mat.tripPurchaseRate
+        : mat.defaultPurchaseRate;
+    return val && Number(val) > 0 ? val : "";
+  };
 
   const displayLocation =
     location !== null ? location : effectiveSource?.location ?? "";
@@ -202,6 +216,7 @@ function SourcesContent({
 
       let mat = effectiveMaterial;
       if (!mat) {
+        const rateNum = Number(unitRate);
         mat = await apiFetch<MaterialRow>(
           "/api/v1/crusher-master/materials/resolve",
           {
@@ -210,6 +225,11 @@ function SourcesContent({
               name: cleanMatName,
               unitCode: activeUnitCode,
               classification: "RAW_MATERIAL",
+              ...(Number.isFinite(rateNum) && rateNum > 0
+                ? activeUnitCode === "TRIP"
+                  ? { tripPurchaseRate: String(rateNum) }
+                  : { defaultPurchaseRate: String(rateNum) }
+                : {}),
             }),
           }
         );
@@ -289,6 +309,10 @@ function SourcesContent({
         throw new Error("You do not have permission to record sourced material.");
       }
 
+      const parsedRate = Number(unitRate);
+      const effectiveRateStr =
+        Number.isFinite(parsedRate) && parsedRate > 0 ? String(parsedRate) : "0";
+
       // Record OWN_SOURCE entry so extractedToDate adds up & inventory updates
       await apiFetch("/api/v1/sourcing/records", {
         method: "POST",
@@ -306,17 +330,17 @@ function SourcesContent({
             {
               materialId: mat.id,
               itemDescription: mat.name,
-              unitCode: mat.unit.code,
+              unitCode: activeUnitCode,
               orderedQty: String(qty),
               receivedQty: String(qty),
-              unitRate: "0",
+              unitRate: effectiveRateStr,
               isStockTracked: true,
             },
           ],
         }),
       });
 
-      return { sourceName: targetSource.name, qty, unit: mat.unit.code, matName: mat.name };
+      return { sourceName: targetSource.name, qty, unit: activeUnitCode, matName: mat.name };
     },
     onSuccess: (res) => {
       setErrorMsg(null);
@@ -324,6 +348,7 @@ function SourcesContent({
         `Added ${res.qty} ${res.unit} of ${res.matName} to "${res.sourceName}" and updated inventory.`
       );
       setQuantitySourced("");
+      setUnitRate("");
       setIsNewMode(false);
       setNewName("");
       setMaterialId("");
@@ -486,14 +511,21 @@ function SourcesContent({
                   onChange={({ materialId: nextId, materialName: nextName, material }) => {
                     setMaterialId(nextId);
                     setMaterialName(nextName);
-                    if (material?.unit?.code) setUnitCode(material.unit.code);
+                    if (material) {
+                      const nextUnit = material.unit?.code || activeUnitCode || "CM";
+                      setUnitCode(nextUnit);
+                      setUnitRate(getSourceRateForUnit(material, nextUnit));
+                    }
                   }}
                 />
                 <select
                   value={activeUnitCode}
-                  disabled={Boolean(effectiveMaterial)}
-                  onChange={(e) => setUnitCode(e.target.value)}
-                  className="w-20 shrink-0 rounded-xl border border-slate-300 bg-white px-2 py-2.5 text-xs font-semibold disabled:bg-slate-50 disabled:text-slate-600"
+                  onChange={(e) => {
+                    const nextUnit = e.target.value;
+                    setUnitCode(nextUnit);
+                    setUnitRate(getSourceRateForUnit(effectiveMaterial, nextUnit));
+                  }}
+                  className="w-24 shrink-0 rounded-xl border border-slate-300 bg-white px-2 py-2.5 text-xs font-semibold"
                   title="Unit"
                 >
                   <option value="CM">CM (m³)</option>
@@ -549,6 +581,22 @@ function SourcesContent({
                 placeholder={`Enter quantity in ${activeUnitCode}`}
                 value={quantitySourced}
                 onChange={(e) => setQuantitySourced(e.target.value)}
+                className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-xs"
+              />
+            </label>
+
+            {/* 6. Rate / Extraction Cost per Selected Unit */}
+            <label className="block space-y-1.5">
+              <span className="text-xs font-semibold text-slate-700">
+                Rate (₹ / {activeUnitCode})
+              </span>
+              <input
+                type="number"
+                step="0.01"
+                min="0"
+                placeholder={`Optional ₹/${activeUnitCode} rate`}
+                value={unitRate}
+                onChange={(e) => setUnitRate(e.target.value)}
                 className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-xs"
               />
             </label>

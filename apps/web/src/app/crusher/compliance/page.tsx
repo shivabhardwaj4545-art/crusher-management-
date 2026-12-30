@@ -75,7 +75,7 @@ function ComplianceContent({
   const [firmSavedMsg, setFirmSavedMsg] = useState(false);
 
   const [firmForm, setFirmForm] = useState({
-    firmName: "JADUMONI STONE CRUSHER",
+    firmName: "JB STONE CRUSHER",
     address: "DIPA, DIST.- LOWER SIANG (A.P.)",
     contactPhones: "Mob.- 7002435921, 8822885116",
     gstin: "",

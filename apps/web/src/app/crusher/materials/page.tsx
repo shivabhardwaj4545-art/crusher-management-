@@ -41,6 +41,8 @@ interface MaterialRow {
   canProduceInProd: boolean;
   defaultPurchaseRate: string;
   defaultSellingRate: string;
+  tripPurchaseRate: string;
+  tripSellingRate: string;
   reorderLevel: string;
   hsnCode: string | null;
   isActive: boolean;
@@ -70,6 +72,8 @@ function MaterialsContent({ canManage }: { canManage: boolean }) {
   const [canProduceInProd, setCanProduceInProd] = useState(false);
   const [defaultPurchaseRate, setDefaultPurchaseRate] = useState("0");
   const [defaultSellingRate, setDefaultSellingRate] = useState("0");
+  const [tripPurchaseRate, setTripPurchaseRate] = useState("0");
+  const [tripSellingRate, setTripSellingRate] = useState("0");
   const [reorderLevel, setReorderLevel] = useState("100");
   const [hsnCode, setHsnCode] = useState("");
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -134,6 +138,8 @@ function MaterialsContent({ canManage }: { canManage: boolean }) {
           canProduceInProd,
           defaultPurchaseRate,
           defaultSellingRate,
+          tripPurchaseRate,
+          tripSellingRate,
           reorderLevel,
           hsnCode: hsnCode || undefined,
         }),
@@ -377,7 +383,7 @@ function MaterialsContent({ canManage }: { canManage: boolean }) {
             <input
               type="number"
               step="0.01"
-              placeholder="Default Purchase Rate (₹)"
+              placeholder="CM Purchase Rate (₹/CM)"
               value={defaultPurchaseRate}
               onChange={(e) => setDefaultPurchaseRate(e.target.value)}
               className="rounded-lg border border-slate-300 px-3 py-2 text-xs"
@@ -385,9 +391,25 @@ function MaterialsContent({ canManage }: { canManage: boolean }) {
             <input
               type="number"
               step="0.01"
-              placeholder="Default Selling Rate (₹)"
+              placeholder="CM Selling Rate (₹/CM)"
               value={defaultSellingRate}
               onChange={(e) => setDefaultSellingRate(e.target.value)}
+              className="rounded-lg border border-slate-300 px-3 py-2 text-xs"
+            />
+            <input
+              type="number"
+              step="0.01"
+              placeholder="TRIP Purchase Rate (₹/TRIP)"
+              value={tripPurchaseRate}
+              onChange={(e) => setTripPurchaseRate(e.target.value)}
+              className="rounded-lg border border-slate-300 px-3 py-2 text-xs"
+            />
+            <input
+              type="number"
+              step="0.01"
+              placeholder="TRIP Selling Rate (₹/TRIP)"
+              value={tripSellingRate}
+              onChange={(e) => setTripSellingRate(e.target.value)}
               className="rounded-lg border border-slate-300 px-3 py-2 text-xs"
             />
             <input
@@ -561,10 +583,10 @@ function MaterialsContent({ canManage }: { canManage: boolean }) {
                     </td>
                     <td className="px-4 py-3 text-right font-mono">
                       <p className="text-slate-600">
-                        Buy: ₹{Number(m.defaultPurchaseRate).toLocaleString("en-IN")}
+                        CM: Buy ₹{Number(m.defaultPurchaseRate).toLocaleString("en-IN")} · Sell ₹{Number(m.defaultSellingRate).toLocaleString("en-IN")}
                       </p>
                       <p className="font-semibold text-slate-900">
-                        Sell: ₹{Number(m.defaultSellingRate).toLocaleString("en-IN")}
+                        TRIP: Buy ₹{Number(m.tripPurchaseRate ?? 0).toLocaleString("en-IN")} · Sell ₹{Number(m.tripSellingRate ?? 0).toLocaleString("en-IN")}
                       </p>
                     </td>
                     <td className="px-4 py-3">

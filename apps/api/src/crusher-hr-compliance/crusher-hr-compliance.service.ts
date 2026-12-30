@@ -57,7 +57,7 @@ export class CrusherHrComplianceService {
       const firm = await tx.firmProfile.findUnique({ where: { organizationId } });
       return (
         firm ?? {
-          firmName: "JADUMONI STONE CRUSHER",
+          firmName: "JB STONE CRUSHER",
           address: "DIPA, DIST.- LOWER SIANG (A.P.)",
           contactPhones: "Mob.- 7002435921, 8822885116",
           signatoryName: "Authorized Signatory",

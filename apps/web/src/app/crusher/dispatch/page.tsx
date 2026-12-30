@@ -46,6 +46,7 @@ interface MaterialOption {
   classification: string;
   canSell: boolean;
   defaultSellingRate: string;
+  tripSellingRate: string;
   unit: { code: string };
 }
 
@@ -479,7 +480,7 @@ function DispatchContent({
             const waRes = await executeSlipWhatsappSend(
               slip,
               {
-                firmName: firmQ.data?.firmName ?? "JADUMONI STONE CRUSHER",
+                firmName: firmQ.data?.firmName ?? "JB STONE CRUSHER",
                 address: firmQ.data?.address ?? "DIPA, DIST.- LOWER SIANG (A.P.)",
                 contactPhones: firmQ.data?.contactPhones ?? "Mob.- 7002435921, 8822885116",
               },
@@ -518,13 +519,20 @@ function DispatchContent({
     onError: (e: Error) => setErrorMsg(e.message),
   });
 
+  const getSellRateForUnit = (mat: MaterialOption | undefined, uCode: string): number => {
+    if (!mat) return 0;
+    return Number(
+      uCode.toUpperCase() === "TRIP" ? mat.tripSellingRate ?? 0 : mat.defaultSellingRate ?? 0
+    );
+  };
+
   const handleMaterialChange = (idx: number, matId: string) => {
     const mat = sellableMaterials.find((m) => m.id === matId);
     setLines((prev) =>
       prev.map((l, i) => {
         if (i !== idx) return l;
         const unitCode = mat?.unit?.code || "CM";
-        const stdRate = Number(mat?.defaultSellingRate || 0);
+        const stdRate = getSellRateForUnit(mat, unitCode);
         const rateStr = stdRate > 0 ? String(stdRate) : "";
         const qty = Number(l.quantity || 0);
         const nextAmt =
@@ -543,13 +551,36 @@ function DispatchContent({
     );
   };
 
+  const handleUnitChange = (idx: number, nextUnit: string) => {
+    setLines((prev) =>
+      prev.map((l, i) => {
+        if (i !== idx) return l;
+        const mat = sellableMaterials.find((m) => m.id === l.materialId);
+        const stdRate = getSellRateForUnit(mat, nextUnit);
+        const rateStr = stdRate > 0 ? String(stdRate) : "";
+        const qty = Number(l.quantity || 0);
+        const nextAmt =
+          stdRate > 0 && qty > 0
+            ? (Math.round(qty * stdRate * 100) / 100).toString()
+            : "";
+        return {
+          ...l,
+          unitCode: nextUnit,
+          rate: rateStr,
+          amount: nextAmt,
+          amountManual: false,
+        };
+      })
+    );
+  };
+
   const handleQtyChange = (idx: number, nextQty: string) => {
     setLines((prev) =>
       prev.map((l, i) => {
         if (i !== idx) return l;
         const mat = sellableMaterials.find((m) => m.id === l.materialId);
         const activeRate = Number(
-          l.rate !== "" ? l.rate : mat?.defaultSellingRate || 0
+          l.rate !== "" ? l.rate : getSellRateForUnit(mat, l.unitCode)
         );
         const qtyNum = Number(nextQty || 0);
         const nextAmt =
@@ -665,7 +696,7 @@ function DispatchContent({
                 executeSlipWhatsappSend(
                   lastCreated,
                   {
-                    firmName: firmQ.data?.firmName ?? "JADUMONI STONE CRUSHER",
+                    firmName: firmQ.data?.firmName ?? "JB STONE CRUSHER",
                     address: firmQ.data?.address ?? "DIPA, DIST.- LOWER SIANG (A.P.)",
                     contactPhones: firmQ.data?.contactPhones ?? "Mob.- 7002435921, 8822885116",
                   },
@@ -711,7 +742,7 @@ function DispatchContent({
           {/* Paper Slip Header Replica */}
           <div className="border-b border-indigo-900/20 pb-3 text-center font-serif text-indigo-950">
             <div className="text-xl font-extrabold uppercase tracking-wide">
-              {firmQ.data?.firmName ?? "JADUMONI STONE CRUSHER"}
+              {firmQ.data?.firmName ?? "JB STONE CRUSHER"}
             </div>
             <div className="text-xs font-bold uppercase tracking-wider">
               {firmQ.data?.address ?? "DIPA, DIST.- LOWER SIANG (A.P.)"}
@@ -959,14 +990,22 @@ function DispatchContent({
                       className="mt-1 h-[38px] w-full min-w-0 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
                     >
                       <option value="">Select aggregate / material...</option>
-                      {sellableMaterials.map((m) => (
-                        <option key={m.id} value={m.id}>
-                          {m.name} ({m.unit.code})
-                          {Number(m.defaultSellingRate) > 0
-                            ? ` — ₹${m.defaultSellingRate}/${m.unit.code}`
-                            : ""}
-                        </option>
-                      ))}
+                      {sellableMaterials.map((m) => {
+                        const rateLabels = [
+                          Number(m.defaultSellingRate) > 0
+                            ? `₹${m.defaultSellingRate}/CM`
+                            : null,
+                          Number(m.tripSellingRate ?? 0) > 0
+                            ? `₹${m.tripSellingRate}/TRIP`
+                            : null,
+                        ].filter(Boolean);
+                        return (
+                          <option key={m.id} value={m.id}>
+                            {m.name} ({m.unit.code})
+                            {rateLabels.length > 0 ? ` — ${rateLabels.join(" · ")}` : ""}
+                          </option>
+                        );
+                      })}
                     </select>
                     {line.materialId && stockAvail !== undefined && (
                       <p
@@ -995,13 +1034,7 @@ function DispatchContent({
                       />
                       <select
                         value={line.unitCode === "TRIP" ? "TRIP" : "CM"}
-                        onChange={(e) =>
-                          setLines((prev) =>
-                            prev.map((row, i) =>
-                              i === idx ? { ...row, unitCode: e.target.value } : row
-                            )
-                          )
-                        }
+                        onChange={(e) => handleUnitChange(idx, e.target.value)}
                         className="h-[38px] w-20 shrink-0 rounded-lg border border-slate-300 bg-white px-2 text-xs font-bold text-slate-800"
                         title="Unit"
                       >

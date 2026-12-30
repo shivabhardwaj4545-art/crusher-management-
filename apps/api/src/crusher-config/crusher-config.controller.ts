@@ -162,6 +162,14 @@ class CreateCrusherMaterialDto {
 
   @IsOptional()
   @IsNumberString()
+  tripPurchaseRate?: string;
+
+  @IsOptional()
+  @IsNumberString()
+  tripSellingRate?: string;
+
+  @IsOptional()
+  @IsNumberString()
   reorderLevel?: string;
 
   @IsOptional()
@@ -188,6 +196,18 @@ class ResolveCrusherMaterialDto {
   @IsOptional()
   @IsNumberString()
   defaultPurchaseRate?: string;
+
+  @IsOptional()
+  @IsNumberString()
+  defaultSellingRate?: string;
+
+  @IsOptional()
+  @IsNumberString()
+  tripPurchaseRate?: string;
+
+  @IsOptional()
+  @IsNumberString()
+  tripSellingRate?: string;
 }
 
 class UpdateCrusherMaterialDto {
@@ -234,6 +254,14 @@ class UpdateCrusherMaterialDto {
   @IsOptional()
   @IsNumberString()
   defaultSellingRate?: string;
+
+  @IsOptional()
+  @IsNumberString()
+  tripPurchaseRate?: string;
+
+  @IsOptional()
+  @IsNumberString()
+  tripSellingRate?: string;
 
   @IsOptional()
   @IsNumberString()
