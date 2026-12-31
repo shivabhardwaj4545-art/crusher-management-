@@ -786,4 +786,108 @@ describe("Crusher Phase 5: Customer Orders, Rate Approvals, Dispatch & Billing",
     expect(res.formattedMessage).toContain("21,000.00");
     expect(res.waMeUrl).toContain("https://wa.me/919876543210?text=");
   });
+
+  it("createAndPostDispatch resolves stock stored in another yard (e.g. RAW_YARD) and splits multi-yard balances when FINISHED_YARD is short", async () => {
+    const postMovementInTx = vi
+      .fn()
+      .mockResolvedValue({ movementId: "mv-1", balanceAfter: "20", outboxIds: [] });
+    const inventory = { postMovementInTx } as unknown as InventoryService;
+    const outbox = {
+      enqueueInTx: vi.fn().mockResolvedValue("ev-dsp"),
+      publishAfterCommit: vi.fn().mockResolvedValue(undefined),
+    } as unknown as OutboxService;
+
+    const dispatchCreate = vi.fn().mockImplementation(async ({ data }) => ({
+      id: "dsp-yard",
+      dispatchNumber: data.dispatchNumber,
+      challanNumber: data.challanNumber,
+      serialNo: data.serialNo,
+      supplyChallanNo: data.supplyChallanNo,
+      dispatchDate: data.dispatchDate,
+      vehicleNumber: data.vehicleNumber,
+      customer: { id: "cust-1", name: "Test Buyer", code: "C-1", phone: null },
+      items: data.items.create.map((it: Record<string, unknown>) => ({
+        ...it,
+        material: { code: "MAT-1", name: "20mm Aggregate" },
+      })),
+    }));
+
+    const prismaMultiYard = {
+      runInTenantTransaction: vi.fn(async (_orgId, fn) =>
+        fn({
+          businessParty: { findFirst: vi.fn().mockResolvedValue({ id: "cust-1", name: "Test Buyer" }) },
+          material: {
+            findMany: vi.fn().mockResolvedValue([
+              {
+                id: "mat-20",
+                name: "20mm Aggregate",
+                defaultSellingRate: new Prisma.Decimal("1000"),
+                tripSellingRate: new Prisma.Decimal("0"),
+              },
+            ]),
+          },
+          inventoryBalance: {
+            findMany: vi.fn().mockResolvedValue([
+              {
+                warehouseId: "wh-fg",
+                materialId: "mat-20",
+                quantityOnHand: new Prisma.Decimal("4"),
+                warehouse: { warehouseType: "FINISHED_YARD" },
+              },
+              {
+                warehouseId: "wh-raw",
+                materialId: "mat-20",
+                quantityOnHand: new Prisma.Decimal("10"),
+                warehouse: { warehouseType: "RAW_YARD" },
+              },
+            ]),
+          },
+          salesDispatch: {
+            findFirst: vi.fn(),
+            count: vi.fn().mockResolvedValue(0),
+            create: dispatchCreate,
+          },
+          auditLog: { create: vi.fn().mockResolvedValue({}) },
+        })
+      ),
+    } as never;
+
+    const svc = new SalesService(prismaMultiYard, inventory, outbox);
+    await svc.createAndPostDispatch("org-1", "op-1", {
+      customerId: "cust-1",
+      dispatchDate: "2026-12-31",
+      vehicleNumber: "AR01AB1234",
+      measurementMethod: "CUBIC_FEET",
+      items: [
+        {
+          warehouseId: "wh-fg",
+          materialId: "mat-20",
+          unitCode: "CM",
+          loadedQty: "10",
+          dispatchedQty: "10",
+          lineAmount: "10000",
+        },
+      ],
+    });
+
+    expect(postMovementInTx).toHaveBeenCalledTimes(2);
+    expect(postMovementInTx).toHaveBeenNthCalledWith(
+      1,
+      expect.anything(),
+      expect.objectContaining({
+        warehouseId: "wh-fg",
+        materialId: "mat-20",
+        quantityDelta: "-4",
+      })
+    );
+    expect(postMovementInTx).toHaveBeenNthCalledWith(
+      2,
+      expect.anything(),
+      expect.objectContaining({
+        warehouseId: "wh-raw",
+        materialId: "mat-20",
+        quantityDelta: "-6",
+      })
+    );
+  });
 });

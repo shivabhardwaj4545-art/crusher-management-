@@ -218,10 +218,10 @@ function DispatchContent({
   });
 
   const fgStockQ = useQuery({
-    queryKey: ["crusher-production-inventory", "FINISHED_GOOD"],
+    queryKey: ["crusher-production-inventory", "ALL"],
     queryFn: () =>
       apiFetch<FinishedStockResponse>(
-        "/api/v1/crusher/production/inventory?classification=FINISHED_GOOD"
+        "/api/v1/crusher/production/inventory"
       ),
   });
 
@@ -246,24 +246,48 @@ function DispatchContent({
     );
   }, [whQ.data]);
 
-  const sellableMaterials = useMemo(() => {
-    const all = matQ.data ?? [];
-    const fg = all.filter(
-      (m) => m.classification === "FINISHED_GOOD" || m.canSell
-    );
-    return fg.length > 0 ? fg : all;
-  }, [matQ.data]);
-
   const stockByMaterial = useMemo(() => {
     const map = new Map<string, number>();
     for (const row of fgStockQ.data?.items ?? []) {
       map.set(
         row.materialId,
-        (map.get(row.materialId) ?? 0) + Number(row.availableQty ?? row.onHandQty ?? 0)
+        (map.get(row.materialId) ?? 0) + Number(row.onHandQty ?? row.availableQty ?? 0)
       );
     }
     return map;
   }, [fgStockQ.data]);
+
+  const preferredWarehouseByMaterial = useMemo(() => {
+    const byMat = new Map<string, Array<{ warehouseId: string; qty: number }>>();
+    for (const row of fgStockQ.data?.items ?? []) {
+      const qty = Number(row.onHandQty ?? row.availableQty ?? 0);
+      if (qty <= 0) continue;
+      const arr = byMat.get(row.materialId) ?? [];
+      arr.push({ warehouseId: row.warehouseId, qty });
+      byMat.set(row.materialId, arr);
+    }
+    const result = new Map<string, string>();
+    for (const [matId, list] of byMat.entries()) {
+      const preferred =
+        (finishedWarehouse?.id
+          ? list.find((item) => item.warehouseId === finishedWarehouse.id)
+          : undefined) ??
+        list.slice().sort((a, b) => b.qty - a.qty)[0];
+      if (preferred) result.set(matId, preferred.warehouseId);
+    }
+    return result;
+  }, [fgStockQ.data, finishedWarehouse?.id]);
+
+  const sellableMaterials = useMemo(() => {
+    const all = matQ.data ?? [];
+    const fg = all.filter(
+      (m) =>
+        m.classification === "FINISHED_GOOD" ||
+        m.canSell ||
+        (stockByMaterial.get(m.id) ?? 0) > 0
+    );
+    return fg.length > 0 ? fg : all;
+  }, [matQ.data, stockByMaterial]);
 
   const vehicleSuggestions = useMemo(() => {
     const set = new Set<string>();
@@ -379,9 +403,11 @@ function DispatchContent({
 
   const dispatchMut = useMutation({
     mutationFn: async (shouldPrint: boolean) => {
-      if (!finishedWarehouse?.id) {
+      const defaultWarehouseId =
+        finishedWarehouse?.id ?? (whQ.data ?? [])[0]?.id;
+      if (!defaultWarehouseId) {
         throw new Error(
-          "No finished goods warehouse found. Please configure a warehouse first."
+          "No warehouse found. Please configure a warehouse first."
         );
       }
       if (!customerId && !customerName.trim()) {
@@ -438,7 +464,9 @@ function DispatchContent({
               ? { paymentRef: paymentRef.trim() }
               : {}),
             items: validLines.map((l) => ({
-              warehouseId: finishedWarehouse.id,
+              warehouseId:
+                preferredWarehouseByMaterial.get(l.materialId) ??
+                defaultWarehouseId,
               materialId: l.materialId,
               unitCode: l.unitCode || "CM",
               loadedQty: String(l.quantity),

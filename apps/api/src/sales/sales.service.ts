@@ -809,6 +809,41 @@ export class SalesService {
       });
       const matMap = new Map(materials.map((m) => [m.id, m]));
 
+      const rawBalances = tx.inventoryBalance?.findMany
+        ? await tx.inventoryBalance.findMany({
+            where: {
+              organizationId,
+              materialId: { in: input.items.map((i) => i.materialId) },
+            },
+            select: {
+              warehouseId: true,
+              materialId: true,
+              quantityOnHand: true,
+              warehouse: { select: { warehouseType: true } },
+            },
+          })
+        : null;
+
+      type StockSlot = {
+        warehouseId: string;
+        materialId: string;
+        warehouseType: string;
+        remaining: Prisma.Decimal;
+      };
+      const stockSlotsByMaterial = new Map<string, StockSlot[]>();
+      if (rawBalances) {
+        for (const b of rawBalances) {
+          const list = stockSlotsByMaterial.get(b.materialId) ?? [];
+          list.push({
+            warehouseId: b.warehouseId,
+            materialId: b.materialId,
+            warehouseType: b.warehouse?.warehouseType ?? "",
+            remaining: new Prisma.Decimal(b.quantityOnHand),
+          });
+          stockSlotsByMaterial.set(b.materialId, list);
+        }
+      }
+
       const preparedItems: Array<{
         orderItemId: string | null;
         warehouseId: string;
@@ -914,21 +949,117 @@ export class SalesService {
         const taxAmt = taxable.mul(taxPct).div(100).toDecimalPlaces(2);
         const totalLine = taxable.plus(taxAmt).toDecimalPlaces(2);
 
-        preparedItems.push({
-          orderItemId: line.orderItemId || null,
-          warehouseId: line.warehouseId,
-          materialId: line.materialId,
-          unitCode: line.unitCode.trim().toUpperCase(),
-          orderedQty,
-          loadedQty: loaded,
-          dispatchedQty: dispatched,
-          approvedRate,
-          lineAmount: lineAmt,
-          discountAmount: disc,
-          taxPercent: taxPct,
-          taxAmount: taxAmt,
-          totalLineAmount: totalLine,
-        });
+        const allocations: Array<{ warehouseId: string; qty: Prisma.Decimal }> = [];
+        if (rawBalances) {
+          const slots = (stockSlotsByMaterial.get(line.materialId) ?? [])
+            .filter((s) => s.remaining.gt(0))
+            .sort((a, b) => {
+              const aPref = a.warehouseId === line.warehouseId ? 0 : 1;
+              const bPref = b.warehouseId === line.warehouseId ? 0 : 1;
+              if (aPref !== bPref) return aPref - bPref;
+              const aFg = a.warehouseType === "FINISHED_YARD" ? 0 : 1;
+              const bFg = b.warehouseType === "FINISHED_YARD" ? 0 : 1;
+              if (aFg !== bFg) return aFg - bFg;
+              return b.remaining.comparedTo(a.remaining);
+            });
+
+          const totalAvailable = slots.reduce(
+            (sum, s) => sum.plus(s.remaining),
+            new Prisma.Decimal(0)
+          );
+          if (totalAvailable.lt(dispatched)) {
+            throw new ConflictException(
+              `Insufficient stock for ${mat.name}: available ${totalAvailable.toFixed(
+                4
+              )} across all yards, requested ${dispatched.toFixed(4)}`
+            );
+          }
+
+          let remainingNeed = dispatched;
+          for (const slot of slots) {
+            if (remainingNeed.lte(0)) break;
+            const take = Prisma.Decimal.min(remainingNeed, slot.remaining);
+            if (take.lte(0)) continue;
+            slot.remaining = slot.remaining.minus(take);
+            remainingNeed = remainingNeed.minus(take);
+            allocations.push({ warehouseId: slot.warehouseId, qty: take });
+          }
+        } else {
+          allocations.push({ warehouseId: line.warehouseId, qty: dispatched });
+        }
+
+        if (allocations.length === 1) {
+          preparedItems.push({
+            orderItemId: line.orderItemId || null,
+            warehouseId: allocations[0].warehouseId,
+            materialId: line.materialId,
+            unitCode: line.unitCode.trim().toUpperCase(),
+            orderedQty,
+            loadedQty: loaded,
+            dispatchedQty: dispatched,
+            approvedRate,
+            lineAmount: lineAmt,
+            discountAmount: disc,
+            taxPercent: taxPct,
+            taxAmount: taxAmt,
+            totalLineAmount: totalLine,
+          });
+        } else {
+          let remOrdered = orderedQty;
+          let remLoaded = loaded;
+          let remLineAmt = lineAmt;
+          let remDisc = disc;
+          let remTaxAmt = taxAmt;
+          let remTotal = totalLine;
+
+          allocations.forEach((alloc, idx) => {
+            const isLast = idx === allocations.length - 1;
+            const ratio = alloc.qty.div(dispatched);
+            const sliceOrdered = remOrdered
+              ? isLast
+                ? remOrdered
+                : remOrdered.mul(ratio).toDecimalPlaces(4)
+              : null;
+            const sliceLoaded = isLast
+              ? remLoaded
+              : loaded.mul(ratio).toDecimalPlaces(4);
+            const sliceLineAmt = isLast
+              ? remLineAmt
+              : lineAmt.mul(ratio).toDecimalPlaces(2);
+            const sliceDisc = isLast
+              ? remDisc
+              : disc.mul(ratio).toDecimalPlaces(2);
+            const sliceTax = isLast
+              ? remTaxAmt
+              : taxAmt.mul(ratio).toDecimalPlaces(2);
+            const sliceTotal = isLast
+              ? remTotal
+              : totalLine.mul(ratio).toDecimalPlaces(2);
+
+            if (remOrdered && sliceOrdered) remOrdered = remOrdered.minus(sliceOrdered);
+            remLoaded = remLoaded.minus(sliceLoaded);
+            remLineAmt = remLineAmt.minus(sliceLineAmt);
+            remDisc = remDisc.minus(sliceDisc);
+            remTaxAmt = remTaxAmt.minus(sliceTax);
+            remTotal = remTotal.minus(sliceTotal);
+
+            preparedItems.push({
+              orderItemId: line.orderItemId || null,
+              warehouseId: alloc.warehouseId,
+              materialId: line.materialId,
+              unitCode: line.unitCode.trim().toUpperCase(),
+              orderedQty: sliceOrdered,
+              loadedQty: sliceLoaded,
+              dispatchedQty: alloc.qty,
+              approvedRate,
+              lineAmount: sliceLineAmt,
+              discountAmount: sliceDisc,
+              taxPercent: taxPct,
+              taxAmount: sliceTax,
+              totalLineAmount: sliceTotal,
+            });
+          });
+        }
       }
 
       const suffix = `${Date.now().toString().slice(-6)}-${Math.floor(10 + Math.random() * 89)}`;
