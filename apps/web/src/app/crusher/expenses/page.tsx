@@ -22,6 +22,7 @@ import {
 } from "@/components/crusher/CrusherShell";
 import { apiFetch } from "@/lib/api";
 import { invalidateCrusherGroups } from "@/lib/crusher-invalidate";
+import { buildDailyExpensesSettlementPdfBlob } from "@/lib/pdfExport";
 
 interface SpenderBalance {
   personName: string;
@@ -456,6 +457,72 @@ function ExpensesContent({
     URL.revokeObjectURL(url);
   };
 
+  const exportSettlementPdf = () => {
+    const filterParts: string[] = [];
+    if (monthFilter) filterParts.push(`Month: ${monthFilter}`);
+    if (personFilter !== "ALL") filterParts.push(`Person: ${personFilter}`);
+    if (search.trim()) filterParts.push(`Search: "${search.trim()}"`);
+    const filterLabel =
+      filterParts.length > 0 ? filterParts.join(" | ") : "All Recorded Dates & Accounts";
+
+    const blob = buildDailyExpensesSettlementPdfBlob({
+      firmName: "JB STONE CRUSHER",
+      filterLabel,
+      generatedAt: new Date().toLocaleDateString("en-IN", {
+        day: "2-digit",
+        month: "short",
+        year: "numeric",
+      }),
+      summary: {
+        totalExpenditureRs: expQ.data?.totalExpenditure ?? "0",
+        totalOwedToEmployeesRs: expQ.data?.totalOwedToEmployees ?? "0",
+        totalOwedByEmployeesRs: expQ.data?.totalOwedByEmployees ?? "0",
+        filteredRowsCount: filteredExpenses.length,
+        filteredTotalRs: filteredTotalRs.toFixed(2),
+      },
+      spenders: (expQ.data?.spenderBalances ?? []).map((s) => ({
+        personName: s.personName,
+        isOwner: s.isOwner,
+        entriesCount: s.entriesCount,
+        accountPayTotal: s.accountPayTotal,
+        cashPayTotal: s.cashPayTotal,
+        totalSpent: s.totalSpent,
+        cashGivenByOwner: s.cashGivenByOwner,
+        cashReturnedToOwner: s.cashReturnedToOwner,
+        netBalance: s.netBalance,
+        status: s.status,
+      })),
+      settlements: (expQ.data?.settlements ?? []).filter(
+        (st) =>
+          (personFilter === "ALL" ||
+            st.personName.toLowerCase() === personFilter.toLowerCase()) &&
+          (!monthFilter || st.settlementDate.startsWith(monthFilter))
+      ),
+      expenses: filteredExpenses.map((e, idx) => {
+        const meta = (e.metadata ?? {}) as Record<string, unknown>;
+        return {
+          slNo: idx + 1,
+          expenseDate: e.expenseDate.slice(0, 10),
+          description: e.description,
+          billNo: String(meta.billNo ?? ""),
+          quantity: String(meta.quantity ?? ""),
+          rate: String(meta.rate ?? ""),
+          amount: Number(e.amount).toFixed(2),
+          paidByName: String(meta.paidByName ?? "Owner (JB)"),
+          payMode: String(meta.payMode ?? e.paymentMethod ?? ""),
+          remarks: String(meta.remarks ?? ""),
+        };
+      }),
+    });
+
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `JB_Internal_Settlement_${monthFilter || new Date().toISOString().slice(0, 10)}.pdf`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
   const spenders = expQ.data?.spenderBalances ?? [];
 
   return (
@@ -473,6 +540,14 @@ function ExpensesContent({
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={exportSettlementPdf}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-[#09435B] bg-white px-3.5 py-2 text-xs font-bold text-[#09435B] hover:bg-sky-50"
+          >
+            <Download className="h-4 w-4 text-[#0F7097]" />
+            Internal Settlement (PDF)
+          </button>
           <button
             type="button"
             onClick={exportCsv}

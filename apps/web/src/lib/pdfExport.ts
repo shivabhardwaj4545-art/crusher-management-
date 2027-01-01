@@ -1513,3 +1513,412 @@ export function buildBalanceReminderPdfBlob(data: BalanceReminderPdfInput): Blob
 
   return assemblePdfBlob([cmds], pageWidth, pageHeight);
 }
+
+export interface DailyExpensesSettlementPdfInput {
+  firmName: string;
+  filterLabel: string;
+  generatedAt: string;
+  summary: {
+    totalExpenditureRs: string;
+    totalOwedToEmployeesRs: string;
+    totalOwedByEmployeesRs: string;
+    filteredRowsCount: number;
+    filteredTotalRs: string;
+  };
+  spenders: Array<{
+    personName: string;
+    isOwner: boolean;
+    entriesCount: number;
+    accountPayTotal: string;
+    cashPayTotal: string;
+    totalSpent: string;
+    cashGivenByOwner: string;
+    cashReturnedToOwner: string;
+    netBalance: string;
+    status: "OWNER" | "TO_RECEIVE_FROM_OWNER" | "OWES_TO_OWNER" | "SETTLED";
+  }>;
+  settlements: Array<{
+    settlementDate: string;
+    personName: string;
+    direction: "GIVEN_BY_OWNER" | "RETURNED_TO_OWNER";
+    paymentMethod: string;
+    amount: string;
+    remarks: string | null;
+  }>;
+  expenses: Array<{
+    slNo: number;
+    expenseDate: string;
+    description: string;
+    billNo: string;
+    quantity: string;
+    rate: string;
+    amount: string;
+    paidByName: string;
+    payMode: string;
+    remarks: string;
+  }>;
+}
+
+/**
+ * Generates an A4 Landscape PDF showing who has to receive or pay money to whom
+ * alongside owner advances and the full daily expense register in one document.
+ */
+export function buildDailyExpensesSettlementPdfBlob(
+  data: DailyExpensesSettlementPdfInput
+): Blob {
+  const pageWidth = 841.89;
+  const pageHeight = 595.28;
+  const leftMargin = 28;
+  const rightEdge = pageWidth - 28;
+  const bottomMargin = 36;
+
+  const pages: string[][] = [];
+  let cmds: string[] = [];
+  let y = pageHeight - 28;
+
+  const startNewPage = (continued = false) => {
+    if (cmds.length > 0) pages.push(cmds);
+    cmds = [];
+    if (continued) {
+      cmds.push("0.035 0.263 0.357 rg");
+      cmds.push(`${leftMargin} ${pageHeight - 32} ${rightEdge - leftMargin} 20 re f`);
+      cmds.push("BT /F2 8.5 Tf 1 1 1 rg");
+      cmds.push(
+        `1 0 0 1 ${leftMargin + 10} ${pageHeight - 25} Tm (${pdfClean(
+          `${data.firmName} - Internal Settlement (${data.filterLabel})`
+        )}) Tj ET`
+      );
+      y = pageHeight - 46;
+    } else {
+      y = pageHeight - 28;
+    }
+  };
+
+  const ensureSpace = (needed: number) => {
+    if (y - needed < bottomMargin) {
+      startNewPage(true);
+    }
+  };
+
+  const drawText = (
+    text: string,
+    x: number,
+    yPos: number,
+    size = 8.5,
+    bold = false,
+    rgb = "0.1 0.12 0.16"
+  ) => {
+    cmds.push(`BT /${bold ? "F2" : "F1"} ${size} Tf ${rgb} rg`);
+    cmds.push(`1 0 0 1 ${x.toFixed(2)} ${yPos.toFixed(2)} Tm (${pdfClean(text)}) Tj ET`);
+  };
+
+  const drawRightText = (
+    text: string,
+    rightX: number,
+    yPos: number,
+    size = 8.5,
+    bold = false,
+    rgb = "0.1 0.12 0.16"
+  ) => {
+    const approxWidth = estimatePdfTextWidth(text, size, bold);
+    drawText(text, Math.max(leftMargin, rightX - approxWidth), yPos, size, bold, rgb);
+  };
+
+  const drawLine = (
+    x1: number,
+    y1: number,
+    x2: number,
+    y2: number,
+    lw = 0.6,
+    rgb = "0.8 0.84 0.88"
+  ) => {
+    cmds.push(
+      `${lw} w ${rgb} RG ${x1.toFixed(2)} ${y1.toFixed(2)} m ${x2.toFixed(2)} ${y2.toFixed(2)} l S`
+    );
+  };
+
+  // Header Banner
+  startNewPage(false);
+  cmds.push("0.035 0.263 0.357 rg");
+  cmds.push(`${leftMargin} ${y - 46} ${rightEdge - leftMargin} 50 re f`);
+  cmds.push("0.961 0.557 0.149 rg");
+  cmds.push(`${leftMargin} ${y - 49} ${rightEdge - leftMargin} 3 re f`);
+
+  drawText(data.firmName.toUpperCase(), leftMargin + 14, y - 14, 14.5, true, "1 1 1");
+  drawText(
+    `Internal Settlement & Daily Expenses Ledger | Generated: ${data.generatedAt}`,
+    leftMargin + 14,
+    y - 30,
+    8.2,
+    false,
+    "0.88 0.94 0.98"
+  );
+  drawRightText(
+    "INTERNAL SETTLEMENT",
+    rightEdge - 14,
+    y - 14,
+    11,
+    true,
+    "1 0.85 0.65"
+  );
+  drawRightText(data.filterLabel, rightEdge - 14, y - 30, 8.2, false, "0.95 0.97 1");
+  y -= 62;
+
+  // 3 Executive Summary Cards
+  const boxW = (rightEdge - leftMargin - 16) / 3;
+  const cards = [
+    {
+      title: "TOTAL EXPENDITURE (ALL)",
+      val: fmtAmt(data.summary.totalExpenditureRs),
+      sub: `Sheet view: ${data.summary.filteredRowsCount} row(s) = ${fmtAmt(data.summary.filteredTotalRs)}`,
+      bg: "0.95 0.97 0.99",
+      border: "0.035 0.263 0.357",
+      valRgb: "0.035 0.263 0.357",
+    },
+    {
+      title: "EMPLOYEES TO RECEIVE FROM OWNER",
+      val: fmtAmt(data.summary.totalOwedToEmployeesRs),
+      sub: "Owner has to pay back staff out-of-pocket spend",
+      bg: "0.93 0.985 0.95",
+      border: "0.05 0.48 0.28",
+      valRgb: "0.04 0.45 0.25",
+    },
+    {
+      title: "EMPLOYEES OWE BACK TO OWNER",
+      val: fmtAmt(data.summary.totalOwedByEmployeesRs),
+      sub: "Staff has to return unspent owner advance cash",
+      bg: "0.995 0.95 0.94",
+      border: "0.78 0.2 0.16",
+      valRgb: "0.75 0.12 0.12",
+    },
+  ];
+  cards.forEach((c, i) => {
+    const bx = leftMargin + i * (boxW + 8);
+    cmds.push(`${c.bg} rg`);
+    cmds.push(`${bx.toFixed(2)} ${(y - 44).toFixed(2)} ${boxW.toFixed(2)} 44 re f`);
+    cmds.push(`0.8 w ${c.border} RG`);
+    cmds.push(`${bx.toFixed(2)} ${(y - 44).toFixed(2)} ${boxW.toFixed(2)} 44 re S`);
+    drawText(c.title, bx + 10, y - 13, 7, true, "0.35 0.4 0.48");
+    drawText(c.val, bx + 10, y - 27, 11.5, true, c.valRgb);
+    drawText(truncateText(c.sub, 46), bx + 10, y - 39, 6.8, false, "0.38 0.44 0.5");
+  });
+  y -= 60;
+
+  // SECTION 1: WHO HAS TO RECEIVE OR GIVE MONEY TO WHOM
+  ensureSpace(50);
+  drawText(
+    `1. INTERNAL SETTLEMENT - WHO HAS TO RECEIVE / PAY (${data.spenders.length} ACCOUNTS)`,
+    leftMargin,
+    y,
+    10,
+    true,
+    "0.035 0.263 0.357"
+  );
+  y -= 7;
+  drawLine(leftMargin, y, rightEdge, y, 1, "0.035 0.263 0.357");
+  y -= 12;
+
+  const sColPerson = leftMargin + 4;
+  const sColEntriesR = leftMargin + 170;
+  const sColAccR = leftMargin + 252;
+  const sColCashR = leftMargin + 332;
+  const sColSpentR = leftMargin + 418;
+  const sColAdvR = leftMargin + 506;
+  const sColRetR = leftMargin + 586;
+  const sColNetX = leftMargin + 602;
+
+  const drawSpenderHeader = () => {
+    drawText("Person / Account", sColPerson, y, 7.6, true);
+    drawRightText("Bills", sColEntriesR, y, 7.6, true);
+    drawRightText("Account Pay", sColAccR, y, 7.6, true);
+    drawRightText("Cash Pay", sColCashR, y, 7.6, true);
+    drawRightText("Total Spent", sColSpentR, y, 7.6, true);
+    drawRightText("Owner Advance", sColAdvR, y, 7.6, true);
+    drawRightText("Returned", sColRetR, y, 7.6, true);
+    drawText("Payable / Receivable (Who -> Whom)", sColNetX, y, 7.6, true);
+    y -= 4;
+    drawLine(leftMargin, y, rightEdge, y, 0.7, "0.7 0.75 0.8");
+    y -= 11;
+  };
+  drawSpenderHeader();
+
+  if (data.spenders.length === 0) {
+    drawText("No expense accounts recorded yet.", leftMargin + 4, y, 8, false, "0.45 0.5 0.55");
+    y -= 16;
+  } else {
+    for (const s of data.spenders) {
+      if (y - 20 < bottomMargin) {
+        startNewPage(true);
+        drawSpenderHeader();
+      }
+      let actionLabel = "Owner Direct Account";
+      let actionRgb = "0.035 0.263 0.357";
+      if (s.status === "TO_RECEIVE_FROM_OWNER") {
+        actionLabel = `Owner pays ${s.personName}: ${fmtAmt(s.netBalance)}`;
+        actionRgb = "0.04 0.45 0.25";
+      } else if (s.status === "OWES_TO_OWNER") {
+        actionLabel = `${s.personName} pays Owner: ${fmtAmt(s.netBalance)}`;
+        actionRgb = "0.75 0.1 0.1";
+      } else if (s.status === "SETTLED") {
+        actionLabel = "Settled (Rs. 0.00)";
+        actionRgb = "0.35 0.4 0.48";
+      }
+
+      drawText(truncateText(s.personName, 24), sColPerson, y, 7.8, true);
+      drawRightText(String(s.entriesCount), sColEntriesR, y, 7.6);
+      drawRightText(fmtAmt(s.accountPayTotal), sColAccR, y, 7.6);
+      drawRightText(fmtAmt(s.cashPayTotal), sColCashR, y, 7.6);
+      drawRightText(fmtAmt(s.totalSpent), sColSpentR, y, 7.6, true);
+      drawRightText(s.isOwner ? "-" : fmtAmt(s.cashGivenByOwner), sColAdvR, y, 7.6);
+      drawRightText(s.isOwner ? "-" : fmtAmt(s.cashReturnedToOwner), sColRetR, y, 7.6);
+      drawText(truncateText(actionLabel, 34), sColNetX, y, 7.6, true, actionRgb);
+      y -= 13;
+    }
+    y -= 6;
+  }
+
+  // SECTION 2: CASH ADVANCES & SETTLEMENTS REGISTER
+  if (data.settlements.length > 0) {
+    ensureSpace(44);
+    drawText(
+      `2. OWNER ADVANCES & STAFF REIMBURSEMENT HISTORY (${data.settlements.length})`,
+      leftMargin,
+      y,
+      10,
+      true,
+      "0.035 0.263 0.357"
+    );
+    y -= 7;
+    drawLine(leftMargin, y, rightEdge, y, 1, "0.035 0.263 0.357");
+    y -= 12;
+
+    const stDateX = leftMargin + 4;
+    const stPersonX = leftMargin + 74;
+    const stDirX = leftMargin + 215;
+    const stModeX = leftMargin + 420;
+    const stRemX = leftMargin + 495;
+    const stAmtR = rightEdge - 4;
+
+    const drawSettlementHeader = () => {
+      drawText("Date", stDateX, y, 7.6, true);
+      drawText("Staff / Employee", stPersonX, y, 7.6, true);
+      drawText("Transfer Direction (Who -> Whom)", stDirX, y, 7.6, true);
+      drawText("Mode", stModeX, y, 7.6, true);
+      drawText("Remarks", stRemX, y, 7.6, true);
+      drawRightText("Amount", stAmtR, y, 7.6, true);
+      y -= 4;
+      drawLine(leftMargin, y, rightEdge, y, 0.7, "0.7 0.75 0.8");
+      y -= 11;
+    };
+    drawSettlementHeader();
+
+    for (const st of data.settlements) {
+      if (y - 20 < bottomMargin) {
+        startNewPage(true);
+        drawSettlementHeader();
+      }
+      const dirText =
+        st.direction === "GIVEN_BY_OWNER"
+          ? `Owner -> ${st.personName} (Advance / Reimbursement)`
+          : `${st.personName} -> Owner (Cash Returned)`;
+      drawText(st.settlementDate, stDateX, y, 7.5);
+      drawText(truncateText(st.personName, 24), stPersonX, y, 7.5, true);
+      drawText(truncateText(dirText, 38), stDirX, y, 7.5);
+      drawText(truncateText(st.paymentMethod, 12), stModeX, y, 7.5);
+      drawText(truncateText(st.remarks || "-", 36), stRemX, y, 7.5);
+      drawRightText(fmtAmt(st.amount), stAmtR, y, 7.5, true, "0.035 0.263 0.357");
+      y -= 12.5;
+    }
+    y -= 6;
+  }
+
+  // SECTION 3: DAILY EXPENSE SHEET
+  ensureSpace(46);
+  const expSecNo = data.settlements.length > 0 ? "3" : "2";
+  drawText(
+    `${expSecNo}. DAILY EXPENSE REGISTER (${data.expenses.length} ENTRIES)`,
+    leftMargin,
+    y,
+    10,
+    true,
+    "0.035 0.263 0.357"
+  );
+  y -= 7;
+  drawLine(leftMargin, y, rightEdge, y, 1, "0.035 0.263 0.357");
+  y -= 12;
+
+  const eSlX = leftMargin + 4;
+  const eDateX = leftMargin + 30;
+  const eDescX = leftMargin + 92;
+  const eBillX = leftMargin + 266;
+  const eQtyR = leftMargin + 382;
+  const eRateR = leftMargin + 444;
+  const eAmtR = leftMargin + 528;
+  const ePaidByX = leftMargin + 542;
+  const eModeX = leftMargin + 636;
+  const eRemX = leftMargin + 706;
+
+  const drawExpHeader = () => {
+    drawText("Sl", eSlX, y, 7.6, true);
+    drawText("Date", eDateX, y, 7.6, true);
+    drawText("Description", eDescX, y, 7.6, true);
+    drawText("Bill No", eBillX, y, 7.6, true);
+    drawRightText("Qty", eQtyR, y, 7.6, true);
+    drawRightText("Rate", eRateR, y, 7.6, true);
+    drawRightText("Amount", eAmtR, y, 7.6, true);
+    drawText("Paid By", ePaidByX, y, 7.6, true);
+    drawText("Mode", eModeX, y, 7.6, true);
+    drawText("Remarks", eRemX, y, 7.6, true);
+    y -= 4;
+    drawLine(leftMargin, y, rightEdge, y, 0.7, "0.7 0.75 0.8");
+    y -= 11;
+  };
+  drawExpHeader();
+
+  if (data.expenses.length === 0) {
+    drawText("No daily expenses match the current filter.", leftMargin + 4, y, 8, false, "0.45 0.5 0.55");
+    y -= 16;
+  } else {
+    for (const ex of data.expenses) {
+      if (y - 20 < bottomMargin) {
+        startNewPage(true);
+        drawExpHeader();
+      }
+      drawText(String(ex.slNo), eSlX, y, 7.4);
+      drawText(ex.expenseDate, eDateX, y, 7.4);
+      drawText(truncateText(ex.description, 32), eDescX, y, 7.4, true);
+      drawText(truncateText(ex.billNo || "-", 14), eBillX, y, 7.4);
+      drawRightText(truncateText(ex.quantity || "-", 10), eQtyR, y, 7.4);
+      drawRightText(ex.rate ? String(ex.rate) : "-", eRateR, y, 7.4);
+      drawRightText(fmtAmt(ex.amount), eAmtR, y, 7.4, true);
+      drawText(truncateText(ex.paidByName || "Owner (JB)", 17), ePaidByX, y, 7.4);
+      drawText(truncateText(ex.payMode || "-", 12), eModeX, y, 7.4);
+      drawText(truncateText(ex.remarks || "-", 18), eRemX, y, 7.3, false, "0.35 0.4 0.48");
+      y -= 12.5;
+    }
+    ensureSpace(20);
+    drawLine(leftMargin, y + 3, rightEdge, y + 3, 0.6, "0.78 0.82 0.86");
+    y -= 7;
+    drawText(`Total (${data.expenses.length} entries)`, eDescX, y, 8, true);
+    drawRightText(fmtAmt(data.summary.filteredTotalRs), eAmtR, y, 8.2, true, "0.035 0.263 0.357");
+  }
+
+  // Footers on every page
+  pages.push(cmds);
+  for (let i = 0; i < pages.length; i++) {
+    const pCmds = pages[i];
+    pCmds.push(`0.5 w 0.82 0.86 0.9 RG ${leftMargin} 28 m ${rightEdge} 28 l S`);
+    pCmds.push(`BT /F1 7.5 Tf 0.45 0.5 0.55 rg 1 0 0 1 ${leftMargin} 16 Tm (${pdfClean(
+      `${data.firmName} | Internal Settlement Report`
+    )}) Tj ET`);
+    const pageTag = `Page ${i + 1} of ${pages.length}`;
+    const tagW = estimatePdfTextWidth(pageTag, 7.5, false);
+    pCmds.push(
+      `BT /F1 7.5 Tf 0.45 0.5 0.55 rg 1 0 0 1 ${(rightEdge - tagW).toFixed(
+        2
+      )} 16 Tm (${pageTag}) Tj ET`
+    );
+  }
+
+  return assemblePdfBlob(pages, pageWidth, pageHeight);
+}
