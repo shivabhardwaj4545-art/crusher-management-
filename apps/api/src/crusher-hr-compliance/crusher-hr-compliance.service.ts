@@ -971,4 +971,59 @@ export class CrusherHrComplianceService {
       });
     });
   }
+
+  async updateCrusherEmployee(
+    organizationId: string,
+    employeeId: string,
+    input: {
+      fullName?: string;
+      roleTitle?: string;
+      phone?: string;
+      address?: string;
+      employmentType?: string;
+      salaryType?: string;
+      salaryRate?: string;
+    }
+  ) {
+    return this.prisma.runInTenantTransaction(organizationId, async (tx) => {
+      const existing = await tx.employee.findFirst({
+        where: { id: employeeId, organizationId },
+      });
+      if (!existing) throw new NotFoundException("Employee not found");
+
+      return tx.employee.update({
+        where: { id: employeeId },
+        data: {
+          ...(input.fullName?.trim() ? { fullName: input.fullName.trim() } : {}),
+          ...(input.roleTitle?.trim() ? { roleTitle: input.roleTitle.trim() } : {}),
+          ...(input.phone !== undefined ? { phone: input.phone.trim() || null } : {}),
+          ...(input.address !== undefined ? { address: input.address.trim() || null } : {}),
+          ...(input.employmentType ? { employmentType: input.employmentType } : {}),
+          ...(input.salaryType ? { salaryType: input.salaryType } : {}),
+          ...(input.salaryRate !== undefined
+            ? { salaryRate: dec(input.salaryRate).toDecimalPlaces(2) }
+            : {}),
+          version: { increment: 1 },
+        },
+      });
+    });
+  }
+
+  async deleteCrusherEmployee(organizationId: string, employeeId: string) {
+    return this.prisma.runInTenantTransaction(organizationId, async (tx) => {
+      const existing = await tx.employee.findFirst({
+        where: { id: employeeId, organizationId },
+      });
+      if (!existing) throw new NotFoundException("Employee not found");
+      try {
+        await tx.employee.delete({ where: { id: employeeId } });
+      } catch {
+        await tx.employee.update({
+          where: { id: employeeId },
+          data: { isActive: false, version: { increment: 1 } },
+        });
+      }
+      return { deleted: true };
+    });
+  }
 }

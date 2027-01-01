@@ -1099,7 +1099,7 @@ export class CrusherFinanceService {
 
   async listExpensesOverview(organizationId: string) {
     return this.prisma.runInTenantTransaction(organizationId, async (tx) => {
-      const [customCats, expenses] = await Promise.all([
+      const [customCats, expenses, employees, settlementConfigs] = await Promise.all([
         tx.crusherExpenseCategory.findMany({
           where: { organizationId, isActive: true },
           orderBy: { name: "asc" },
@@ -1110,8 +1110,21 @@ export class CrusherFinanceService {
             crusherPlant: { select: { code: true, name: true } },
           },
           orderBy: [{ expenseDate: "desc" }, { createdAt: "desc" }],
-          take: 150,
+          take: 500,
         }),
+        tx.employee?.findMany
+          ? tx.employee.findMany({
+              where: { organizationId, isActive: true },
+              select: { id: true, employeeCode: true, fullName: true, roleTitle: true },
+              orderBy: { fullName: "asc" },
+            })
+          : Promise.resolve([]),
+        tx.configSetting?.findMany
+          ? tx.configSetting.findMany({
+              where: { organizationId, category: "DAILY_EXPENSE_SETTLEMENT" },
+              orderBy: { createdAt: "desc" },
+            })
+          : Promise.resolve([]),
       ]);
 
       const approved = expenses.filter((e) => e.approvalStatus === "APPROVED");
@@ -1134,10 +1147,156 @@ export class CrusherFinanceService {
           .toFixed(2),
       };
 
+      const settlements = settlementConfigs.map((cfg) => {
+        const val = (cfg.value ?? {}) as {
+          personName?: string;
+          employeeId?: string | null;
+          direction?: "GIVEN_BY_OWNER" | "RETURNED_TO_OWNER";
+          amount?: string;
+          settlementDate?: string;
+          paymentMethod?: string;
+          remarks?: string | null;
+          createdAt?: string;
+        };
+        return {
+          id: cfg.key,
+          personName: val.personName || "Staff",
+          employeeId: val.employeeId || null,
+          direction: val.direction || "GIVEN_BY_OWNER",
+          amount: Number(val.amount || 0).toFixed(2),
+          settlementDate:
+            val.settlementDate || cfg.createdAt.toISOString().slice(0, 10),
+          paymentMethod: val.paymentMethod || "CASH",
+          remarks: val.remarks || null,
+        };
+      });
+
+      // Compute person-wise spending + who owes / who has to receive from Owner
+      type SpenderAcc = {
+        personName: string;
+        employeeId: string | null;
+        isOwner: boolean;
+        totalSpent: Prisma.Decimal;
+        accountPayTotal: Prisma.Decimal;
+        cashPayTotal: Prisma.Decimal;
+        cashGivenByOwner: Prisma.Decimal;
+        cashReturnedToOwner: Prisma.Decimal;
+        entriesCount: number;
+      };
+      const spenderMap = new Map<string, SpenderAcc>();
+      const ensureSpender = (
+        rawName: string,
+        opts?: { employeeId?: string | null; isOwner?: boolean }
+      ) => {
+        const clean = rawName.trim() || "Owner (JB)";
+        const key = clean.toLowerCase();
+        const existing = spenderMap.get(key);
+        if (existing) {
+          if (!existing.employeeId && opts?.employeeId) {
+            existing.employeeId = opts.employeeId;
+          }
+          if (opts?.isOwner) existing.isOwner = true;
+          return existing;
+        }
+        const entry: SpenderAcc = {
+          personName: clean,
+          employeeId: opts?.employeeId ?? null,
+          isOwner: Boolean(opts?.isOwner) || /^(owner|jb)$/i.test(clean),
+          totalSpent: new Prisma.Decimal(0),
+          accountPayTotal: new Prisma.Decimal(0),
+          cashPayTotal: new Prisma.Decimal(0),
+          cashGivenByOwner: new Prisma.Decimal(0),
+          cashReturnedToOwner: new Prisma.Decimal(0),
+          entriesCount: 0,
+        };
+        spenderMap.set(key, entry);
+        return entry;
+      };
+
+      for (const e of approved) {
+        const meta = (e.metadata ?? {}) as Record<string, unknown>;
+        const paidByType = String(meta.paidByType || "OWNER").toUpperCase();
+        const paidByName =
+          typeof meta.paidByName === "string" && meta.paidByName.trim()
+            ? meta.paidByName.trim()
+            : paidByType === "OWNER"
+            ? "Owner (JB)"
+            : "Staff";
+        const paidByEmpId =
+          typeof meta.paidByEmployeeId === "string" ? meta.paidByEmployeeId : null;
+        const payMode = String(meta.payMode || e.paymentMethod || "Cash Pay");
+        const isOwner = paidByType === "OWNER" || /^(owner|jb|jb \(owner\))$/i.test(paidByName);
+        const acc = ensureSpender(paidByName, { employeeId: paidByEmpId, isOwner });
+        const amt = new Prisma.Decimal(e.amount);
+        acc.totalSpent = acc.totalSpent.plus(amt);
+        acc.entriesCount += 1;
+        if (/account|bank|upi|cheque/i.test(payMode)) {
+          acc.accountPayTotal = acc.accountPayTotal.plus(amt);
+        } else {
+          acc.cashPayTotal = acc.cashPayTotal.plus(amt);
+        }
+      }
+
+      for (const st of settlements) {
+        const acc = ensureSpender(st.personName, { employeeId: st.employeeId });
+        const amt = new Prisma.Decimal(st.amount);
+        if (st.direction === "RETURNED_TO_OWNER") {
+          acc.cashReturnedToOwner = acc.cashReturnedToOwner.plus(amt);
+        } else {
+          acc.cashGivenByOwner = acc.cashGivenByOwner.plus(amt);
+        }
+      }
+
+      const spenderBalances = Array.from(spenderMap.values()).map((s) => {
+        const netAdvance = s.cashGivenByOwner.minus(s.cashReturnedToOwner);
+        // Positive => person paid more than cash received from owner => Owner owes person
+        // Negative => owner gave more cash advance than person spent => Person owes owner
+        const netBalance = s.isOwner ? new Prisma.Decimal(0) : s.totalSpent.minus(netAdvance);
+        const status = s.isOwner
+          ? "OWNER"
+          : netBalance.gt(0)
+          ? "TO_RECEIVE_FROM_OWNER"
+          : netBalance.lt(0)
+          ? "OWES_TO_OWNER"
+          : "SETTLED";
+        return {
+          personName: s.personName,
+          employeeId: s.employeeId,
+          isOwner: s.isOwner,
+          entriesCount: s.entriesCount,
+          totalSpent: s.totalSpent.toFixed(2),
+          accountPayTotal: s.accountPayTotal.toFixed(2),
+          cashPayTotal: s.cashPayTotal.toFixed(2),
+          cashGivenByOwner: s.cashGivenByOwner.toFixed(2),
+          cashReturnedToOwner: s.cashReturnedToOwner.toFixed(2),
+          netBalance: netBalance.abs().toFixed(2),
+          signedNetBalance: netBalance.toFixed(2),
+          status,
+        };
+      });
+
+      const totalExpenditure = approved
+        .reduce((s, e) => s.plus(e.amount), new Prisma.Decimal(0))
+        .toFixed(2);
+      const totalOwedToEmployees = spenderBalances
+        .filter((b) => b.status === "TO_RECEIVE_FROM_OWNER")
+        .reduce((s, b) => s.plus(b.netBalance), new Prisma.Decimal(0))
+        .toFixed(2);
+      const totalOwedByEmployees = spenderBalances
+        .filter((b) => b.status === "OWES_TO_OWNER")
+        .reduce((s, b) => s.plus(b.netBalance), new Prisma.Decimal(0))
+        .toFixed(2);
+
       return {
         builtinCategories: BUILTIN_EXPENSE_CATEGORIES,
         customCategories: customCats,
         bucketTotals,
+        totalExpenditure,
+        totalOwedToEmployees,
+        totalOwedByEmployees,
+        spenderBalances,
+        settlements,
+        employees,
         expenses,
       };
     });
@@ -2515,6 +2674,338 @@ export class CrusherFinanceService {
         },
       });
       return { deleted: true, id: doc.id };
+    });
+  }
+
+  async updateCrusherExpense(
+    organizationId: string,
+    userId: string,
+    expenseId: string,
+    input: {
+      categoryCode?: string;
+      categoryName?: string;
+      description?: string;
+      amount?: string;
+      taxAmount?: string;
+      paymentMethod?: string;
+      expenseDate?: string;
+      costBucket?: string;
+      metadata?: Record<string, unknown>;
+    }
+  ) {
+    return this.prisma.runInTenantTransaction(organizationId, async (tx) => {
+      const existing = await tx.expense.findFirst({
+        where: { id: expenseId, organizationId },
+      });
+      if (!existing) throw new NotFoundException("Expense record not found");
+
+      const nextBaseAmt =
+        input.amount !== undefined
+          ? dec(input.amount).toDecimalPlaces(2)
+          : new Prisma.Decimal(existing.amount);
+      if (nextBaseAmt.lte(0)) {
+        throw new BadRequestException("Expense amount must be positive");
+      }
+      const nextTax =
+        input.taxAmount !== undefined
+          ? dec(input.taxAmount).toDecimalPlaces(2)
+          : new Prisma.Decimal(existing.taxAmount);
+      const nextTotal =
+        input.amount !== undefined || input.taxAmount !== undefined
+          ? nextBaseAmt.plus(nextTax).toDecimalPlaces(2)
+          : new Prisma.Decimal(existing.amount);
+
+      const catCode = input.categoryCode?.trim().toUpperCase() || existing.categoryCode;
+      const builtinMatch = BUILTIN_EXPENSE_CATEGORIES.find((c) => c.code === catCode);
+      const categoryLabel =
+        input.categoryName?.trim() || builtinMatch?.name || existing.category;
+      const mergedMeta =
+        input.metadata !== undefined
+          ? { ...((existing.metadata ?? {}) as Record<string, unknown>), ...input.metadata }
+          : existing.metadata;
+
+      const updated = await tx.expense.update({
+        where: { id: expenseId },
+        data: {
+          categoryCode: catCode,
+          category: categoryLabel,
+          ...(input.description?.trim() ? { description: input.description.trim() } : {}),
+          amount: nextTotal,
+          taxAmount: nextTax,
+          paidAmount: nextTotal,
+          ...(input.paymentMethod ? { paymentMethod: input.paymentMethod } : {}),
+          ...(input.expenseDate ? { expenseDate: new Date(input.expenseDate) } : {}),
+          ...(input.costBucket ? { costBucket: input.costBucket } : {}),
+          ...(mergedMeta !== null ? { metadata: mergedMeta as Prisma.InputJsonValue } : {}),
+        },
+      });
+
+      await tx.auditLog.create({
+        data: {
+          organizationId,
+          actorId: userId,
+          action: "crusher.expense.edited_by_owner",
+          resource: "expenses",
+          resourceId: expenseId,
+        },
+      });
+
+      return updated;
+    });
+  }
+
+  async deleteCrusherExpense(
+    organizationId: string,
+    userId: string,
+    expenseId: string
+  ) {
+    return this.prisma.runInTenantTransaction(organizationId, async (tx) => {
+      const existing = await tx.expense.findFirst({
+        where: { id: expenseId, organizationId },
+      });
+      if (!existing) throw new NotFoundException("Expense record not found");
+      await tx.expense.delete({ where: { id: expenseId } });
+      await tx.auditLog.create({
+        data: {
+          organizationId,
+          actorId: userId,
+          action: "crusher.expense.deleted_by_owner",
+          resource: "expenses",
+          resourceId: expenseId,
+          metadata: { expenseNumber: existing.expenseNumber, description: existing.description },
+        },
+      });
+      return { deleted: true };
+    });
+  }
+
+  async recordExpenseSettlement(
+    organizationId: string,
+    userId: string,
+    input: {
+      personName: string;
+      employeeId?: string;
+      direction: "GIVEN_BY_OWNER" | "RETURNED_TO_OWNER";
+      amount: string;
+      settlementDate: string;
+      paymentMethod?: string;
+      remarks?: string;
+    }
+  ) {
+    const cleanName = input.personName.trim();
+    if (!cleanName) throw new BadRequestException("Person name is required");
+    const amt = dec(input.amount).toDecimalPlaces(2);
+    if (amt.lte(0)) throw new BadRequestException("Amount must be positive");
+
+    const key = `STL-${Date.now()}-${Math.floor(100 + Math.random() * 899)}`;
+    return this.prisma.runInTenantTransaction(organizationId, async (tx) => {
+      const saved = await tx.configSetting.create({
+        data: {
+          organizationId,
+          category: "DAILY_EXPENSE_SETTLEMENT",
+          key,
+          value: {
+            personName: cleanName,
+            employeeId: input.employeeId || null,
+            direction: input.direction,
+            amount: amt.toFixed(2),
+            settlementDate: input.settlementDate,
+            paymentMethod: input.paymentMethod || "CASH",
+            remarks: input.remarks?.trim() || null,
+          } as Prisma.InputJsonValue,
+        },
+      });
+      await tx.auditLog.create({
+        data: {
+          organizationId,
+          actorId: userId,
+          action: "crusher.expense_settlement.recorded",
+          resource: "config_settings",
+          resourceId: saved.id,
+          metadata: { personName: cleanName, direction: input.direction, amount: amt.toFixed(2) },
+        },
+      });
+      return saved;
+    });
+  }
+
+  async deleteExpenseSettlement(
+    organizationId: string,
+    userId: string,
+    settlementKey: string
+  ) {
+    return this.prisma.runInTenantTransaction(organizationId, async (tx) => {
+      const existing = await tx.configSetting.findUnique({
+        where: {
+          organizationId_category_key: {
+            organizationId,
+            category: "DAILY_EXPENSE_SETTLEMENT",
+            key: settlementKey,
+          },
+        },
+      });
+      if (!existing) throw new NotFoundException("Settlement entry not found");
+      await tx.configSetting.delete({ where: { id: existing.id } });
+      await tx.auditLog.create({
+        data: {
+          organizationId,
+          actorId: userId,
+          action: "crusher.expense_settlement.deleted_by_owner",
+          resource: "config_settings",
+          resourceId: existing.id,
+        },
+      });
+      return { deleted: true };
+    });
+  }
+
+  async updateCustomerPayment(
+    organizationId: string,
+    userId: string,
+    paymentId: string,
+    input: {
+      paymentDate?: string;
+      amountReceived?: string;
+      paymentMethod?: "CASH" | "UPI" | "BANK_TRANSFER" | "CHEQUE";
+      transactionRef?: string;
+      receivingEmployee?: string;
+      remarks?: string;
+    }
+  ) {
+    return this.prisma.runInTenantTransaction(organizationId, async (tx) => {
+      const existing = await tx.customerPayment.findFirst({
+        where: { id: paymentId, organizationId },
+        include: { allocations: true },
+      });
+      if (!existing) throw new NotFoundException("Customer payment not found");
+
+      const oldAmt = new Prisma.Decimal(existing.amountReceived);
+      const newAmt =
+        input.amountReceived !== undefined
+          ? dec(input.amountReceived).toDecimalPlaces(2)
+          : oldAmt;
+      if (newAmt.lte(0)) {
+        throw new BadRequestException("Payment amount must be positive");
+      }
+
+      if (!newAmt.eq(oldAmt) && existing.allocations.length > 0 && existing.status !== "REVERSED") {
+        const diff = newAmt.minus(oldAmt);
+        const firstAlloc = existing.allocations[0];
+        const nextAllocAmt = Prisma.Decimal.max(
+          new Prisma.Decimal(0),
+          new Prisma.Decimal(firstAlloc.allocatedAmount).plus(diff)
+        );
+        const allocDiff = nextAllocAmt.minus(firstAlloc.allocatedAmount);
+        await tx.customerPaymentAllocation.update({
+          where: { id: firstAlloc.id },
+          data: { allocatedAmount: nextAllocAmt },
+        });
+        const inv = await tx.invoice.findUnique({ where: { id: firstAlloc.invoiceId } });
+        if (inv) {
+          const nextPaid = Prisma.Decimal.max(
+            new Prisma.Decimal(0),
+            new Prisma.Decimal(inv.paidAmount).plus(allocDiff)
+          );
+          await tx.invoice.update({
+            where: { id: inv.id },
+            data: {
+              paidAmount: nextPaid,
+              status: nextPaid.gte(inv.totalAmount)
+                ? "PAID"
+                : nextPaid.gt(0)
+                ? "PARTIALLY_PAID"
+                : "ISSUED",
+              version: { increment: 1 },
+            },
+          });
+        }
+      }
+
+      const updated = await tx.customerPayment.update({
+        where: { id: paymentId },
+        data: {
+          ...(input.paymentDate ? { paymentDate: new Date(input.paymentDate) } : {}),
+          amountReceived: newAmt,
+          ...(input.paymentMethod ? { paymentMethod: input.paymentMethod } : {}),
+          ...(input.transactionRef !== undefined
+            ? { transactionRef: input.transactionRef.trim() || null }
+            : {}),
+          ...(input.receivingEmployee !== undefined
+            ? { receivingEmployee: input.receivingEmployee.trim() || null }
+            : {}),
+          ...(input.remarks !== undefined
+            ? { remarks: input.remarks.trim() || null }
+            : {}),
+          version: { increment: 1 },
+        },
+      });
+
+      await tx.auditLog.create({
+        data: {
+          organizationId,
+          actorId: userId,
+          action: "crusher.customer_payment.edited_by_owner",
+          resource: "customer_payments",
+          resourceId: paymentId,
+        },
+      });
+
+      return updated;
+    });
+  }
+
+  async deleteCustomerPayment(
+    organizationId: string,
+    userId: string,
+    paymentId: string
+  ) {
+    return this.prisma.runInTenantTransaction(organizationId, async (tx) => {
+      const existing = await tx.customerPayment.findFirst({
+        where: { id: paymentId, organizationId },
+        include: { allocations: true },
+      });
+      if (!existing) throw new NotFoundException("Customer payment not found");
+
+      if (existing.status !== "REVERSED") {
+        for (const alloc of existing.allocations) {
+          const inv = await tx.invoice.findUnique({ where: { id: alloc.invoiceId } });
+          if (inv) {
+            const nextPaid = Prisma.Decimal.max(
+              new Prisma.Decimal(0),
+              new Prisma.Decimal(inv.paidAmount).minus(alloc.allocatedAmount)
+            );
+            await tx.invoice.update({
+              where: { id: inv.id },
+              data: {
+                paidAmount: nextPaid,
+                status: nextPaid.gte(inv.totalAmount)
+                  ? "PAID"
+                  : nextPaid.gt(0)
+                  ? "PARTIALLY_PAID"
+                  : "ISSUED",
+                version: { increment: 1 },
+              },
+            });
+          }
+        }
+      }
+
+      await tx.customerPaymentAllocation.deleteMany({
+        where: { paymentId, organizationId },
+      });
+      await tx.customerPayment.delete({ where: { id: paymentId } });
+
+      await tx.auditLog.create({
+        data: {
+          organizationId,
+          actorId: userId,
+          action: "crusher.customer_payment.deleted_by_owner",
+          resource: "customer_payments",
+          resourceId: paymentId,
+        },
+      });
+
+      return { deleted: true };
     });
   }
 }

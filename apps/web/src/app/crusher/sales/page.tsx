@@ -3,7 +3,7 @@
 import React, { useMemo, useState } from "react";
 import Link from "next/link";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Ban, BookOpen, Printer, RefreshCw } from "lucide-react";
+import { Ban, BookOpen, Pencil, Printer, RefreshCw, Trash2, X } from "lucide-react";
 import {
   CrusherDispatchSlipModal,
   type DispatchSlipData,
@@ -12,6 +12,7 @@ import {
   CrusherShell,
   canAccessCrusherRoute,
   hasCrusherPermission,
+  isCrusherOwner,
 } from "@/components/crusher/CrusherShell";
 import { apiFetch } from "@/lib/api";
 import { invalidateCrusherGroups } from "@/lib/crusher-invalidate";
@@ -71,9 +72,11 @@ interface SalesRegisterData {
 
 function SalesRegisterContent({
   canManage,
+  isOwner,
   canViewFinanceLinks = true,
 }: {
   canManage: boolean;
+  isOwner: boolean;
   canViewFinanceLinks?: boolean;
 }) {
   const qc = useQueryClient();
@@ -82,10 +85,86 @@ function SalesRegisterContent({
   const [cancelReason, setCancelReason] = useState("");
   const [slipTarget, setSlipTarget] = useState<DispatchSlipData | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [editSlip, setEditSlip] = useState<null | {
+    id: string;
+    serialNo: string;
+    supplyChallanNo: string;
+    dispatchDate: string;
+    dispatchTime: string;
+    customerName: string;
+    vehicleNumber: string;
+    driverName: string;
+    transitDocNo: string;
+    materialId: string;
+    materialName: string;
+    unitCode: string;
+    quantity: string;
+    rate: string;
+    gstPercent: string;
+  }>(null);
+
+  const matQ = useQuery({
+    queryKey: ["crusher-materials-list"],
+    queryFn: () =>
+      apiFetch<Array<{ id: string; name: string; unit: { code: string } }>>(
+        "/api/v1/crusher-master/materials"
+      ),
+  });
 
   const regQ = useQuery({
     queryKey: ["crusher-sales-register"],
     queryFn: () => apiFetch<SalesRegisterData>("/api/v1/crusher/sales/register"),
+  });
+
+  const updateSlipMut = useMutation({
+    mutationFn: () => {
+      if (!editSlip) throw new Error("No slip selected");
+      return apiFetch(`/api/v1/crusher/sales/dispatches/${editSlip.id}`, {
+        method: "PATCH",
+        body: JSON.stringify({
+          serialNo: editSlip.serialNo,
+          supplyChallanNo: editSlip.supplyChallanNo,
+          dispatchDate: editSlip.dispatchDate,
+          dispatchTime: editSlip.dispatchTime || undefined,
+          customerName: editSlip.customerName.trim() || undefined,
+          vehicleNumber: editSlip.vehicleNumber.trim().toUpperCase(),
+          driverName: editSlip.driverName,
+          transitDocNo: editSlip.transitDocNo,
+          gstPercent: editSlip.gstPercent || "0",
+          ...(editSlip.materialId && Number(editSlip.quantity) > 0
+            ? {
+                items: [
+                  {
+                    materialId: editSlip.materialId,
+                    unitCode: editSlip.unitCode || "CM",
+                    dispatchedQty: String(editSlip.quantity),
+                    unitRate: String(editSlip.rate),
+                    taxPercent: editSlip.gstPercent || "0",
+                  },
+                ],
+              }
+            : {}),
+        }),
+      });
+    },
+    onSuccess: () => {
+      setEditSlip(null);
+      setErrorMsg(null);
+      invalidateCrusherGroups(qc, ["sales", "payments", "ledger", "inventory", "dashboard"]);
+    },
+    onError: (e: Error) => setErrorMsg(e.message),
+  });
+
+  const deleteSlipMut = useMutation({
+    mutationFn: (id: string) =>
+      apiFetch(`/api/v1/crusher/sales/dispatches/${id}`, {
+        method: "DELETE",
+      }),
+    onSuccess: () => {
+      setErrorMsg(null);
+      invalidateCrusherGroups(qc, ["sales", "payments", "ledger", "inventory", "dashboard"]);
+    },
+    onError: (e: Error) => setErrorMsg(e.message),
   });
 
   const cancelMut = useMutation({
@@ -335,7 +414,7 @@ function SalesRegisterContent({
                         {d.status}
                       </span>
                     </td>
-                    <td className="px-4 py-3 text-right space-x-1.5">
+                    <td className="px-4 py-3 text-right space-x-1.5 whitespace-nowrap">
                       <button
                         onClick={() => setSlipTarget(d)}
                         className="inline-flex items-center gap-1 rounded border border-slate-200 px-2 py-1 text-xs text-slate-700 hover:bg-slate-100"
@@ -343,6 +422,57 @@ function SalesRegisterContent({
                         <Printer className="h-3.5 w-3.5" />
                         Slip
                       </button>
+                      {isOwner && (
+                        <>
+                          <button
+                            type="button"
+                            title="Edit Sales Slip (Owner)"
+                            onClick={() => {
+                              const first = d.items[0];
+                              const matMatch = (matQ.data ?? []).find(
+                                (m) => m.name === first?.material.name
+                              );
+                              setEditSlip({
+                                id: d.id,
+                                serialNo: d.serialNo || "",
+                                supplyChallanNo: d.supplyChallanNo || "",
+                                dispatchDate: d.dispatchDate.slice(0, 10),
+                                dispatchTime: d.dispatchTime || "",
+                                customerName: d.customer.name,
+                                vehicleNumber: d.vehicleNumber,
+                                driverName: d.driverName || "",
+                                transitDocNo: d.transitDocNo || "",
+                                materialId: matMatch?.id || "",
+                                materialName: first?.material.name || "",
+                                unitCode: first?.unitCode || "CM",
+                                quantity: first ? String(Number(first.dispatchedQty)) : "",
+                                rate: first ? String(Number(first.approvedRate)) : "",
+                                gstPercent: first?.taxPercent ? String(Number(first.taxPercent)) : "0",
+                              });
+                            }}
+                            className="inline-flex items-center gap-1 rounded border border-slate-200 px-2 py-1 text-xs text-slate-700 hover:bg-slate-100"
+                          >
+                            <Pencil className="h-3.5 w-3.5" />
+                            Edit
+                          </button>
+                          <button
+                            type="button"
+                            title="Delete Sales Slip (Owner)"
+                            onClick={() => {
+                              if (
+                                window.confirm(
+                                  `Delete slip ${d.serialNo || d.dispatchNumber}? Stock will be restored automatically.`
+                                )
+                              ) {
+                                deleteSlipMut.mutate(d.id);
+                              }
+                            }}
+                            className="inline-flex items-center gap-1 rounded border border-rose-200 bg-rose-50 px-2 py-1 text-xs text-rose-700 hover:bg-rose-100"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </>
+                      )}
                       {canManage && d.status !== "CANCELLED" && (
                         <button
                           onClick={() => setCancelTarget(d.id)}
@@ -397,6 +527,145 @@ function SalesRegisterContent({
           </div>
         </div>
       )}
+      {editSlip && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
+          <div className="w-full max-w-lg rounded-2xl bg-white p-6 shadow-xl space-y-3 text-xs">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-2">
+              <h3 className="text-base font-bold text-slate-900">
+                Edit Sales Slip (Owner)
+              </h3>
+              <button type="button" onClick={() => setEditSlip(null)}>
+                <X className="h-5 w-5 text-slate-400" />
+              </button>
+            </div>
+            <div className="grid grid-cols-3 gap-2">
+              <div>
+                <label className="mb-1 block font-semibold text-slate-700">Serial No.</label>
+                <input
+                  type="text"
+                  value={editSlip.serialNo}
+                  onChange={(e) => setEditSlip({ ...editSlip, serialNo: e.target.value })}
+                  className="w-full rounded-lg border border-slate-300 px-2.5 py-2"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block font-semibold text-slate-700">Date</label>
+                <input
+                  type="date"
+                  value={editSlip.dispatchDate}
+                  onChange={(e) => setEditSlip({ ...editSlip, dispatchDate: e.target.value })}
+                  className="w-full rounded-lg border border-slate-300 px-2.5 py-2"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block font-semibold text-slate-700">Time</label>
+                <input
+                  type="time"
+                  value={editSlip.dispatchTime}
+                  onChange={(e) => setEditSlip({ ...editSlip, dispatchTime: e.target.value })}
+                  className="w-full rounded-lg border border-slate-300 px-2.5 py-2"
+                />
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="mb-1 block font-semibold text-slate-700">Customer</label>
+                <input
+                  type="text"
+                  value={editSlip.customerName}
+                  onChange={(e) => setEditSlip({ ...editSlip, customerName: e.target.value })}
+                  className="w-full rounded-lg border border-slate-300 px-2.5 py-2"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block font-semibold text-slate-700">Vehicle No.</label>
+                <input
+                  type="text"
+                  value={editSlip.vehicleNumber}
+                  onChange={(e) =>
+                    setEditSlip({ ...editSlip, vehicleNumber: e.target.value.toUpperCase() })
+                  }
+                  className="w-full rounded-lg border border-slate-300 px-2.5 py-2 uppercase"
+                />
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="mb-1 block font-semibold text-slate-700">Supply Challan No.</label>
+                <input
+                  type="text"
+                  value={editSlip.supplyChallanNo}
+                  onChange={(e) => setEditSlip({ ...editSlip, supplyChallanNo: e.target.value })}
+                  className="w-full rounded-lg border border-slate-300 px-2.5 py-2"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block font-semibold text-slate-700">Driver Name</label>
+                <input
+                  type="text"
+                  value={editSlip.driverName}
+                  onChange={(e) => setEditSlip({ ...editSlip, driverName: e.target.value })}
+                  className="w-full rounded-lg border border-slate-300 px-2.5 py-2"
+                />
+              </div>
+            </div>
+            <div className="grid grid-cols-4 gap-2">
+              <div className="col-span-2">
+                <label className="mb-1 block font-semibold text-slate-700">Material</label>
+                <select
+                  value={editSlip.materialId}
+                  onChange={(e) => setEditSlip({ ...editSlip, materialId: e.target.value })}
+                  className="w-full rounded-lg border border-slate-300 px-2.5 py-2"
+                >
+                  {(matQ.data ?? []).map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="mb-1 block font-semibold text-slate-700">Qty</label>
+                <input
+                  type="number"
+                  step="any"
+                  value={editSlip.quantity}
+                  onChange={(e) => setEditSlip({ ...editSlip, quantity: e.target.value })}
+                  className="w-full rounded-lg border border-slate-300 px-2.5 py-2 font-mono font-bold"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block font-semibold text-slate-700">Rate (₹)</label>
+                <input
+                  type="number"
+                  step="any"
+                  value={editSlip.rate}
+                  onChange={(e) => setEditSlip({ ...editSlip, rate: e.target.value })}
+                  className="w-full rounded-lg border border-slate-300 px-2.5 py-2 font-mono"
+                />
+              </div>
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setEditSlip(null)}
+                className="rounded-lg border border-slate-300 px-4 py-2 font-medium"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={updateSlipMut.isPending}
+                onClick={() => updateSlipMut.mutate()}
+                className="rounded-lg bg-[#09435B] px-5 py-2 font-bold text-[#F58E26] hover:bg-[#0F7097] hover:text-white"
+              >
+                {updateSlipMut.isPending ? "Saving..." : "Save Changes"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {slipTarget && (
         <CrusherDispatchSlipModal
           slip={slipTarget}
@@ -413,6 +682,7 @@ export default function CrusherSalesRegisterPage() {
       {(user) => (
         <SalesRegisterContent
           canManage={hasCrusherPermission(user.permissions, "dispatches", "manage")}
+          isOwner={isCrusherOwner(user)}
           canViewFinanceLinks={canAccessCrusherRoute(user, "/crusher/customer-ledger")}
         />
       )}

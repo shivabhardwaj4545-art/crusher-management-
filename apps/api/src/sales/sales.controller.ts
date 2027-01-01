@@ -1,9 +1,11 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   Header,
   Param,
+  Patch,
   Post,
   Req,
   UseGuards,
@@ -23,7 +25,7 @@ import {
 import { Request } from "express";
 import { AuthenticatedUser, AuthGuard } from "../auth/auth.guard";
 import { CsrfGuard } from "../auth/csrf.guard";
-import { RequirePermission } from "../rbac/permissions.decorator";
+import { RequireOwner, RequirePermission } from "../rbac/permissions.decorator";
 import { PermissionsGuard } from "../rbac/permissions.guard";
 import { SalesService } from "./sales.service";
 
@@ -356,6 +358,97 @@ class CancelReasonDto {
   reason!: string;
 }
 
+class UpdateDispatchItemDto {
+  @IsOptional()
+  @IsUUID()
+  warehouseId?: string;
+
+  @IsUUID()
+  materialId!: string;
+
+  @IsString()
+  unitCode!: string;
+
+  @IsNumberString()
+  dispatchedQty!: string;
+
+  @IsOptional()
+  @IsNumberString()
+  unitRate?: string;
+
+  @IsOptional()
+  @IsNumberString()
+  lineAmount?: string;
+
+  @IsOptional()
+  @IsNumberString()
+  taxPercent?: string;
+}
+
+class UpdateDispatchDto {
+  @IsOptional()
+  @IsUUID()
+  customerId?: string;
+
+  @IsOptional()
+  @IsString()
+  customerName?: string;
+
+  @IsOptional()
+  @IsString()
+  customerPhone?: string;
+
+  @IsOptional()
+  @IsString()
+  dispatchDate?: string;
+
+  @IsOptional()
+  @IsString()
+  dispatchTime?: string;
+
+  @IsOptional()
+  @IsString()
+  serialNo?: string;
+
+  @IsOptional()
+  @IsString()
+  supplyChallanNo?: string;
+
+  @IsOptional()
+  @IsString()
+  fromLocation?: string;
+
+  @IsOptional()
+  @IsString()
+  vehicleNumber?: string;
+
+  @IsOptional()
+  @IsString()
+  driverName?: string;
+
+  @IsOptional()
+  @IsString()
+  transitDocNo?: string;
+
+  @IsOptional()
+  @IsString()
+  dispatchOperatorName?: string;
+
+  @IsOptional()
+  @IsNumberString()
+  gstPercent?: string;
+
+  @IsOptional()
+  @IsString()
+  remarks?: string;
+
+  @IsOptional()
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => UpdateDispatchItemDto)
+  items?: UpdateDispatchItemDto[];
+}
+
 class SendDispatchWhatsappDto {
   @IsOptional()
   @IsString()
@@ -551,6 +644,29 @@ export class SalesController {
     @Body() dto: CancelReasonDto
   ) {
     return this.svc.cancelDispatch(req.user.organizationId, req.user.userId, id, dto.reason);
+  }
+
+  @Patch("dispatches/:id")
+  @UseGuards(CsrfGuard)
+  @RequireOwner()
+  @Header("Cache-Control", "private, no-store")
+  updateDispatch(
+    @Req() req: Request & { user: AuthenticatedUser },
+    @Param("id") id: string,
+    @Body() dto: UpdateDispatchDto
+  ) {
+    return this.svc.updateDispatch(req.user.organizationId, req.user.userId, id, dto);
+  }
+
+  @Delete("dispatches/:id")
+  @UseGuards(CsrfGuard)
+  @RequireOwner()
+  @Header("Cache-Control", "private, no-store")
+  deleteDispatch(
+    @Req() req: Request & { user: AuthenticatedUser },
+    @Param("id") id: string
+  ) {
+    return this.svc.deleteDispatch(req.user.organizationId, req.user.userId, id);
   }
 
   @Post("invoices/from-dispatches")

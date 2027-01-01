@@ -492,4 +492,86 @@ describe("Crusher Phase 6: Customer Payments, Ageing Ledger, Overheads & Costing
       })
     ).toThrow(BadRequestException);
   });
+
+  it("listExpensesOverview computes employee out-of-pocket receivables and advance balances vs Owner", async () => {
+    const prisma = {
+      runInTenantTransaction: vi.fn(async (_orgId, fn) =>
+        fn({
+          crusherExpenseCategory: { findMany: vi.fn().mockResolvedValue([]) },
+          expense: {
+            findMany: vi.fn().mockResolvedValue([
+              {
+                id: "exp-1",
+                approvalStatus: "APPROVED",
+                costBucket: "OVERHEAD",
+                amount: new Prisma.Decimal("5500"),
+                paymentMethod: "ACCOUNT_PAY",
+                expenseDate: new Date("2026-12-01"),
+                createdAt: new Date("2026-12-01"),
+                crusherPlant: null,
+                metadata: {
+                  paidByType: "EMPLOYEE",
+                  paidByName: "Rohit",
+                  paidByEmployeeId: "emp-rohit",
+                  payMode: "Account Pay",
+                },
+              },
+              {
+                id: "exp-2",
+                approvalStatus: "APPROVED",
+                costBucket: "OVERHEAD",
+                amount: new Prisma.Decimal("2500"),
+                paymentMethod: "CASH",
+                expenseDate: new Date("2026-12-02"),
+                createdAt: new Date("2026-12-02"),
+                crusherPlant: null,
+                metadata: {
+                  paidByType: "EMPLOYEE",
+                  paidByName: "Bajarangi",
+                  paidByEmployeeId: "emp-baj",
+                  payMode: "Cash Pay",
+                },
+              },
+            ]),
+          },
+          employee: {
+            findMany: vi.fn().mockResolvedValue([
+              { id: "emp-rohit", employeeCode: "EMP-1", fullName: "Rohit", roleTitle: "Supervisor" },
+              { id: "emp-baj", employeeCode: "EMP-2", fullName: "Bajarangi", roleTitle: "Operator" },
+            ]),
+          },
+          configSetting: {
+            findMany: vi.fn().mockResolvedValue([
+              {
+                key: "set-1",
+                createdAt: new Date("2026-12-01"),
+                value: {
+                  personName: "Bajarangi",
+                  employeeId: "emp-baj",
+                  direction: "GIVEN_BY_OWNER",
+                  amount: "10000",
+                  settlementDate: "2026-12-01",
+                  paymentMethod: "CASH",
+                },
+              },
+            ]),
+          },
+        })
+      ),
+    } as never;
+
+    const svc = new CrusherFinanceService(prisma, {} as never);
+    const overview = await svc.listExpensesOverview("org-1");
+
+    expect(overview.totalExpenditure).toBe("8000.00");
+    expect(overview.totalOwedToEmployees).toBe("5500.00");
+    expect(overview.totalOwedByEmployees).toBe("7500.00");
+
+    const rohit = overview.spenderBalances.find((s) => s.personName === "Rohit");
+    const bajarangi = overview.spenderBalances.find((s) => s.personName === "Bajarangi");
+    expect(rohit?.status).toBe("TO_RECEIVE_FROM_OWNER");
+    expect(rohit?.signedNetBalance).toBe("5500.00");
+    expect(bajarangi?.status).toBe("OWES_TO_OWNER");
+    expect(bajarangi?.signedNetBalance).toBe("-7500.00");
+  });
 });

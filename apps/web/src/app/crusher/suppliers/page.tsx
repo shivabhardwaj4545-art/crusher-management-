@@ -5,6 +5,7 @@ import { CrusherPartiesView } from "@/components/crusher/CrusherPartiesView";
 import {
   CrusherShell,
   hasCrusherPermission,
+  isCrusherOwner,
 } from "@/components/crusher/CrusherShell";
 
 export default function CrusherSuppliersPage() {
@@ -14,6 +15,7 @@ export default function CrusherSuppliersPage() {
         <CrusherPartiesView
           type="supplier"
           canManage={hasCrusherPermission(user.permissions, "parties", "manage")}
+          isOwner={isCrusherOwner(user)}
         />
       )}
     </CrusherShell>

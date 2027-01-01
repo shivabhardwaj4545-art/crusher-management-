@@ -6,6 +6,7 @@ import {
   CrusherShell,
   canAccessCrusherRoute,
   hasCrusherPermission,
+  isCrusherOwner,
 } from "@/components/crusher/CrusherShell";
 
 export default function CrusherCustomersPage() {
@@ -15,6 +16,7 @@ export default function CrusherCustomersPage() {
         <CrusherPartiesView
           type="customer"
           canManage={hasCrusherPermission(user.permissions, "parties", "manage")}
+          isOwner={isCrusherOwner(user)}
           canViewFinanceLinks={canAccessCrusherRoute(user, "/crusher/customer-ledger")}
         />
       )}

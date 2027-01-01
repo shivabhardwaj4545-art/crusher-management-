@@ -1,8 +1,11 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   Header,
+  Param,
+  Patch,
   Post,
   Req,
   UseGuards,
@@ -18,7 +21,7 @@ import {
 import { Request } from "express";
 import { AuthenticatedUser, AuthGuard } from "../auth/auth.guard";
 import { CsrfGuard } from "../auth/csrf.guard";
-import { RequirePermission } from "../rbac/permissions.decorator";
+import { RequireOwner, RequirePermission } from "../rbac/permissions.decorator";
 import { PermissionsGuard } from "../rbac/permissions.guard";
 import { FuelService } from "./fuel.service";
 
@@ -146,6 +149,10 @@ class IssueFuelDto {
   machineryId?: string;
 
   @IsOptional()
+  @IsString()
+  targetName?: string;
+
+  @IsOptional()
   @IsUUID()
   tripId?: string;
 
@@ -212,6 +219,84 @@ class ReconcileFuelDto {
 
   @IsString()
   reason!: string;
+}
+
+class UpdateFuelTankDto {
+  @IsOptional()
+  @IsString()
+  name?: string;
+
+  @IsOptional()
+  @IsString()
+  location?: string;
+
+  @IsOptional()
+  @IsString()
+  fuelType?: string;
+
+  @IsOptional()
+  @IsNumberString()
+  capacityLitres?: string;
+
+  @IsOptional()
+  @IsNumberString()
+  currentBalance?: string;
+
+  @IsOptional()
+  @IsNumberString()
+  minStockThreshold?: string;
+}
+
+class UpdateFuelIssueDto {
+  @IsOptional()
+  @IsNumberString()
+  quantityLitres?: string;
+
+  @IsOptional()
+  @IsString()
+  operatorOrDriver?: string;
+
+  @IsOptional()
+  @IsNumberString()
+  odometerReading?: string;
+
+  @IsOptional()
+  @IsNumberString()
+  hourMeterReading?: string;
+
+  @IsOptional()
+  @IsDateString()
+  issuedAt?: string;
+
+  @IsOptional()
+  @IsString()
+  remarks?: string;
+}
+
+class UpdateFuelPurchaseDto {
+  @IsOptional()
+  @IsString()
+  supplierName?: string;
+
+  @IsOptional()
+  @IsNumberString()
+  quantityLitres?: string;
+
+  @IsOptional()
+  @IsNumberString()
+  ratePerLitre?: string;
+
+  @IsOptional()
+  @IsDateString()
+  purchaseDate?: string;
+
+  @IsOptional()
+  @IsString()
+  invoiceNumber?: string;
+
+  @IsOptional()
+  @IsString()
+  remarks?: string;
 }
 
 @Controller("api/v1/fuel")
@@ -298,6 +383,102 @@ export class FuelController {
       req.user.organizationId,
       req.user.userId,
       dto
+    );
+  }
+
+  @Patch("tanks/:id")
+  @UseGuards(CsrfGuard)
+  @RequireOwner()
+  @Header("Cache-Control", "private, no-store")
+  updateTank(
+    @Req() req: Request & { user: AuthenticatedUser },
+    @Param("id") id: string,
+    @Body() dto: UpdateFuelTankDto
+  ) {
+    return this.fuelService.updateTank(
+      req.user.organizationId,
+      req.user.userId,
+      id,
+      dto
+    );
+  }
+
+  @Delete("tanks/:id")
+  @UseGuards(CsrfGuard)
+  @RequireOwner()
+  @Header("Cache-Control", "private, no-store")
+  deleteTank(
+    @Req() req: Request & { user: AuthenticatedUser },
+    @Param("id") id: string
+  ) {
+    return this.fuelService.deleteTank(
+      req.user.organizationId,
+      req.user.userId,
+      id
+    );
+  }
+
+  @Patch("issues/:id")
+  @UseGuards(CsrfGuard)
+  @RequireOwner()
+  @Header("Cache-Control", "private, no-store")
+  updateIssue(
+    @Req() req: Request & { user: AuthenticatedUser },
+    @Param("id") id: string,
+    @Body() dto: UpdateFuelIssueDto
+  ) {
+    return this.fuelService.updateFuelIssue(
+      req.user.organizationId,
+      req.user.userId,
+      id,
+      dto
+    );
+  }
+
+  @Delete("issues/:id")
+  @UseGuards(CsrfGuard)
+  @RequireOwner()
+  @Header("Cache-Control", "private, no-store")
+  deleteIssue(
+    @Req() req: Request & { user: AuthenticatedUser },
+    @Param("id") id: string
+  ) {
+    return this.fuelService.deleteFuelIssue(
+      req.user.organizationId,
+      req.user.userId,
+      id
+    );
+  }
+
+  @Patch("purchases/:id")
+  @UseGuards(CsrfGuard)
+  @RequireOwner()
+  @Header("Cache-Control", "private, no-store")
+  updatePurchase(
+    @Req() req: Request & { user: AuthenticatedUser },
+    @Param("id") id: string,
+    @Body() dto: UpdateFuelPurchaseDto
+  ) {
+    return this.fuelService.updateFuelPurchase(
+      req.user.organizationId,
+      req.user.userId,
+      id,
+      dto
+    );
+  }
+
+  @Delete("purchases/:id")
+  @UseGuards(CsrfGuard)
+  @RequireOwner()
+  @Header("Cache-Control", "private, no-store")
+  deletePurchase(
+    @Req() req: Request & { user: AuthenticatedUser },
+    @Param("id") id: string
+  ) {
+    return this.fuelService.deleteFuelPurchase(
+      req.user.organizationId,
+      req.user.userId,
+      id
     );
   }
 }

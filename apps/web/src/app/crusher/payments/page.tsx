@@ -4,10 +4,11 @@ import React, { Suspense, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { BookOpen, Plus, RefreshCw, RotateCcw } from "lucide-react";
+import { BookOpen, Pencil, Plus, RefreshCw, RotateCcw, Trash2, X } from "lucide-react";
 import {
   CrusherShell,
   hasCrusherPermission,
+  isCrusherOwner,
 } from "@/components/crusher/CrusherShell";
 import { apiFetch } from "@/lib/api";
 import { invalidateCrusherGroups } from "@/lib/crusher-invalidate";
@@ -56,9 +57,11 @@ interface PartyOption {
 function PaymentsContent({
   canCreate,
   canManage,
+  isOwner,
 }: {
   canCreate: boolean;
   canManage: boolean;
+  isOwner: boolean;
 }) {
   const qc = useQueryClient();
   const searchParams = useSearchParams();
@@ -67,6 +70,14 @@ function PaymentsContent({
   const [reverseId, setReverseId] = useState<string | null>(null);
   const [reverseReason, setReverseReason] = useState("");
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [editPay, setEditPay] = useState<null | {
+    id: string;
+    paymentDate: string;
+    amountReceived: string;
+    paymentMethod: "CASH" | "UPI" | "BANK_TRANSFER" | "CHEQUE";
+    transactionRef: string;
+    remarks: string;
+  }>(null);
 
   const [form, setForm] = useState({
     customerId: initialCustomerId,
@@ -241,7 +252,7 @@ function PaymentsContent({
               <th className="px-4 py-3 text-right">Received</th>
               <th className="px-4 py-3 text-right">Advance</th>
               <th className="px-4 py-3">Status</th>
-              {canManage && <th className="px-4 py-3 text-right">Action</th>}
+              {(canManage || isOwner) && <th className="px-4 py-3 text-right">Action</th>}
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
@@ -297,17 +308,76 @@ function PaymentsContent({
                       {p.status}
                     </span>
                   </td>
-                  {canManage && (
-                    <td className="px-4 py-3 text-right">
-                      {p.status === "POSTED" && (
-                        <button
-                          onClick={() => setReverseId(p.id)}
-                          className="inline-flex items-center gap-1 rounded border border-red-200 px-2 py-1 text-xs text-red-700 hover:bg-red-50"
-                        >
-                          <RotateCcw className="h-3.5 w-3.5" />
-                          Reverse
-                        </button>
-                      )}
+                  {(canManage || isOwner) && (
+                    <td className="px-4 py-3 text-right whitespace-nowrap">
+                      <div className="inline-flex items-center gap-1">
+                        {isOwner && (
+                          <>
+                            <button
+                              type="button"
+                              title="Edit Payment (Owner)"
+                              onClick={() =>
+                                setEditPay({
+                                  id: p.id,
+                                  paymentDate: p.paymentDate.slice(0, 10),
+                                  amountReceived: String(Number(p.amountReceived)),
+                                  paymentMethod:
+                                    (p.paymentMethod as "CASH" | "UPI" | "BANK_TRANSFER" | "CHEQUE") ||
+                                    "CASH",
+                                  transactionRef: p.transactionRef || "",
+                                  remarks: "",
+                                })
+                              }
+                              className="rounded border border-slate-200 p-1 text-xs text-slate-700 hover:bg-slate-100"
+                            >
+                              <Pencil className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              title="Delete Payment & Recalculate Invoice (Owner)"
+                              onClick={async () => {
+                                if (
+                                  window.confirm(
+                                    `Delete payment receipt ${p.paymentNumber} (₹${Number(
+                                      p.amountReceived
+                                    ).toLocaleString("en-IN")})?`
+                                  )
+                                ) {
+                                  try {
+                                    await apiFetch(
+                                      `/api/v1/crusher/finance/payments/${p.id}`,
+                                      { method: "DELETE" }
+                                    );
+                                    invalidateCrusherGroups(qc, [
+                                      "payments",
+                                      "sales",
+                                      "ledger",
+                                      "parties",
+                                      "dashboard",
+                                    ]);
+                                  } catch (e) {
+                                    setErrorMsg(
+                                      e instanceof Error ? e.message : "Delete failed"
+                                    );
+                                  }
+                                }
+                              }}
+                              className="rounded border border-rose-200 bg-rose-50 p-1 text-xs text-rose-700 hover:bg-rose-100"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </>
+                        )}
+                        {canManage && p.status === "POSTED" && (
+                          <button
+                            onClick={() => setReverseId(p.id)}
+                            className="inline-flex items-center gap-1 rounded border border-red-200 px-2 py-1 text-xs text-red-700 hover:bg-red-50"
+                          >
+                            <RotateCcw className="h-3.5 w-3.5" />
+                            Reverse
+                          </button>
+                        )}
+                      </div>
                     </td>
                   )}
                 </tr>
@@ -449,6 +519,118 @@ function PaymentsContent({
         </div>
       )}
 
+      {editPay && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
+          <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl space-y-3 text-xs">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-2">
+              <h3 className="text-base font-bold text-slate-900">
+                Edit Customer Payment (Owner)
+              </h3>
+              <button type="button" onClick={() => setEditPay(null)}>
+                <X className="h-5 w-5 text-slate-400" />
+              </button>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="mb-1 block font-semibold">Date</label>
+                <input
+                  type="date"
+                  value={editPay.paymentDate}
+                  onChange={(e) =>
+                    setEditPay({ ...editPay, paymentDate: e.target.value })
+                  }
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block font-semibold">Amount (₹)</label>
+                <input
+                  type="number"
+                  step="0.01"
+                  value={editPay.amountReceived}
+                  onChange={(e) =>
+                    setEditPay({ ...editPay, amountReceived: e.target.value })
+                  }
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono font-bold"
+                />
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="mb-1 block font-semibold">Method</label>
+                <select
+                  value={editPay.paymentMethod}
+                  onChange={(e) =>
+                    setEditPay({
+                      ...editPay,
+                      paymentMethod: e.target.value as typeof editPay.paymentMethod,
+                    })
+                  }
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2"
+                >
+                  <option value="CASH">Cash</option>
+                  <option value="UPI">UPI</option>
+                  <option value="BANK_TRANSFER">Bank Transfer</option>
+                  <option value="CHEQUE">Cheque</option>
+                </select>
+              </div>
+              <div>
+                <label className="mb-1 block font-semibold">Ref / UTR</label>
+                <input
+                  type="text"
+                  value={editPay.transactionRef}
+                  onChange={(e) =>
+                    setEditPay({ ...editPay, transactionRef: e.target.value })
+                  }
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2"
+                />
+              </div>
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setEditPay(null)}
+                className="rounded-lg border border-slate-300 px-4 py-2"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  try {
+                    await apiFetch(
+                      `/api/v1/crusher/finance/payments/${editPay.id}`,
+                      {
+                        method: "PATCH",
+                        body: JSON.stringify({
+                          paymentDate: editPay.paymentDate,
+                          amountReceived: editPay.amountReceived,
+                          paymentMethod: editPay.paymentMethod,
+                          transactionRef: editPay.transactionRef,
+                        }),
+                      }
+                    );
+                    setEditPay(null);
+                    invalidateCrusherGroups(qc, [
+                      "payments",
+                      "sales",
+                      "ledger",
+                      "parties",
+                      "dashboard",
+                    ]);
+                  } catch (e) {
+                    setErrorMsg(e instanceof Error ? e.message : "Update failed");
+                  }
+                }}
+                className="rounded-lg bg-[#09435B] px-5 py-2 font-bold text-[#F58E26] hover:bg-[#0F7097] hover:text-white"
+              >
+                Save Changes
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {reverseId && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
           <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl space-y-4">
@@ -498,6 +680,7 @@ export default function CrusherPaymentsPage() {
           <PaymentsContent
             canCreate={hasCrusherPermission(user.permissions, "finance", "create")}
             canManage={hasCrusherPermission(user.permissions, "finance", "manage")}
+            isOwner={isCrusherOwner(user)}
           />
         </Suspense>
       )}

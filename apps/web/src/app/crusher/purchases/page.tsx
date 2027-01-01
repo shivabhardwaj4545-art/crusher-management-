@@ -9,15 +9,19 @@ import {
   History,
   Mountain,
   PackageCheck,
+  Pencil,
   Plus,
   Search,
   ShoppingCart,
+  Trash2,
   Truck,
   Users,
+  X,
 } from "lucide-react";
 import {
   CrusherShell,
   hasCrusherPermission,
+  isCrusherOwner,
 } from "@/components/crusher/CrusherShell";
 import { CustomerAutocompleteInput } from "@/components/crusher/CustomerAutocompleteInput";
 import { MaterialAutocompleteInput } from "@/components/crusher/MaterialAutocompleteInput";
@@ -56,11 +60,13 @@ interface SourcingOverviewResponse {
     status: string;
     isNonStockExpense: boolean;
     purchaseDate: string;
+    vehicleNumber?: string | null;
     totalAcquisitionCost: string;
     materialValue: string;
     supplier: { id: string; code: string; name: string } | null;
     source: { id: string; code: string; name: string } | null;
     warehouse: { id: string; code: string; name: string } | null;
+    trip?: { vehicleNumber?: string | null } | null;
     items: Array<{
       id: string;
       itemDescription: string | null;
@@ -113,11 +119,29 @@ function formatBucketQty(bucket?: ProcurementBucket): string {
     .join(" · ");
 }
 
-function PurchasesContent({ canCreate }: { canCreate: boolean }) {
+function PurchasesContent({
+  canCreate,
+  isOwner,
+}: {
+  canCreate: boolean;
+  isOwner: boolean;
+}) {
   const queryClient = useQueryClient();
   const [view, setView] = useState<"form" | "past">(canCreate ? "form" : "past");
   const [shipmentFilter, setShipmentFilter] = useState("ALL");
   const [search, setSearch] = useState("");
+  const [editingRecord, setEditingRecord] = useState<null | {
+    id: string;
+    purchaseDate: string;
+    sourcingMode: "OWN_SOURCE" | "SELF_PICKUP" | "SUPPLIER_DELIVERY";
+    supplierName: string;
+    vehicleNumber: string;
+    materialName: string;
+    unitCode: string;
+    quantity: string;
+    unitRate: string;
+    remarks: string;
+  }>(null);
 
   const [supplierId, setSupplierId] = useState("");
   const [supplierName, setSupplierName] = useState("");
@@ -133,6 +157,7 @@ function PurchasesContent({ canCreate }: { canCreate: boolean }) {
   const [shipmentMode, setShipmentMode] = useState<
     "SUPPLIER_DELIVERY" | "SELF_PICKUP"
   >("SUPPLIER_DELIVERY");
+  const [vehicleNumber, setVehicleNumber] = useState("");
   const [paymentType, setPaymentType] = useState<"CREDIT" | "FULL" | "PARTIAL">("CREDIT");
   const [paymentMethod, setPaymentMethod] = useState<
     "CASH" | "UPI" | "BANK_TRANSFER" | "CHEQUE"
@@ -162,6 +187,25 @@ function PurchasesContent({ canCreate }: { canCreate: boolean }) {
     queryKey: ["warehouses"],
     queryFn: () => apiFetch<WarehouseOption[]>("/api/v1/inventory/warehouses"),
   });
+
+  const { data: fleet } = useQuery<{
+    vehicles: Array<{ id: string; registrationNo: string; model: string; ownershipType: string }>;
+  }>({
+    queryKey: ["crusher-fleet-vehicles"],
+    queryFn: () => apiFetch("/api/v1/crusher-fleet/overview"),
+  });
+
+  const vehicleSuggestions = useMemo(() => {
+    const set = new Set<string>();
+    for (const v of fleet?.vehicles ?? []) {
+      if (v.registrationNo) set.add(v.registrationNo.toUpperCase());
+    }
+    for (const r of overview?.records ?? []) {
+      const reg = r.vehicleNumber || r.trip?.vehicleNumber;
+      if (reg) set.add(reg.toUpperCase());
+    }
+    return Array.from(set);
+  }, [fleet?.vehicles, overview?.records]);
 
   const purchasableMaterials = useMemo(() => {
     const rawMats = materials.filter(
@@ -292,6 +336,11 @@ function PurchasesContent({ canCreate }: { canCreate: boolean }) {
         throw new Error("Please enter a positive Paid Amount for part payment.");
       }
 
+      const cleanVeh = vehicleNumber.trim().toUpperCase();
+      const matchedVehicle = (fleet?.vehicles ?? []).find(
+        (v) => v.registrationNo.toUpperCase() === cleanVeh
+      );
+
       return apiFetch("/api/v1/sourcing/records", {
         method: "POST",
         body: JSON.stringify({
@@ -301,6 +350,13 @@ function PurchasesContent({ canCreate }: { canCreate: boolean }) {
           supplierName: supplierName.trim() || undefined,
           warehouseId: rawWarehouse.id,
           purchaseDate,
+          ...(cleanVeh ? { vehicleNumber: cleanVeh } : {}),
+          ...(matchedVehicle ? { vehicleId: matchedVehicle.id } : {}),
+          ...(shipmentMode === "SUPPLIER_DELIVERY"
+            ? { vehicleOwnership: "SUPPLIER" }
+            : matchedVehicle?.ownershipType
+              ? { vehicleOwnership: matchedVehicle.ownershipType }
+              : { vehicleOwnership: "COMPANY" }),
           transportIncluded: shipmentMode === "SUPPLIER_DELIVERY",
           receiveImmediately: true,
           paymentType,
@@ -354,6 +410,66 @@ function PurchasesContent({ canCreate }: { canCreate: boolean }) {
     onError: (err) => {
       setSuccessMsg(null);
       setErrorMsg(err instanceof Error ? err.message : "Failed to save purchase");
+    },
+  });
+
+  const updateRecordMut = useMutation({
+    mutationFn: () => {
+      if (!editingRecord) throw new Error("No record selected");
+      return apiFetch(`/api/v1/sourcing/records/${editingRecord.id}`, {
+        method: "PATCH",
+        body: JSON.stringify({
+          purchaseDate: editingRecord.purchaseDate,
+          sourcingMode: editingRecord.sourcingMode,
+          supplierName: editingRecord.supplierName.trim() || undefined,
+          vehicleNumber: editingRecord.vehicleNumber.trim().toUpperCase(),
+          materialName: editingRecord.materialName.trim() || undefined,
+          unitCode: editingRecord.unitCode,
+          quantity: editingRecord.quantity,
+          unitRate: editingRecord.unitRate,
+          remarks: editingRecord.remarks,
+        }),
+      });
+    },
+    onSuccess: () => {
+      setEditingRecord(null);
+      setErrorMsg(null);
+      setSuccessMsg("Purchase / sourcing record updated by Owner.");
+      invalidateCrusherGroups(queryClient, [
+        "sourcing",
+        "parties",
+        "inventory",
+        "master",
+        "dashboard",
+      ]);
+    },
+    onError: (err) => {
+      setErrorMsg(
+        err instanceof Error ? err.message : "Failed to update purchase record"
+      );
+    },
+  });
+
+  const deleteRecordMut = useMutation({
+    mutationFn: (id: string) =>
+      apiFetch(`/api/v1/sourcing/records/${id}`, {
+        method: "DELETE",
+      }),
+    onSuccess: () => {
+      setErrorMsg(null);
+      setSuccessMsg("Purchase record deleted & stock adjusted.");
+      invalidateCrusherGroups(queryClient, [
+        "sourcing",
+        "parties",
+        "inventory",
+        "master",
+        "dashboard",
+      ]);
+    },
+    onError: (err) => {
+      setErrorMsg(
+        err instanceof Error ? err.message : "Failed to delete purchase record"
+      );
     },
   });
 
@@ -737,6 +853,53 @@ function PurchasesContent({ canCreate }: { canCreate: boolean }) {
                   </div>
                 </button>
               </div>
+
+              {/* Vehicle Number input for both Self Dropped and Supplier Dropped */}
+              <div className="pt-2">
+                <label className="block text-xs font-semibold text-slate-700">
+                  {shipmentMode === "SELF_PICKUP"
+                    ? "Self Dropped Vehicle Number (Select own vehicle or enter)"
+                    : "Supplier Dropped Vehicle Number"}
+                </label>
+                <div className="mt-1 flex flex-col gap-2 sm:flex-row sm:items-center">
+                  <input
+                    type="text"
+                    list="crusher-purchase-vehicles"
+                    value={vehicleNumber}
+                    onChange={(e) =>
+                      setVehicleNumber(e.target.value.toUpperCase())
+                    }
+                    placeholder={
+                      shipmentMode === "SELF_PICKUP"
+                        ? "Select or enter own vehicle no. (e.g. AS-22-C-2550)"
+                        : "Enter supplier vehicle no. (e.g. AR-01-A-1234)"
+                    }
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-xs font-semibold uppercase"
+                  />
+                  <datalist id="crusher-purchase-vehicles">
+                    {vehicleSuggestions.map((reg) => (
+                      <option key={reg} value={reg} />
+                    ))}
+                  </datalist>
+                  {shipmentMode === "SELF_PICKUP" &&
+                    (fleet?.vehicles ?? []).length > 0 && (
+                      <select
+                        value=""
+                        onChange={(e) => {
+                          if (e.target.value) setVehicleNumber(e.target.value);
+                        }}
+                        className="rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-xs font-medium text-slate-700 sm:w-56"
+                      >
+                        <option value="">Quick pick fleet vehicle...</option>
+                        {(fleet?.vehicles ?? []).map((v) => (
+                          <option key={v.id} value={v.registrationNo}>
+                            {v.registrationNo} ({v.model})
+                          </option>
+                        ))}
+                      </select>
+                    )}
+                </div>
+              </div>
             </div>
 
             <div className="sm:col-span-2 lg:col-span-3 rounded-xl border border-slate-200 bg-slate-50/70 p-4 space-y-3">
@@ -926,8 +1089,9 @@ function PurchasesContent({ canCreate }: { canCreate: boolean }) {
                       <th className="px-4 py-3 text-right">Quantity</th>
                       <th className="px-4 py-3 text-right">Rate</th>
                       <th className="px-4 py-3 text-right">Total Amount</th>
-                      <th className="px-4 py-3">Shipment</th>
+                      <th className="px-4 py-3">Shipment &amp; Vehicle</th>
                       <th className="px-4 py-3 text-right">Status</th>
+                      {isOwner && <th className="px-4 py-3 text-right">Owner Edit</th>}
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
@@ -941,6 +1105,7 @@ function PurchasesContent({ canCreate }: { canCreate: boolean }) {
                           )
                         : 0;
                       const rateVal = firstItem ? Number(firstItem.unitRate) : 0;
+                      const recVeh = r.vehicleNumber || r.trip?.vehicleNumber || null;
                       return (
                         <tr key={r.id} className="hover:bg-slate-50/60">
                           <td className="px-4 py-3">
@@ -972,6 +1137,11 @@ function PurchasesContent({ canCreate }: { canCreate: boolean }) {
                             <span className="rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-700">
                               {shipmentLabel(r.sourcingMode)}
                             </span>
+                            {recVeh && (
+                              <span className="ml-1.5 rounded bg-sky-50 px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#09435B]">
+                                {recVeh}
+                              </span>
+                            )}
                           </td>
                           <td className="px-4 py-3 text-right">
                             {r.status === "ORDERED" && canCreate ? (
@@ -995,6 +1165,57 @@ function PurchasesContent({ canCreate }: { canCreate: boolean }) {
                               </span>
                             )}
                           </td>
+                          {isOwner && (
+                            <td className="px-4 py-3 text-right whitespace-nowrap">
+                              <div className="inline-flex items-center gap-1">
+                                <button
+                                  type="button"
+                                  title="Edit Purchase Record (Owner)"
+                                  onClick={() =>
+                                    setEditingRecord({
+                                      id: r.id,
+                                      purchaseDate: r.purchaseDate.slice(0, 10),
+                                      sourcingMode:
+                                        (r.sourcingMode as
+                                          | "OWN_SOURCE"
+                                          | "SELF_PICKUP"
+                                          | "SUPPLIER_DELIVERY") ||
+                                        "SUPPLIER_DELIVERY",
+                                      supplierName: r.supplier?.name ?? "",
+                                      vehicleNumber: recVeh || "",
+                                      materialName:
+                                        firstItem?.material?.name ??
+                                        firstItem?.itemDescription ??
+                                        "",
+                                      unitCode: firstItem?.unitCode || "CM",
+                                      quantity: String(qtyVal),
+                                      unitRate: String(rateVal),
+                                      remarks: "",
+                                    })
+                                  }
+                                  className="rounded border border-slate-200 p-1 text-slate-700 hover:bg-slate-100"
+                                >
+                                  <Pencil className="h-3.5 w-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  title="Delete Purchase Record (Owner)"
+                                  onClick={() => {
+                                    if (
+                                      window.confirm(
+                                        `Delete purchase ${r.referenceNo} and reverse its stock?`
+                                      )
+                                    ) {
+                                      deleteRecordMut.mutate(r.id);
+                                    }
+                                  }}
+                                  className="rounded border border-rose-200 bg-rose-50 p-1 text-rose-700 hover:bg-rose-100"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </button>
+                              </div>
+                            </td>
+                          )}
                         </tr>
                       );
                     })}
@@ -1002,6 +1223,162 @@ function PurchasesContent({ canCreate }: { canCreate: boolean }) {
                 </table>
               </div>
             )}
+          </div>
+        </div>
+      )}
+
+      {/* Owner Edit Purchase Modal */}
+      {editingRecord && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4">
+          <div className="w-full max-w-lg rounded-2xl bg-white p-6 shadow-xl space-y-3 text-xs">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-2">
+              <h3 className="text-base font-bold text-slate-900">
+                Edit Purchase / Sourcing Record (Owner)
+              </h3>
+              <button type="button" onClick={() => setEditingRecord(null)}>
+                <X className="h-5 w-5 text-slate-400" />
+              </button>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="mb-1 block font-semibold text-slate-700">
+                  Date
+                </label>
+                <input
+                  type="date"
+                  value={editingRecord.purchaseDate}
+                  onChange={(e) =>
+                    setEditingRecord({
+                      ...editingRecord,
+                      purchaseDate: e.target.value,
+                    })
+                  }
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block font-semibold text-slate-700">
+                  Shipment Mode
+                </label>
+                <select
+                  value={editingRecord.sourcingMode}
+                  onChange={(e) =>
+                    setEditingRecord({
+                      ...editingRecord,
+                      sourcingMode: e.target.value as typeof editingRecord.sourcingMode,
+                    })
+                  }
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2"
+                >
+                  <option value="SUPPLIER_DELIVERY">Supplier Dropped</option>
+                  <option value="SELF_PICKUP">Self Dropped</option>
+                  <option value="OWN_SOURCE">Own Source</option>
+                </select>
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="mb-1 block font-semibold text-slate-700">
+                  Supplier Name
+                </label>
+                <input
+                  type="text"
+                  value={editingRecord.supplierName}
+                  onChange={(e) =>
+                    setEditingRecord({
+                      ...editingRecord,
+                      supplierName: e.target.value,
+                    })
+                  }
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block font-semibold text-slate-700">
+                  Vehicle Number
+                </label>
+                <input
+                  type="text"
+                  value={editingRecord.vehicleNumber}
+                  onChange={(e) =>
+                    setEditingRecord({
+                      ...editingRecord,
+                      vehicleNumber: e.target.value.toUpperCase(),
+                    })
+                  }
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 uppercase"
+                />
+              </div>
+            </div>
+            <div className="grid grid-cols-3 gap-2">
+              <div>
+                <label className="mb-1 block font-semibold text-slate-700">
+                  Material
+                </label>
+                <input
+                  type="text"
+                  value={editingRecord.materialName}
+                  onChange={(e) =>
+                    setEditingRecord({
+                      ...editingRecord,
+                      materialName: e.target.value,
+                    })
+                  }
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block font-semibold text-slate-700">
+                  Quantity ({editingRecord.unitCode})
+                </label>
+                <input
+                  type="number"
+                  step="any"
+                  value={editingRecord.quantity}
+                  onChange={(e) =>
+                    setEditingRecord({
+                      ...editingRecord,
+                      quantity: e.target.value,
+                    })
+                  }
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono font-bold"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block font-semibold text-slate-700">
+                  Rate (₹)
+                </label>
+                <input
+                  type="number"
+                  step="any"
+                  value={editingRecord.unitRate}
+                  onChange={(e) =>
+                    setEditingRecord({
+                      ...editingRecord,
+                      unitRate: e.target.value,
+                    })
+                  }
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono"
+                />
+              </div>
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setEditingRecord(null)}
+                className="rounded-lg border border-slate-300 px-4 py-2 font-medium"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={updateRecordMut.isPending}
+                onClick={() => updateRecordMut.mutate()}
+                className="rounded-lg bg-[#09435B] px-5 py-2 font-bold text-[#F58E26] hover:bg-[#0F7097] hover:text-white"
+              >
+                {updateRecordMut.isPending ? "Saving..." : "Save Changes"}
+              </button>
+            </div>
           </div>
         </div>
       )}
@@ -1015,6 +1392,7 @@ export default function CrusherPurchasesPage() {
       {(user) => (
         <PurchasesContent
           canCreate={hasCrusherPermission(user.permissions, "sourcing", "create")}
+          isOwner={isCrusherOwner(user)}
         />
       )}
     </CrusherShell>

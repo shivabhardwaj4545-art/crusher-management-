@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   Header,
   Param,
@@ -25,7 +26,7 @@ import { Request, Response } from "express";
 import fs from "node:fs";
 import { AuthenticatedUser, AuthGuard } from "../auth/auth.guard";
 import { CsrfGuard } from "../auth/csrf.guard";
-import { RequirePermission } from "../rbac/permissions.decorator";
+import { RequireOwner, RequirePermission } from "../rbac/permissions.decorator";
 import { PermissionsGuard } from "../rbac/permissions.guard";
 import { CrusherConfigService } from "./crusher-config.service";
 
@@ -559,6 +560,21 @@ export class CrusherConfigController {
     );
   }
 
+  @Delete("materials/:id")
+  @UseGuards(CsrfGuard)
+  @RequireOwner()
+  @Header("Cache-Control", "private, no-store")
+  deleteMaterial(
+    @Req() req: Request & { user: AuthenticatedUser },
+    @Param("id") id: string
+  ) {
+    return this.crusherConfig.deleteMaterial(
+      req.user.organizationId,
+      req.user.userId,
+      id
+    );
+  }
+
   @Post("materials/:id/conversions")
   @UseGuards(CsrfGuard)
   @RequirePermission("materials", "manage")
@@ -612,6 +628,21 @@ export class CrusherConfigController {
       req.user.userId,
       id,
       dto
+    );
+  }
+
+  @Delete("sources/:id")
+  @UseGuards(CsrfGuard)
+  @RequireOwner()
+  @Header("Cache-Control", "private, no-store")
+  deleteSource(
+    @Req() req: Request & { user: AuthenticatedUser },
+    @Param("id") id: string
+  ) {
+    return this.crusherConfig.deleteSource(
+      req.user.organizationId,
+      req.user.userId,
+      id
     );
   }
 

@@ -1,9 +1,11 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   Header,
   Param,
+  Patch,
   Post,
   Put,
   Req,
@@ -14,7 +16,7 @@ import { Type } from "class-transformer";
 import { Request } from "express";
 import { AuthenticatedUser, AuthGuard } from "../auth/auth.guard";
 import { CsrfGuard } from "../auth/csrf.guard";
-import { RequirePermission } from "../rbac/permissions.decorator";
+import { RequireOwner, RequirePermission } from "../rbac/permissions.decorator";
 import { PermissionsGuard } from "../rbac/permissions.guard";
 import { CrusherHrComplianceService } from "./crusher-hr-compliance.service";
 
@@ -391,6 +393,16 @@ class RecordRoyaltyTransitDto {
   remarks?: string;
 }
 
+class UpdateCrusherEmployeeDto {
+  @IsOptional() @IsString() fullName?: string;
+  @IsOptional() @IsString() roleTitle?: string;
+  @IsOptional() @IsString() phone?: string;
+  @IsOptional() @IsString() address?: string;
+  @IsOptional() @IsString() employmentType?: string;
+  @IsOptional() @IsString() salaryType?: string;
+  @IsOptional() @IsNumberString() salaryRate?: string;
+}
+
 @Controller("api/v1/crusher/admin")
 @UseGuards(AuthGuard, PermissionsGuard)
 export class CrusherHrComplianceController {
@@ -414,6 +426,29 @@ export class CrusherHrComplianceController {
     @Body() dto: CreateCrusherEmployeeDto
   ) {
     return this.svc.createCrusherEmployee(req.user.organizationId, req.user.userId, dto);
+  }
+
+  @Patch("employees/:id")
+  @UseGuards(CsrfGuard)
+  @RequireOwner()
+  @Header("Cache-Control", "private, no-store")
+  updateEmployee(
+    @Req() req: Request & { user: AuthenticatedUser },
+    @Param("id") id: string,
+    @Body() body: UpdateCrusherEmployeeDto
+  ) {
+    return this.svc.updateCrusherEmployee(req.user.organizationId, id, body);
+  }
+
+  @Delete("employees/:id")
+  @UseGuards(CsrfGuard)
+  @RequireOwner()
+  @Header("Cache-Control", "private, no-store")
+  deleteEmployee(
+    @Req() req: Request & { user: AuthenticatedUser },
+    @Param("id") id: string
+  ) {
+    return this.svc.deleteCrusherEmployee(req.user.organizationId, id);
   }
 
   @Post("attendance")

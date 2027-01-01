@@ -2,10 +2,11 @@
 
 import React, { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { CheckCircle2, History, MapPin, Plus } from "lucide-react";
+import { CheckCircle2, History, MapPin, Pencil, Plus, Trash2, X } from "lucide-react";
 import {
   CrusherShell,
   hasCrusherPermission,
+  isCrusherOwner,
 } from "@/components/crusher/CrusherShell";
 import { MaterialAutocompleteInput } from "@/components/crusher/MaterialAutocompleteInput";
 import { apiFetch } from "@/lib/api";
@@ -59,6 +60,7 @@ interface OwnSourceLog {
     unitCode: string;
     orderedQty: string;
     receivedQty: string;
+    unitRate?: string;
     material: { id: string; name: string } | null;
   }>;
 }
@@ -73,9 +75,11 @@ function ownershipLabel(t: string): string {
 function SourcesContent({
   canManage,
   canSourcing,
+  isOwner,
 }: {
   canManage: boolean;
   canSourcing: boolean;
+  isOwner: boolean;
 }) {
   const queryClient = useQueryClient();
   const [selectedSourceId, setSelectedSourceId] = useState<string>("");
@@ -91,6 +95,19 @@ function SourcesContent({
   const [showPastLogs, setShowPastLogs] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
+  const [editLog, setEditLog] = useState<null | {
+    id: string;
+    purchaseDate: string;
+    materialName: string;
+    unitCode: string;
+    quantity: string;
+    unitRate: string;
+  }>(null);
+  const [editSource, setEditSource] = useState<null | {
+    id: string;
+    name: string;
+    location: string;
+  }>(null);
 
   const { data: sources = [], isLoading } = useQuery<SourceRow[]>({
     queryKey: ["crusher-master", "sources"],
@@ -631,6 +648,7 @@ function SourcesContent({
                     <th className="px-4 py-3">Product Sourced</th>
                     <th className="px-4 py-3 text-right">Quantity</th>
                     <th className="px-4 py-3 text-right">Status</th>
+                    {isOwner && <th className="px-4 py-3 text-right">Owner Edit</th>}
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
@@ -667,6 +685,57 @@ function SourcesContent({
                             {r.status}
                           </span>
                         </td>
+                        {isOwner && (
+                          <td className="px-4 py-3 text-right whitespace-nowrap">
+                            <div className="inline-flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setEditLog({
+                                    id: r.id,
+                                    purchaseDate: r.purchaseDate.slice(0, 10),
+                                    materialName: item?.material?.name || "",
+                                    unitCode: item?.unitCode || "CM",
+                                    quantity: String(qty),
+                                    unitRate: String(Number(item?.unitRate || 0)),
+                                  })
+                                }
+                                className="rounded border border-slate-200 p-1 text-slate-700 hover:bg-slate-100"
+                              >
+                                <Pencil className="h-3.5 w-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  if (
+                                    window.confirm(
+                                      `Delete own-source entry ${r.referenceNo} and reverse its stock?`
+                                    )
+                                  ) {
+                                    try {
+                                      await apiFetch(`/api/v1/sourcing/records/${r.id}`, {
+                                        method: "DELETE",
+                                      });
+                                      invalidateCrusherGroups(queryClient, [
+                                        "master",
+                                        "sourcing",
+                                        "inventory",
+                                        "dashboard",
+                                      ]);
+                                    } catch (e) {
+                                      setErrorMsg(
+                                        e instanceof Error ? e.message : "Delete failed"
+                                      );
+                                    }
+                                  }
+                                }}
+                                className="rounded border border-rose-200 bg-rose-50 p-1 text-rose-700 hover:bg-rose-100"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                          </td>
+                        )}
                       </tr>
                     );
                   })}
@@ -705,25 +774,69 @@ function SourcesContent({
                       </p>
                     </div>
 
-                    {canManage ? (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          toggleActive.mutate({ id: s.id, isActive: !s.isActive })
-                        }
-                        className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
-                          s.isActive
-                            ? "bg-emerald-50 text-emerald-700"
-                            : "bg-rose-50 text-rose-700"
-                        }`}
-                      >
-                        {s.isActive ? "Active" : "Inactive"}
-                      </button>
-                    ) : (
-                      <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-semibold text-slate-700">
-                        {s.isActive ? "Active" : "Inactive"}
-                      </span>
-                    )}
+                    <div className="flex items-center gap-1.5">
+                      {canManage ? (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            toggleActive.mutate({ id: s.id, isActive: !s.isActive })
+                          }
+                          className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
+                            s.isActive
+                              ? "bg-emerald-50 text-emerald-700"
+                              : "bg-rose-50 text-rose-700"
+                          }`}
+                        >
+                          {s.isActive ? "Active" : "Inactive"}
+                        </button>
+                      ) : (
+                        <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-semibold text-slate-700">
+                          {s.isActive ? "Active" : "Inactive"}
+                        </span>
+                      )}
+                      {isOwner && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setEditSource({
+                                id: s.id,
+                                name: s.name,
+                                location: s.location || "",
+                              })
+                            }
+                            title="Edit Source (Owner)"
+                            className="rounded border border-slate-200 p-1 text-slate-700 hover:bg-slate-100"
+                          >
+                            <Pencil className="h-3 w-3" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              if (
+                                window.confirm(`Delete or hide source "${s.name}"?`)
+                              ) {
+                                try {
+                                  await apiFetch(
+                                    `/api/v1/crusher-master/sources/${s.id}`,
+                                    { method: "DELETE" }
+                                  );
+                                  invalidateCrusherGroups(queryClient, ["master"]);
+                                } catch (e) {
+                                  setErrorMsg(
+                                    e instanceof Error ? e.message : "Delete failed"
+                                  );
+                                }
+                              }
+                            }}
+                            title="Delete Source (Owner)"
+                            className="rounded border border-rose-200 bg-rose-50 p-1 text-rose-700 hover:bg-rose-100"
+                          >
+                            <Trash2 className="h-3 w-3" />
+                          </button>
+                        </>
+                      )}
+                    </div>
                   </div>
 
                   <div className="flex items-center justify-between rounded-xl bg-slate-50 px-3.5 py-2.5 text-xs">
@@ -753,6 +866,181 @@ function SourcesContent({
           )}
         </div>
       )}
+
+      {editLog && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4">
+          <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl space-y-3 text-xs">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-2">
+              <h3 className="text-base font-bold text-slate-900">
+                Edit Own-Source Entry (Owner)
+              </h3>
+              <button type="button" onClick={() => setEditLog(null)}>
+                <X className="h-5 w-5 text-slate-400" />
+              </button>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="mb-1 block font-semibold">Date</label>
+                <input
+                  type="date"
+                  value={editLog.purchaseDate}
+                  onChange={(e) =>
+                    setEditLog({ ...editLog, purchaseDate: e.target.value })
+                  }
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block font-semibold">
+                  Quantity ({editLog.unitCode})
+                </label>
+                <input
+                  type="number"
+                  step="any"
+                  value={editLog.quantity}
+                  onChange={(e) =>
+                    setEditLog({ ...editLog, quantity: e.target.value })
+                  }
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono font-bold"
+                />
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="mb-1 block font-semibold">Material</label>
+                <input
+                  type="text"
+                  value={editLog.materialName}
+                  onChange={(e) =>
+                    setEditLog({ ...editLog, materialName: e.target.value })
+                  }
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block font-semibold">Rate (₹)</label>
+                <input
+                  type="number"
+                  step="any"
+                  value={editLog.unitRate}
+                  onChange={(e) =>
+                    setEditLog({ ...editLog, unitRate: e.target.value })
+                  }
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono"
+                />
+              </div>
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setEditLog(null)}
+                className="rounded-lg border border-slate-300 px-4 py-2"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  try {
+                    await apiFetch(`/api/v1/sourcing/records/${editLog.id}`, {
+                      method: "PATCH",
+                      body: JSON.stringify({
+                        purchaseDate: editLog.purchaseDate,
+                        materialName: editLog.materialName,
+                        unitCode: editLog.unitCode,
+                        quantity: editLog.quantity,
+                        unitRate: editLog.unitRate,
+                      }),
+                    });
+                    setEditLog(null);
+                    invalidateCrusherGroups(queryClient, [
+                      "master",
+                      "sourcing",
+                      "inventory",
+                      "dashboard",
+                    ]);
+                  } catch (e) {
+                    setErrorMsg(e instanceof Error ? e.message : "Update failed");
+                  }
+                }}
+                className="rounded-lg bg-[#09435B] px-5 py-2 font-bold text-[#F58E26] hover:bg-[#0F7097] hover:text-white"
+              >
+                Save Changes
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {editSource && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4">
+          <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl space-y-3 text-xs">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-2">
+              <h3 className="text-base font-bold text-slate-900">
+                Edit Source (Owner)
+              </h3>
+              <button type="button" onClick={() => setEditSource(null)}>
+                <X className="h-5 w-5 text-slate-400" />
+              </button>
+            </div>
+            <div>
+              <label className="mb-1 block font-semibold">Source Name</label>
+              <input
+                type="text"
+                value={editSource.name}
+                onChange={(e) =>
+                  setEditSource({ ...editSource, name: e.target.value })
+                }
+                className="w-full rounded-lg border border-slate-300 px-3 py-2"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block font-semibold">Location</label>
+              <input
+                type="text"
+                value={editSource.location}
+                onChange={(e) =>
+                  setEditSource({ ...editSource, location: e.target.value })
+                }
+                className="w-full rounded-lg border border-slate-300 px-3 py-2"
+              />
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setEditSource(null)}
+                className="rounded-lg border border-slate-300 px-4 py-2"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  try {
+                    await apiFetch(
+                      `/api/v1/crusher-master/sources/${editSource.id}`,
+                      {
+                        method: "PATCH",
+                        body: JSON.stringify({
+                          name: editSource.name,
+                          location: editSource.location,
+                        }),
+                      }
+                    );
+                    setEditSource(null);
+                    invalidateCrusherGroups(queryClient, ["master"]);
+                  } catch (e) {
+                    setErrorMsg(e instanceof Error ? e.message : "Update failed");
+                  }
+                }}
+                className="rounded-lg bg-[#09435B] px-5 py-2 font-bold text-[#F58E26] hover:bg-[#0F7097] hover:text-white"
+              >
+                Save Changes
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -764,6 +1052,7 @@ export default function CrusherSourcesPage() {
         <SourcesContent
           canManage={hasCrusherPermission(user.permissions, "sources", "manage")}
           canSourcing={hasCrusherPermission(user.permissions, "sourcing", "create")}
+          isOwner={isCrusherOwner(user)}
         />
       )}
     </CrusherShell>

@@ -117,7 +117,7 @@ const CRUSHER_NAV_GROUPS: CrusherNavGroup[] = [
     title: "Production & Inventory",
     items: [
       {
-        label: "Raw Material Inventory",
+        label: "Stock Inventory",
         href: "/crusher/raw-inventory",
         icon: Layers,
         requiredPerm: { resource: "inventory", action: "read" },
@@ -127,24 +127,6 @@ const CRUSHER_NAV_GROUPS: CrusherNavGroup[] = [
         href: "/crusher/production",
         icon: Factory,
         requiredPerm: { resource: "production", action: "read" },
-      },
-      {
-        label: "Finished Goods Inventory",
-        href: "/crusher/finished-inventory",
-        icon: PackageCheck,
-        requiredPerm: { resource: "inventory", action: "read" },
-      },
-      {
-        label: "Stock Adjustments",
-        href: "/crusher/stock-adjustments",
-        icon: SlidersHorizontal,
-        requiredPerm: { resource: "inventory", action: "read" },
-      },
-      {
-        label: "Material Master & Units",
-        href: "/crusher/materials",
-        icon: Boxes,
-        requiredPerm: { resource: "materials", action: "read" },
       },
     ],
   },
@@ -338,15 +320,10 @@ const SUB_DEPT_ALLOWED_PATHS: Record<string, string[]> = {
     "/crusher",
     "/crusher/production",
     "/crusher/raw-inventory",
-    "/crusher/finished-inventory",
-    "/crusher/stock-adjustments",
-    "/crusher/materials",
   ],
   STOREKEEPER: [
     "/crusher",
     "/crusher/raw-inventory",
-    "/crusher/finished-inventory",
-    "/crusher/stock-adjustments",
     "/crusher/fuel",
   ],
   BILLING_OPERATOR: [
@@ -386,6 +363,12 @@ const SUB_DEPT_ALLOWED_PATHS: Record<string, string[]> = {
     "/crusher/renewals",
   ],
 };
+
+export function isCrusherOwner(
+  user: CrusherMeUser | null | undefined
+): boolean {
+  return Boolean(user?.roles?.includes("OWNER"));
+}
 
 export function isSubDeptScopedUser(user: CrusherMeUser | null | undefined): boolean {
   if (!user?.roles || user.roles.length === 0) return false;

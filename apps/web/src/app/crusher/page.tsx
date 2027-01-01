@@ -8,6 +8,7 @@ import {
   ArrowRight,
   BookOpen,
   Check,
+  Droplets,
   Factory,
   FileCheck2,
   FileSpreadsheet,
@@ -17,6 +18,7 @@ import {
   PlusCircle,
   RefreshCw,
   Settings,
+  Trash2,
   Truck,
   Upload,
   Users,
@@ -141,6 +143,7 @@ function DashboardInner({ user }: { user: CrusherMeUser }) {
     "materials",
     "manage"
   );
+  const isOwner = Boolean(user.roles?.includes("OWNER"));
 
   const applyPreset = (preset: "TODAY" | "WEEK" | "MONTH" | "ALL") => {
     setDatePreset(preset);
@@ -254,6 +257,23 @@ function DashboardInner({ user }: { user: CrusherMeUser }) {
     onError: (err) => {
       setRateError(
         err instanceof Error ? err.message : "Failed to update material rate"
+      );
+    },
+  });
+
+  const deleteMaterialMut = useMutation({
+    mutationFn: (id: string) =>
+      apiFetch(`/api/v1/crusher-master/materials/${id}`, {
+        method: "DELETE",
+      }),
+    onSuccess: () => {
+      setRateError(null);
+      queryClient.invalidateQueries({ queryKey: ["crusher-master"] });
+      queryClient.invalidateQueries({ queryKey: ["crusher-materials-list"] });
+    },
+    onError: (err) => {
+      setRateError(
+        err instanceof Error ? err.message : "Failed to delete material"
       );
     },
   });
@@ -481,11 +501,11 @@ function DashboardInner({ user }: { user: CrusherMeUser }) {
         </Link>
 
         <Link
-          href="/crusher/finished-inventory"
+          href="/crusher/raw-inventory"
           className="group rounded-xl border border-[#136586] bg-[#09435B] p-4 text-white shadow-xs transition hover:-translate-y-0.5 hover:border-[#F58E26]"
         >
           <div className="flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-sky-100/80">
-            <span>Finished Stock</span>
+            <span>Stock Inventory</span>
             <FileSpreadsheet className="h-3.5 w-3.5 text-sky-300 group-hover:text-[#F58E26]" />
           </div>
           <div className="mt-2 text-2xl font-extrabold text-[#F58E26] tabular-nums">
@@ -609,31 +629,54 @@ function DashboardInner({ user }: { user: CrusherMeUser }) {
           </Link>
         </div>
 
-        <div className="grid grid-cols-1 gap-3 lg:grid-cols-3">
+        <div className="grid grid-cols-1 gap-3 lg:grid-cols-4">
           <Link
             href="/crusher/fuel?action=ticket"
             className="group flex flex-wrap items-center justify-between gap-3 rounded-2xl border-2 border-[#F58E26] bg-gradient-to-r from-[#09435B] via-[#0C5775] to-[#0F7097] p-4 text-white shadow-sm transition hover:shadow-md"
           >
-            <div className="flex items-center gap-3.5">
-              <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#F58E26] text-white shadow-xs">
+            <div className="flex items-center gap-3">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#F58E26] text-white shadow-xs">
                 <Fuel className="h-5 w-5" />
               </div>
               <div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-base font-extrabold">
-                    Fuel Tanks &amp; Tickets
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-sm font-extrabold">
+                    Generate Fuel Slip
                   </span>
-                  <span className="rounded-full bg-white/15 px-2.5 py-0.5 font-mono text-[11px] font-bold text-[#FFD09B]">
+                  <span className="rounded-full bg-white/15 px-2 py-0.5 font-mono text-[10px] font-bold text-[#FFD09B]">
                     {o?.availableDieselL ?? "0"} L
                   </span>
                 </div>
-                <p className="mt-0.5 text-xs text-sky-100">
-                  Update Diesel / Petrol tank &amp; generate Vehicle Fuel Tickets
+                <p className="mt-0.5 text-[11px] text-sky-100">
+                  Issue Diesel / Petrol to vehicle or JCB (deducts tank)
                 </p>
               </div>
             </div>
             <span className="inline-flex items-center gap-1 rounded-xl bg-[#F58E26] px-3 py-1.5 text-xs font-extrabold text-white shadow-xs transition group-hover:bg-[#e07d1b]">
-              Open
+              Issue
+              <ArrowRight className="h-3.5 w-3.5 transition group-hover:translate-x-0.5" />
+            </span>
+          </Link>
+
+          <Link
+            href="/crusher/fuel?action=refill"
+            className="group flex flex-wrap items-center justify-between gap-3 rounded-2xl border-2 border-[#0F7097] bg-white p-4 shadow-xs transition hover:border-[#09435B] hover:bg-sky-50/50"
+          >
+            <div className="flex items-center gap-3">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#09435B] text-[#F58E26] shadow-xs">
+                <Droplets className="h-5 w-5" />
+              </div>
+              <div>
+                <span className="text-sm font-extrabold text-slate-900">
+                  Refill Tank
+                </span>
+                <p className="mt-0.5 text-[11px] text-slate-600">
+                  Add Diesel or Petrol litres into storage tank
+                </p>
+              </div>
+            </div>
+            <span className="inline-flex items-center gap-1 rounded-xl bg-[#0F7097] px-3 py-1.5 text-xs font-extrabold text-white transition group-hover:bg-[#09435B]">
+              Refill
               <ArrowRight className="h-3.5 w-3.5 transition group-hover:translate-x-0.5" />
             </span>
           </Link>
@@ -642,33 +685,32 @@ function DashboardInner({ user }: { user: CrusherMeUser }) {
             href="#material-rates"
             className="group flex flex-wrap items-center justify-between gap-3 rounded-2xl border-2 border-[#0F7097] bg-white p-4 shadow-xs transition hover:border-[#F58E26] hover:bg-[#FFF9F2]"
           >
-            <div className="flex items-center gap-3.5">
-              <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#0F7097] text-white shadow-xs">
+            <div className="flex items-center gap-3">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#0F7097] text-white shadow-xs">
                 <IndianRupee className="h-5 w-5" />
               </div>
               <div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-base font-extrabold text-slate-900">
-                    Update Material Rates
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-sm font-extrabold text-slate-900">
+                    Material Rates
                   </span>
                   {unratedMaterialsCount > 0 ? (
-                    <span className="rounded-full bg-[#F58E26] px-2.5 py-0.5 text-[11px] font-bold text-white">
+                    <span className="rounded-full bg-[#F58E26] px-2 py-0.5 text-[10px] font-bold text-white">
                       {unratedMaterialsCount} Needs Rate
                     </span>
                   ) : (
-                    <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 text-[11px] font-bold text-emerald-800">
-                      All Rated ({materialsQ.data?.length ?? 0})
+                    <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800">
+                      {materialsQ.data?.length ?? 0} Rated
                     </span>
                   )}
                 </div>
-                <p className="mt-0.5 text-xs text-slate-600">
-                  Set buying &amp; selling rates for all bought &amp; produced
-                  materials
+                <p className="mt-0.5 text-[11px] text-slate-600">
+                  Set CM &amp; TRIP buy/sell rates
                 </p>
               </div>
             </div>
             <span className="inline-flex items-center gap-1 rounded-xl bg-[#09435B] px-3 py-1.5 text-xs font-extrabold text-[#F58E26] transition group-hover:bg-[#0F7097] group-hover:text-white">
-              Set Rates
+              Rates
               <ArrowRight className="h-3.5 w-3.5 transition group-hover:translate-x-0.5" />
             </span>
           </a>
@@ -677,27 +719,26 @@ function DashboardInner({ user }: { user: CrusherMeUser }) {
             href="/crusher/vehicle-documents"
             className="group flex flex-wrap items-center justify-between gap-3 rounded-2xl border-2 border-[#09435B]/25 bg-white p-4 shadow-xs transition hover:border-[#0F7097] hover:bg-sky-50/40"
           >
-            <div className="flex items-center gap-3.5">
-              <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#09435B] text-[#F58E26] shadow-xs">
+            <div className="flex items-center gap-3">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#09435B] text-[#F58E26] shadow-xs">
                 <FileCheck2 className="h-5 w-5" />
               </div>
               <div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-base font-extrabold text-slate-900">
-                    Vehicle-wise Docs
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-sm font-extrabold text-slate-900">
+                    Vehicle Docs
                   </span>
-                  <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-bold text-slate-700">
-                    PDF / Photos
+                  <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-slate-700">
+                    PDF
                   </span>
                 </div>
-                <p className="mt-0.5 text-xs text-slate-600">
-                  See all vehicle-wise RC, Insurance, PUC, Fitness &amp; uploaded
-                  scans
+                <p className="mt-0.5 text-[11px] text-slate-600">
+                  RC, Insurance, PUC &amp; Fitness scans
                 </p>
               </div>
             </div>
             <span className="inline-flex items-center gap-1 rounded-xl bg-[#0F7097] px-3 py-1.5 text-xs font-extrabold text-white transition group-hover:bg-[#094B66]">
-              View All
+              View
               <ArrowRight className="h-3.5 w-3.5 transition group-hover:translate-x-0.5" />
             </span>
           </Link>
@@ -999,12 +1040,6 @@ function DashboardInner({ user }: { user: CrusherMeUser }) {
               placeholder="Search material..."
               className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs"
             />
-            <Link
-              href="/crusher/materials"
-              className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-[#0F7097] hover:bg-slate-50"
-            >
-              Full Material Master →
-            </Link>
           </div>
         </div>
 
@@ -1156,35 +1191,56 @@ function DashboardInner({ user }: { user: CrusherMeUser }) {
                       </td>
                       <td className="px-3 py-2 text-right">
                         {canManageRates ? (
-                          <button
-                            type="button"
-                            disabled={saveMaterialRateMut.isPending}
-                            onClick={() =>
-                              saveMaterialRateMut.mutate({
-                                id: m.id,
-                                defaultPurchaseRate: cmBuyVal,
-                                defaultSellingRate: cmSellVal,
-                                tripPurchaseRate: tripBuyVal,
-                                tripSellingRate: tripSellVal,
-                              })
-                            }
-                            className={`inline-flex items-center gap-1 rounded-lg px-3 py-1 text-[11px] font-bold transition ${
-                              justSaved
-                                ? "bg-emerald-600 text-white"
-                                : isDirty
-                                  ? "bg-[#F58E26] text-white hover:bg-[#e07d1b]"
-                                  : "bg-[#09435B] text-white hover:bg-[#0F7097]"
-                            }`}
-                          >
-                            {justSaved ? (
-                              <>
-                                <Check className="h-3 w-3" />
-                                Saved
-                              </>
-                            ) : (
-                              "Save Rate"
+                          <div className="inline-flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              disabled={saveMaterialRateMut.isPending}
+                              onClick={() =>
+                                saveMaterialRateMut.mutate({
+                                  id: m.id,
+                                  defaultPurchaseRate: cmBuyVal,
+                                  defaultSellingRate: cmSellVal,
+                                  tripPurchaseRate: tripBuyVal,
+                                  tripSellingRate: tripSellVal,
+                                })
+                              }
+                              className={`inline-flex items-center gap-1 rounded-lg px-3 py-1 text-[11px] font-bold transition ${
+                                justSaved
+                                  ? "bg-emerald-600 text-white"
+                                  : isDirty
+                                    ? "bg-[#F58E26] text-white hover:bg-[#e07d1b]"
+                                    : "bg-[#09435B] text-white hover:bg-[#0F7097]"
+                              }`}
+                            >
+                              {justSaved ? (
+                                <>
+                                  <Check className="h-3 w-3" />
+                                  Saved
+                                </>
+                              ) : (
+                                "Save Rate"
+                              )}
+                            </button>
+                            {isOwner && (
+                              <button
+                                type="button"
+                                title="Delete Material (Owner)"
+                                disabled={deleteMaterialMut.isPending}
+                                onClick={() => {
+                                  if (
+                                    window.confirm(
+                                      `Delete or hide material "${m.name}"?`
+                                    )
+                                  ) {
+                                    deleteMaterialMut.mutate(m.id);
+                                  }
+                                }}
+                                className="rounded-lg border border-rose-200 bg-rose-50 p-1.5 text-rose-700 hover:bg-rose-100"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
                             )}
-                          </button>
+                          </div>
                         ) : (
                           <span className="text-[11px] text-slate-400">
                             View only
@@ -1299,25 +1355,11 @@ const SUB_DEPT_CARDS: QuickPortalCard[] = [
     action: "read",
   },
   {
-    title: "Raw Material Inventory",
-    subtitle: "View live raw material & boulder yard stock",
+    title: "Stock Inventory",
+    subtitle: "View live stock across raw yard & crushed aggregates",
     href: "/crusher/raw-inventory",
     resource: "inventory",
     action: "read",
-  },
-  {
-    title: "Finished Goods Inventory",
-    subtitle: "Check 6mm, 10mm, 20mm & dust ready stock",
-    href: "/crusher/finished-inventory",
-    resource: "inventory",
-    action: "read",
-  },
-  {
-    title: "Stock Adjustments",
-    subtitle: "Update physical yard stock corrections",
-    href: "/crusher/stock-adjustments",
-    resource: "inventory",
-    action: "manage",
   },
   {
     title: "Loading & Dispatch (Sales Slip)",

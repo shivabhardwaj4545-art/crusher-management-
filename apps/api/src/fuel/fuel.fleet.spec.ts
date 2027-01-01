@@ -425,4 +425,96 @@ describe("Crusher Phase 3: Fuel, Vehicles, Trips, Machinery & Maintenance", () =
       })
     );
   });
+
+  it("FuelService.issueFuel deducts 20L from 3400L tank for typed MACHINERY name (JCB) and deleteFuelIssue restores balance", async () => {
+    const tankUpdate = vi.fn().mockResolvedValue({});
+    const machineryCreate = vi.fn().mockResolvedValue({ id: "mach-jcb" });
+    const issueCreate = vi.fn().mockResolvedValue({
+      id: "iss-jcb-1",
+      issueNumber: "ISS-20270101-001",
+      tankId: "tank-1",
+      quantityLitres: new Prisma.Decimal("20"),
+    });
+    const outbox = {
+      enqueueInTx: vi.fn().mockResolvedValue("evt-1"),
+      publishAfterCommit: vi.fn(),
+    } as unknown as OutboxService;
+
+    const prisma = {
+      runInTenantTransaction: vi.fn(async (_orgId, fn) =>
+        fn({
+          $queryRaw: vi.fn().mockResolvedValue([
+            {
+              id: "tank-1",
+              code: "DSL-MAIN",
+              current_balance: new Prisma.Decimal("3400"),
+              min_stock_threshold: new Prisma.Decimal("200"),
+            },
+          ]),
+          machinery: {
+            findFirst: vi.fn().mockResolvedValue(null),
+            create: machineryCreate,
+          },
+          fuelTank: { update: tankUpdate },
+          fuelIssue: { create: issueCreate, delete: vi.fn() },
+          auditLog: { create: vi.fn().mockResolvedValue({}) },
+        })
+      ),
+    } as never;
+
+    const svc = new FuelService(prisma, outbox);
+    const issued = await svc.issueFuel("org-1", "u-1", {
+      tankId: "tank-1",
+      targetType: "MACHINERY",
+      targetName: "JCB",
+      quantityLitres: "20",
+    });
+
+    expect(issued.id).toBe("iss-jcb-1");
+    expect(machineryCreate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ name: "JCB", category: "EXCAVATOR" }),
+      })
+    );
+    expect(tankUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          currentBalance: new Prisma.Decimal("3380"),
+        }),
+      })
+    );
+
+    const restoreTankUpdate = vi.fn().mockResolvedValue({});
+    const restorePrisma = {
+      runInTenantTransaction: vi.fn(async (_orgId, fn) =>
+        fn({
+          fuelIssue: {
+            findFirst: vi.fn().mockResolvedValue({
+              id: "iss-jcb-1",
+              issueNumber: "ISS-20270101-001",
+              tankId: "tank-1",
+              quantityLitres: new Prisma.Decimal("20"),
+            }),
+            delete: vi.fn().mockResolvedValue({}),
+          },
+          $queryRaw: vi.fn().mockResolvedValue([
+            { id: "tank-1", current_balance: new Prisma.Decimal("3380") },
+          ]),
+          fuelTank: { update: restoreTankUpdate },
+          auditLog: { create: vi.fn().mockResolvedValue({}) },
+        })
+      ),
+    } as never;
+
+    const restoreSvc = new FuelService(restorePrisma, outbox);
+    const deleted = await restoreSvc.deleteFuelIssue("org-1", "u-owner", "iss-jcb-1");
+    expect(deleted.deleted).toBe(true);
+    expect(restoreTankUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          currentBalance: new Prisma.Decimal("3400"),
+        }),
+      })
+    );
+  });
 });

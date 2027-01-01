@@ -12,6 +12,10 @@ import { AuthGuard } from "./auth.guard";
 import { AuthService } from "./auth.service";
 import { CsrfGuard } from "./csrf.guard";
 import { generateTotpCode, generateTotpSecret, verifyTotpCode } from "./totp";
+import {
+  PERMISSION_KEY,
+  REQUIRE_OWNER_KEY,
+} from "../rbac/permissions.decorator";
 import { PermissionsGuard } from "../rbac/permissions.guard";
 import { RedisService } from "../redis/redis.service";
 
@@ -332,5 +336,54 @@ describe("Phase 1 Security Controls", () => {
     expect(redis.set).toHaveBeenCalledWith("sess:revoked:jti-old", "1", 900);
     expect(sessionCreate).toHaveBeenCalled();
     expect(auditCreate).toHaveBeenCalled();
+  });
+
+  it("PermissionsGuard enforces @RequireOwner() strictly for OWNER role only", async () => {
+    const reflector = {
+      getAllAndOverride: vi.fn((key: string) => {
+        if (key === REQUIRE_OWNER_KEY) return true;
+        if (key === PERMISSION_KEY) return { resource: "crusher_sales", action: "update" };
+        return undefined;
+      }),
+    } as unknown as Reflector;
+    const redis = {
+      get: vi.fn().mockResolvedValue(JSON.stringify(["*:*"])),
+    } as unknown as RedisService;
+
+    const nonOwnerPrisma = {
+      runInTenantTransaction: vi.fn(async (_orgId, fn) =>
+        fn({
+          userRoleAssignment: {
+            findMany: vi.fn().mockResolvedValue([{ role: { code: "CRUSHER_MANAGER" } }]),
+          },
+        })
+      ),
+    };
+    const nonOwnerGuard = new PermissionsGuard(reflector, nonOwnerPrisma as never, redis);
+    await expect(
+      nonOwnerGuard.canActivate(
+        mockHttpContext({
+          user: { userId: "u-mgr", organizationId: "org-1", email: "crusher.emp1", jti: "j1", sessionId: "s1" },
+        })
+      )
+    ).rejects.toThrow("Only the main OWNER account can edit or delete records");
+
+    const ownerPrisma = {
+      runInTenantTransaction: vi.fn(async (_orgId, fn) =>
+        fn({
+          userRoleAssignment: {
+            findMany: vi.fn().mockResolvedValue([{ role: { code: "OWNER" } }]),
+          },
+        })
+      ),
+    };
+    const ownerGuard = new PermissionsGuard(reflector, ownerPrisma as never, redis);
+    await expect(
+      ownerGuard.canActivate(
+        mockHttpContext({
+          user: { userId: "u-own", organizationId: "org-1", email: "owner@jbgroups", jti: "j2", sessionId: "s2" },
+        })
+      )
+    ).resolves.toBe(true);
   });
 });

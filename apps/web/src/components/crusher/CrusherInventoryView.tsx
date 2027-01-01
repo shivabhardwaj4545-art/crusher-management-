@@ -88,7 +88,7 @@ function InventoryInner({
   subtitle,
   canCreate,
 }: {
-  classification: "RAW_MATERIAL" | "FINISHED_GOOD";
+  classification: "ALL" | "RAW_MATERIAL" | "FINISHED_GOOD";
   title: string;
   subtitle: string;
   canCreate: boolean;
@@ -109,12 +109,15 @@ function InventoryInner({
 
   const invQ = useQuery({
     queryKey: ["crusher-inv", classification, whFilter],
-    queryFn: () =>
-      apiFetch<InventoryOverviewData>(
-        `/api/v1/crusher/production/inventory?classification=${classification}${
-          whFilter ? `&warehouseId=${whFilter}` : ""
-        }`
-      ),
+    queryFn: () => {
+      const params = new URLSearchParams();
+      if (classification !== "ALL") params.set("classification", classification);
+      if (whFilter) params.set("warehouseId", whFilter);
+      const qs = params.toString();
+      return apiFetch<InventoryOverviewData>(
+        `/api/v1/crusher/production/inventory${qs ? `?${qs}` : ""}`
+      );
+    },
   });
 
   const whQ = useQuery({
@@ -182,7 +185,10 @@ function InventoryInner({
   }, [invQ.data?.items, search]);
 
   const classMaterials = useMemo(
-    () => (matQ.data ?? []).filter((m) => m.classification === classification),
+    () =>
+      classification === "ALL"
+        ? matQ.data ?? []
+        : (matQ.data ?? []).filter((m) => m.classification === classification),
     [matQ.data, classification]
   );
 
@@ -196,14 +202,7 @@ function InventoryInner({
           <p className="text-sm text-slate-500">{subtitle}</p>
         </div>
         <div className="flex flex-wrap gap-2">
-          <Link
-            href="/crusher/stock-adjustments"
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
-          >
-            <SlidersHorizontal className="h-4 w-4" />
-            Stock Adjustments
-          </Link>
-          {classification === "FINISHED_GOOD" && canCreate && (
+          {(classification === "FINISHED_GOOD" || classification === "ALL") && canCreate && (
             <button
               onClick={() => setShowReserveModal(true)}
               className="inline-flex items-center gap-1.5 rounded-lg bg-amber-600 px-3.5 py-2 text-sm font-medium text-white hover:bg-amber-700"
@@ -593,7 +592,7 @@ function InventoryInner({
 }
 
 export function CrusherInventoryView(props: {
-  classification: "RAW_MATERIAL" | "FINISHED_GOOD";
+  classification: "ALL" | "RAW_MATERIAL" | "FINISHED_GOOD";
   title: string;
   subtitle: string;
 }) {

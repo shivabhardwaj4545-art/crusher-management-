@@ -5,6 +5,7 @@ import {
   Get,
   Header,
   Param,
+  Patch,
   Post,
   Query,
   Req,
@@ -27,7 +28,7 @@ import {
 import { Request, Response } from "express";
 import { AuthenticatedUser, AuthGuard } from "../auth/auth.guard";
 import { CsrfGuard } from "../auth/csrf.guard";
-import { RequirePermission } from "../rbac/permissions.decorator";
+import { RequireOwner, RequirePermission } from "../rbac/permissions.decorator";
 import { PermissionsGuard } from "../rbac/permissions.guard";
 import { CrusherFinanceService } from "./crusher-finance.service";
 
@@ -159,6 +160,53 @@ class DecideExpenseDto {
   decision!: "APPROVED" | "REJECTED";
 }
 
+class UpdateCrusherExpenseDto {
+  @IsOptional() @IsString() categoryCode?: string;
+  @IsOptional() @IsString() categoryName?: string;
+  @IsOptional() @IsString() description?: string;
+  @IsOptional() @IsNumberString() amount?: string;
+  @IsOptional() @IsNumberString() taxAmount?: string;
+  @IsOptional() @IsString() paymentMethod?: string;
+  @IsOptional() @IsString() expenseDate?: string;
+  @IsOptional() @IsString() costBucket?: string;
+  @IsOptional() @IsObject() metadata?: Record<string, unknown>;
+}
+
+class RecordExpenseSettlementDto {
+  @IsString()
+  personName!: string;
+
+  @IsOptional()
+  @IsUUID()
+  employeeId?: string;
+
+  @IsIn(["GIVEN_BY_OWNER", "RETURNED_TO_OWNER"])
+  direction!: "GIVEN_BY_OWNER" | "RETURNED_TO_OWNER";
+
+  @IsNumberString()
+  amount!: string;
+
+  @IsString()
+  settlementDate!: string;
+
+  @IsOptional()
+  @IsString()
+  paymentMethod?: string;
+
+  @IsOptional()
+  @IsString()
+  remarks?: string;
+}
+
+class UpdateCustomerPaymentDto {
+  @IsOptional() @IsString() paymentDate?: string;
+  @IsOptional() @IsNumberString() amountReceived?: string;
+  @IsOptional() @IsIn(["CASH", "UPI", "BANK_TRANSFER", "CHEQUE"]) paymentMethod?: "CASH" | "UPI" | "BANK_TRANSFER" | "CHEQUE";
+  @IsOptional() @IsString() transactionRef?: string;
+  @IsOptional() @IsString() receivingEmployee?: string;
+  @IsOptional() @IsString() remarks?: string;
+}
+
 class SendBalanceReminderDto {
   @IsOptional()
   @IsString()
@@ -277,6 +325,38 @@ export class CrusherFinanceController {
     );
   }
 
+  @Patch("payments/:id")
+  @UseGuards(CsrfGuard)
+  @RequireOwner()
+  @Header("Cache-Control", "private, no-store")
+  updatePayment(
+    @Req() req: Request & { user: AuthenticatedUser },
+    @Param("id") id: string,
+    @Body() dto: UpdateCustomerPaymentDto
+  ) {
+    return this.svc.updateCustomerPayment(
+      req.user.organizationId,
+      req.user.userId,
+      id,
+      dto
+    );
+  }
+
+  @Delete("payments/:id")
+  @UseGuards(CsrfGuard)
+  @RequireOwner()
+  @Header("Cache-Control", "private, no-store")
+  deletePayment(
+    @Req() req: Request & { user: AuthenticatedUser },
+    @Param("id") id: string
+  ) {
+    return this.svc.deleteCustomerPayment(
+      req.user.organizationId,
+      req.user.userId,
+      id
+    );
+  }
+
   @Get("customer-ledger")
   @RequirePermission("finance", "read")
   @Header("Cache-Control", "private, no-store")
@@ -384,6 +464,68 @@ export class CrusherFinanceController {
       req.user.userId,
       id,
       dto.decision
+    );
+  }
+
+  @Patch("expenses/:id")
+  @UseGuards(CsrfGuard)
+  @RequireOwner()
+  @Header("Cache-Control", "private, no-store")
+  updateExpense(
+    @Req() req: Request & { user: AuthenticatedUser },
+    @Param("id") id: string,
+    @Body() dto: UpdateCrusherExpenseDto
+  ) {
+    return this.svc.updateCrusherExpense(
+      req.user.organizationId,
+      req.user.userId,
+      id,
+      dto
+    );
+  }
+
+  @Delete("expenses/:id")
+  @UseGuards(CsrfGuard)
+  @RequireOwner()
+  @Header("Cache-Control", "private, no-store")
+  deleteExpense(
+    @Req() req: Request & { user: AuthenticatedUser },
+    @Param("id") id: string
+  ) {
+    return this.svc.deleteCrusherExpense(
+      req.user.organizationId,
+      req.user.userId,
+      id
+    );
+  }
+
+  @Post("expense-settlements")
+  @UseGuards(CsrfGuard)
+  @RequirePermission("expenses", "create")
+  @Header("Cache-Control", "private, no-store")
+  recordExpenseSettlement(
+    @Req() req: Request & { user: AuthenticatedUser },
+    @Body() dto: RecordExpenseSettlementDto
+  ) {
+    return this.svc.recordExpenseSettlement(
+      req.user.organizationId,
+      req.user.userId,
+      dto
+    );
+  }
+
+  @Delete("expense-settlements/:id")
+  @UseGuards(CsrfGuard)
+  @RequireOwner()
+  @Header("Cache-Control", "private, no-store")
+  deleteExpenseSettlement(
+    @Req() req: Request & { user: AuthenticatedUser },
+    @Param("id") id: string
+  ) {
+    return this.svc.deleteExpenseSettlement(
+      req.user.organizationId,
+      req.user.userId,
+      id
     );
   }
 

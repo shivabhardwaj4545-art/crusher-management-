@@ -1,9 +1,11 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   Header,
   Param,
+  Patch,
   Post,
   Req,
   UseGuards,
@@ -23,7 +25,7 @@ import {
 import { Request } from "express";
 import { AuthenticatedUser, AuthGuard } from "../auth/auth.guard";
 import { CsrfGuard } from "../auth/csrf.guard";
-import { RequirePermission } from "../rbac/permissions.decorator";
+import { RequireOwner, RequirePermission } from "../rbac/permissions.decorator";
 import { PermissionsGuard } from "../rbac/permissions.guard";
 import { SourcingService } from "./sourcing.service";
 
@@ -422,6 +424,82 @@ class CreatePurchaseReturnDto {
   reason!: string;
 }
 
+class UpdateSourcingRecordDto {
+  @IsOptional()
+  @IsString()
+  purchaseDate?: string;
+
+  @IsOptional()
+  @IsIn(["OWN_SOURCE", "SELF_PICKUP", "SUPPLIER_DELIVERY"])
+  sourcingMode?: "OWN_SOURCE" | "SELF_PICKUP" | "SUPPLIER_DELIVERY";
+
+  @IsOptional()
+  @IsUUID()
+  supplierId?: string;
+
+  @IsOptional()
+  @IsString()
+  supplierName?: string;
+
+  @IsOptional()
+  @IsUUID()
+  sourceId?: string;
+
+  @IsOptional()
+  @IsString()
+  vehicleNumber?: string;
+
+  @IsOptional()
+  @IsString()
+  sourceLocation?: string;
+
+  @IsOptional()
+  @IsString()
+  remarks?: string;
+
+  @IsOptional()
+  @IsUUID()
+  materialId?: string;
+
+  @IsOptional()
+  @IsString()
+  materialName?: string;
+
+  @IsOptional()
+  @IsString()
+  unitCode?: string;
+
+  @IsOptional()
+  @IsNumberString()
+  quantity?: string;
+
+  @IsOptional()
+  @IsNumberString()
+  unitRate?: string;
+}
+
+class UpdateSupplierPaymentDto {
+  @IsOptional()
+  @IsString()
+  paymentDate?: string;
+
+  @IsOptional()
+  @IsNumberString()
+  amount?: string;
+
+  @IsOptional()
+  @IsIn(["CASH", "UPI", "BANK_TRANSFER", "CHEQUE"])
+  method?: string;
+
+  @IsOptional()
+  @IsString()
+  referenceNo?: string;
+
+  @IsOptional()
+  @IsString()
+  remarks?: string;
+}
+
 @Controller("api/v1/sourcing")
 @UseGuards(AuthGuard, PermissionsGuard)
 export class SourcingController {
@@ -521,6 +599,70 @@ export class SourcingController {
     return this.sourcingService.getSupplierLedger(
       req.user.organizationId,
       supplierId
+    );
+  }
+
+  @Patch("records/:id")
+  @UseGuards(CsrfGuard)
+  @RequireOwner()
+  @Header("Cache-Control", "private, no-store")
+  updateRecord(
+    @Req() req: Request & { user: AuthenticatedUser },
+    @Param("id") id: string,
+    @Body() dto: UpdateSourcingRecordDto
+  ) {
+    return this.sourcingService.updateSourcingRecord(
+      req.user.organizationId,
+      req.user.userId,
+      id,
+      dto
+    );
+  }
+
+  @Delete("records/:id")
+  @UseGuards(CsrfGuard)
+  @RequireOwner()
+  @Header("Cache-Control", "private, no-store")
+  deleteRecord(
+    @Req() req: Request & { user: AuthenticatedUser },
+    @Param("id") id: string
+  ) {
+    return this.sourcingService.deleteSourcingRecord(
+      req.user.organizationId,
+      req.user.userId,
+      id
+    );
+  }
+
+  @Patch("payments/:id")
+  @UseGuards(CsrfGuard)
+  @RequireOwner()
+  @Header("Cache-Control", "private, no-store")
+  updateSupplierPayment(
+    @Req() req: Request & { user: AuthenticatedUser },
+    @Param("id") id: string,
+    @Body() dto: UpdateSupplierPaymentDto
+  ) {
+    return this.sourcingService.updateSupplierPayment(
+      req.user.organizationId,
+      req.user.userId,
+      id,
+      dto
+    );
+  }
+
+  @Delete("payments/:id")
+  @UseGuards(CsrfGuard)
+  @RequireOwner()
+  @Header("Cache-Control", "private, no-store")
+  deleteSupplierPayment(
+    @Req() req: Request & { user: AuthenticatedUser },
+    @Param("id") id: string
+  ) {
+    return this.sourcingService.deleteSupplierPayment(
+      req.user.organizationId,
+      req.user.userId,
+      id
     );
   }
 }

@@ -8,11 +8,13 @@ import {
   Droplets,
   Fuel,
   Gauge,
+  Pencil,
   Plus,
   Printer,
   RefreshCw,
   Search,
   Ticket,
+  Trash2,
   Truck,
   Wrench,
   X,
@@ -21,6 +23,7 @@ import { CrusherFuelTicketModal } from "@/components/crusher/CrusherFuelTicketMo
 import {
   CrusherShell,
   hasCrusherPermission,
+  isCrusherOwner,
 } from "@/components/crusher/CrusherShell";
 import { apiFetch } from "@/lib/api";
 import { invalidateCrusherGroups } from "@/lib/crusher-invalidate";
@@ -149,14 +152,46 @@ function getLocalDateTimeValue(date = new Date()): string {
 
 function FuelContent({
   canCreate,
+  isOwner,
   issuerName,
 }: {
   canCreate: boolean;
+  isOwner: boolean;
   issuerName: string;
 }) {
   const queryClient = useQueryClient();
   const [modal, setModal] = useState<
     null | "ticket" | "purchase" | "tank" | "reconcile"
+  >(null);
+  const [editTarget, setEditTarget] = useState<
+    | null
+    | {
+        kind: "tank";
+        id: string;
+        name: string;
+        fuelType: string;
+        capacityLitres: string;
+        currentBalance: string;
+      }
+    | {
+        kind: "issue";
+        id: string;
+        quantityLitres: string;
+        operatorOrDriver: string;
+        odometerReading: string;
+        hourMeterReading: string;
+        issuedAt: string;
+        remarks: string;
+      }
+    | {
+        kind: "purchase";
+        id: string;
+        supplierName: string;
+        quantityLitres: string;
+        ratePerLitre: string;
+        purchaseDate: string;
+        remarks: string;
+      }
   >(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
@@ -206,6 +241,7 @@ function FuelContent({
   );
   const [iVehicleId, setIVehicleId] = useState("");
   const [iMachineryId, setIMachineryId] = useState("");
+  const [iCustomTargetName, setICustomTargetName] = useState("");
   const [iQty, setIQty] = useState("");
   const [iMeter, setIMeter] = useState("");
   const [iLastOdoOverride, setILastOdoOverride] = useState<string | null>(null);
@@ -247,21 +283,39 @@ function FuelContent({
   }, []);
 
   const selectedIssueTank = useMemo(() => {
-    const id = iTankId || fuel?.tanks[0]?.id;
-    return fuel?.tanks.find((t) => t.id === id) ?? null;
+    const tanks = fuel?.tanks ?? [];
+    if (iTankId) {
+      const exact = tanks.find((t) => t.id === iTankId);
+      if (exact) return exact;
+    }
+    return (
+      [...tanks].sort(
+        (a, b) => Number(b.currentBalance) - Number(a.currentBalance)
+      )[0] ?? null
+    );
   }, [iTankId, fuel?.tanks]);
 
   const selectedPurchaseTank = useMemo(() => {
-    const id = pTankId || fuel?.tanks[0]?.id;
-    return fuel?.tanks.find((t) => t.id === id) ?? null;
+    const tanks = fuel?.tanks ?? [];
+    if (pTankId) {
+      const exact = tanks.find((t) => t.id === pTankId);
+      if (exact) return exact;
+    }
+    return (
+      [...tanks].sort(
+        (a, b) => Number(b.currentBalance) - Number(a.currentBalance)
+      )[0] ?? null
+    );
   }, [pTankId, fuel?.tanks]);
 
   const selectedVehicle = useMemo(() => {
+    if (iVehicleId === "__CUSTOM__") return null;
     const id = iVehicleId || fleet?.vehicles[0]?.id;
     return fleet?.vehicles.find((v) => v.id === id) ?? null;
   }, [iVehicleId, fleet?.vehicles]);
 
   const selectedMachinery = useMemo(() => {
+    if (iMachineryId === "__CUSTOM__") return null;
     const id = iMachineryId || fleet?.machinery[0]?.id;
     return fleet?.machinery.find((m) => m.id === id) ?? null;
   }, [iMachineryId, fleet?.machinery]);
@@ -476,6 +530,7 @@ function FuelContent({
       setTankFilledAt(getLocalDateTimeValue());
       setModal(null);
       invalidateCrusherGroups(queryClient, ["fuel", "dashboard"]);
+      void queryClient.refetchQueries({ queryKey: ["fuel", "dashboard"] });
     },
     onError: (e) => {
       setSuccessMsg(null);
@@ -520,6 +575,7 @@ function FuelContent({
       setPPurchasedAt(getLocalDateTimeValue());
       setModal(null);
       invalidateCrusherGroups(queryClient, ["fuel", "dashboard"]);
+      void queryClient.refetchQueries({ queryKey: ["fuel", "dashboard"] });
     },
     onError: (e) => {
       setSuccessMsg(null);
@@ -531,11 +587,14 @@ function FuelContent({
     mutationFn: async () => {
       const tankIdToUse = selectedIssueTank?.id;
       if (!tankIdToUse) throw new Error("Please add or select a fuel tank first.");
-      if (iTargetType === "VEHICLE" && !selectedVehicle?.id) {
-        throw new Error("Please add or select a vehicle first.");
+      const customName = iCustomTargetName.trim();
+      if (iTargetType === "VEHICLE" && !selectedVehicle?.id && !customName) {
+        throw new Error("Please select or enter a vehicle number.");
       }
-      if (iTargetType === "MACHINERY" && !selectedMachinery?.id) {
-        throw new Error("Please add or select machinery first.");
+      if (iTargetType === "MACHINERY" && !selectedMachinery?.id && !customName) {
+        throw new Error(
+          "Please select a machine or type its name (e.g. JCB, Loader)."
+        );
       }
       if (odoBelowLast) {
         throw new Error(
@@ -570,6 +629,12 @@ function FuelContent({
           vehicleId: iTargetType === "VEHICLE" ? selectedVehicle?.id : undefined,
           machineryId:
             iTargetType === "MACHINERY" ? selectedMachinery?.id : undefined,
+          ...(!selectedVehicle?.id && iTargetType === "VEHICLE"
+            ? { targetName: customName }
+            : {}),
+          ...(!selectedMachinery?.id && iTargetType === "MACHINERY"
+            ? { targetName: customName }
+            : {}),
           quantityLitres: iQty,
           odometerReading:
             iTargetType === "VEHICLE" && iMeter.trim() !== ""
@@ -598,23 +663,31 @@ function FuelContent({
         },
         vehicle:
           created.vehicle ??
-          (iTargetType === "VEHICLE" && selectedVehicle
-            ? {
-                id: selectedVehicle.id,
-                registrationNo: selectedVehicle.registrationNo,
-                model: selectedVehicle.model,
-                vehicleCategory: selectedVehicle.vehicleCategory,
-              }
+          (iTargetType === "VEHICLE"
+            ? selectedVehicle
+              ? {
+                  id: selectedVehicle.id,
+                  registrationNo: selectedVehicle.registrationNo,
+                  model: selectedVehicle.model,
+                  vehicleCategory: selectedVehicle.vehicleCategory,
+                }
+              : customName
+              ? { registrationNo: customName.toUpperCase() }
+              : null
             : null),
         machinery:
           created.machinery ??
-          (iTargetType === "MACHINERY" && selectedMachinery
-            ? {
-                id: selectedMachinery.id,
-                code: selectedMachinery.code,
-                name: selectedMachinery.name,
-                category: selectedMachinery.category,
-              }
+          (iTargetType === "MACHINERY"
+            ? selectedMachinery
+              ? {
+                  id: selectedMachinery.id,
+                  code: selectedMachinery.code,
+                  name: selectedMachinery.name,
+                  category: selectedMachinery.category,
+                }
+              : customName
+              ? { code: customName.toUpperCase(), name: customName }
+              : null
             : null),
       };
 
@@ -626,7 +699,7 @@ function FuelContent({
           created.tankBalanceAfter ?? Math.max(0, balBefore - qtyVal).toFixed(2),
       };
     },
-    onSuccess: (payload) => {
+    onSuccess: async (payload) => {
       setErrorMsg(null);
       const avgNote =
         payload.metrics?.avgKmPerL !== null &&
@@ -644,10 +717,12 @@ function FuelContent({
       setIQty("");
       setIMeter("");
       setIRemarks("");
+      setICustomTargetName("");
       setILastOdoOverride(null);
       setIIssuedAt(getLocalDateTimeValue());
       setModal(null);
       invalidateCrusherGroups(queryClient, ["fuel", "fleet", "dashboard"]);
+      await queryClient.refetchQueries({ queryKey: ["fuel", "dashboard"] });
       if (shouldPrintAfterSave) {
         setShouldPrintAfterSave(false);
         setTimeout(() => window.print(), 250);
@@ -680,10 +755,87 @@ function FuelContent({
       setRReason("Dipstick / tank balance update");
       setModal(null);
       invalidateCrusherGroups(queryClient, ["fuel", "dashboard"]);
+      void queryClient.refetchQueries({ queryKey: ["fuel", "dashboard"] });
     },
     onError: (e) => {
       setSuccessMsg(null);
       setErrorMsg(e instanceof Error ? e.message : "Failed to update tank stock");
+    },
+  });
+
+  const ownerSaveEditMut = useMutation({
+    mutationFn: async () => {
+      if (!editTarget) return;
+      if (editTarget.kind === "tank") {
+        return apiFetch(`/api/v1/fuel/tanks/${editTarget.id}`, {
+          method: "PATCH",
+          body: JSON.stringify({
+            name: editTarget.name,
+            fuelType: editTarget.fuelType,
+            capacityLitres: editTarget.capacityLitres,
+            currentBalance: editTarget.currentBalance,
+          }),
+        });
+      }
+      if (editTarget.kind === "issue") {
+        return apiFetch(`/api/v1/fuel/issues/${editTarget.id}`, {
+          method: "PATCH",
+          body: JSON.stringify({
+            quantityLitres: editTarget.quantityLitres,
+            operatorOrDriver: editTarget.operatorOrDriver,
+            ...(editTarget.odometerReading
+              ? { odometerReading: editTarget.odometerReading }
+              : {}),
+            ...(editTarget.hourMeterReading
+              ? { hourMeterReading: editTarget.hourMeterReading }
+              : {}),
+            issuedAt: new Date(editTarget.issuedAt).toISOString(),
+            remarks: editTarget.remarks,
+          }),
+        });
+      }
+      return apiFetch(`/api/v1/fuel/purchases/${editTarget.id}`, {
+        method: "PATCH",
+        body: JSON.stringify({
+          supplierName: editTarget.supplierName,
+          quantityLitres: editTarget.quantityLitres,
+          ratePerLitre: editTarget.ratePerLitre,
+          purchaseDate: editTarget.purchaseDate,
+          remarks: editTarget.remarks,
+        }),
+      });
+    },
+    onSuccess: async () => {
+      setEditTarget(null);
+      setErrorMsg(null);
+      setSuccessMsg("Fuel record updated by Owner.");
+      invalidateCrusherGroups(queryClient, ["fuel", "fleet", "dashboard"]);
+      await queryClient.refetchQueries({ queryKey: ["fuel", "dashboard"] });
+    },
+    onError: (e) => {
+      setErrorMsg(e instanceof Error ? e.message : "Failed to update fuel record");
+    },
+  });
+
+  const ownerDeleteMut = useMutation({
+    mutationFn: ({
+      kind,
+      id,
+    }: {
+      kind: "tanks" | "issues" | "purchases";
+      id: string;
+    }) =>
+      apiFetch(`/api/v1/fuel/${kind}/${id}`, {
+        method: "DELETE",
+      }),
+    onSuccess: async () => {
+      setErrorMsg(null);
+      setSuccessMsg("Record deleted & tank stock adjusted cleanly.");
+      invalidateCrusherGroups(queryClient, ["fuel", "fleet", "dashboard"]);
+      await queryClient.refetchQueries({ queryKey: ["fuel", "dashboard"] });
+    },
+    onError: (e) => {
+      setErrorMsg(e instanceof Error ? e.message : "Failed to delete fuel record");
     },
   });
 
@@ -1084,7 +1236,7 @@ function FuelContent({
             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-6">
               <div>
                 <label className="mb-1 block text-[11px] font-semibold text-slate-600">
-                  Purchase Mode
+                  Refill Mode
                 </label>
                 <select
                   value={pMode}
@@ -1093,8 +1245,6 @@ function FuelContent({
                 >
                   <option value="BULK_TANK">Add to Storage Tank</option>
                   <option value="DIRECT_PUMP">Direct Petrol Pump</option>
-                  <option value="DIRECT_VEHICLE">Direct to Vehicle</option>
-                  <option value="DIRECT_MACHINERY">Direct to Machinery</option>
                 </select>
               </div>
               {pMode === "BULK_TANK" ? (
@@ -1371,42 +1521,86 @@ function FuelContent({
                       + Vehicles
                     </Link>
                   </div>
-                  <select
-                    value={selectedVehicle?.id || ""}
-                    onChange={(e) => setIVehicleId(e.target.value)}
-                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold"
-                  >
-                    {(fleet?.vehicles ?? []).length === 0 ? (
-                      <option value="">No vehicles added yet</option>
-                    ) : (
-                      (fleet?.vehicles ?? []).map((v) => (
+                  {(fleet?.vehicles ?? []).length > 0 && iVehicleId !== "__CUSTOM__" ? (
+                    <select
+                      value={selectedVehicle?.id || ""}
+                      onChange={(e) => setIVehicleId(e.target.value)}
+                      className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold"
+                    >
+                      {(fleet?.vehicles ?? []).map((v) => (
                         <option key={v.id} value={v.id}>
                           {v.vehicleCategory} · {v.model} — {v.registrationNo}
                         </option>
-                      ))
-                    )}
-                  </select>
+                      ))}
+                      <option value="__CUSTOM__">+ Type other Vehicle No.</option>
+                    </select>
+                  ) : (
+                    <div className="flex gap-1">
+                      <input
+                        type="text"
+                        placeholder="Enter Vehicle No. (e.g. AR01AB1234)"
+                        value={iCustomTargetName}
+                        onChange={(e) =>
+                          setICustomTargetName(e.target.value.toUpperCase())
+                        }
+                        className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold uppercase"
+                      />
+                      {(fleet?.vehicles ?? []).length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setIVehicleId(fleet!.vehicles[0].id);
+                            setICustomTargetName("");
+                          }}
+                          className="shrink-0 rounded-lg border border-slate-200 px-2 text-[10px] font-semibold text-slate-600"
+                        >
+                          List
+                        </button>
+                      )}
+                    </div>
+                  )}
                 </div>
               ) : (
                 <div>
                   <label className="mb-1 block text-[11px] font-semibold text-slate-700">
-                    Which Machinery *
+                    Which Machinery (e.g. JCB, Loader) *
                   </label>
-                  <select
-                    value={selectedMachinery?.id || ""}
-                    onChange={(e) => setIMachineryId(e.target.value)}
-                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold"
-                  >
-                    {(fleet?.machinery ?? []).length === 0 ? (
-                      <option value="">No machinery added yet</option>
-                    ) : (
-                      (fleet?.machinery ?? []).map((m) => (
+                  {(fleet?.machinery ?? []).length > 0 && iMachineryId !== "__CUSTOM__" ? (
+                    <select
+                      value={selectedMachinery?.id || ""}
+                      onChange={(e) => setIMachineryId(e.target.value)}
+                      className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold"
+                    >
+                      {(fleet?.machinery ?? []).map((m) => (
                         <option key={m.id} value={m.id}>
                           {m.code} — {m.name}
                         </option>
-                      ))
-                    )}
-                  </select>
+                      ))}
+                      <option value="__CUSTOM__">+ Type machine name (e.g. JCB)</option>
+                    </select>
+                  ) : (
+                    <div className="flex gap-1">
+                      <input
+                        type="text"
+                        placeholder="Type machine name (e.g. JCB, Loader)"
+                        value={iCustomTargetName}
+                        onChange={(e) => setICustomTargetName(e.target.value)}
+                        className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold"
+                      />
+                      {(fleet?.machinery ?? []).length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setIMachineryId(fleet!.machinery[0].id);
+                            setICustomTargetName("");
+                          }}
+                          className="shrink-0 rounded-lg border border-slate-200 px-2 text-[10px] font-semibold text-slate-600"
+                        >
+                          List
+                        </button>
+                      )}
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -1793,6 +1987,43 @@ function FuelContent({
                       >
                         Edit Stock
                       </button>
+                      {isOwner && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setEditTarget({
+                                kind: "tank",
+                                id: t.id,
+                                name: t.name,
+                                fuelType: t.fuelType,
+                                capacityLitres: String(Number(t.capacityLitres)),
+                                currentBalance: String(Number(t.currentBalance)),
+                              })
+                            }
+                            title="Edit Tank (Owner)"
+                            className="rounded-lg border border-slate-200 p-1.5 text-slate-700 hover:bg-slate-100"
+                          >
+                            <Pencil className="h-3.5 w-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (
+                                window.confirm(
+                                  `Delete tank "${t.name}"? (Only allowed if linked refills & tickets are cleared first.)`
+                                )
+                              ) {
+                                ownerDeleteMut.mutate({ kind: "tanks", id: t.id });
+                              }
+                            }}
+                            title="Delete Tank (Owner)"
+                            className="rounded-lg border border-rose-200 bg-rose-50 p-1.5 text-rose-700 hover:bg-rose-100"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </>
+                      )}
                     </div>
                   )}
                 </div>
@@ -2004,19 +2235,69 @@ function FuelContent({
                           )}
                         </td>
                         <td className="px-3 py-2 text-right">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setActiveTicket({
-                                issue: iss,
-                                metrics: ticketMetricsById.get(iss.id),
-                              })
-                            }
-                            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:border-[#0F7097] hover:text-[#0F7097]"
-                          >
-                            <Printer className="h-3 w-3" />
-                            Slip
-                          </button>
+                          <div className="inline-flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setActiveTicket({
+                                  issue: iss,
+                                  metrics: ticketMetricsById.get(iss.id),
+                                })
+                              }
+                              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:border-[#0F7097] hover:text-[#0F7097]"
+                            >
+                              <Printer className="h-3 w-3" />
+                              Slip
+                            </button>
+                            {isOwner && (
+                              <>
+                                <button
+                                  type="button"
+                                  title="Edit Ticket (Owner)"
+                                  onClick={() =>
+                                    setEditTarget({
+                                      kind: "issue",
+                                      id: iss.id,
+                                      quantityLitres: String(Number(iss.quantityLitres)),
+                                      operatorOrDriver: iss.operatorOrDriver || "",
+                                      odometerReading: iss.odometerReading
+                                        ? String(Number(iss.odometerReading))
+                                        : "",
+                                      hourMeterReading: iss.hourMeterReading
+                                        ? String(Number(iss.hourMeterReading))
+                                        : "",
+                                      issuedAt: getLocalDateTimeValue(new Date(iss.issuedAt)),
+                                      remarks: iss.remarks || "",
+                                    })
+                                  }
+                                  className="rounded-lg border border-slate-200 p-1 text-slate-700 hover:bg-slate-100"
+                                >
+                                  <Pencil className="h-3.5 w-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  title="Delete Ticket & Restore Tank Stock (Owner)"
+                                  onClick={() => {
+                                    if (
+                                      window.confirm(
+                                        `Delete fuel ticket ${iss.issueNumber} and restore ${Number(
+                                          iss.quantityLitres
+                                        )} L back into ${iss.tank.name || iss.tank.code}?`
+                                      )
+                                    ) {
+                                      ownerDeleteMut.mutate({
+                                        kind: "issues",
+                                        id: iss.id,
+                                      });
+                                    }
+                                  }}
+                                  className="rounded-lg border border-rose-200 bg-rose-50 p-1 text-rose-700 hover:bg-rose-100"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </button>
+                              </>
+                            )}
+                          </div>
                         </td>
                       </tr>
                     );
@@ -2103,13 +2384,58 @@ function FuelContent({
                         })}
                       </p>
                     </div>
-                    <div className="text-right font-mono">
-                      <p className="font-bold text-emerald-700">
-                        +{Number(p.quantityLitres).toLocaleString("en-IN")} L
-                      </p>
-                      <p className="text-[11px] text-slate-500">
-                        ₹{Number(p.totalCost).toLocaleString("en-IN")}
-                      </p>
+                    <div className="flex items-center gap-2 text-right font-mono">
+                      <div>
+                        <p className="font-bold text-emerald-700">
+                          +{Number(p.quantityLitres).toLocaleString("en-IN")} L
+                        </p>
+                        <p className="text-[11px] text-slate-500">
+                          ₹{Number(p.totalCost).toLocaleString("en-IN")}
+                        </p>
+                      </div>
+                      {isOwner && (
+                        <div className="inline-flex items-center gap-1">
+                          <button
+                            type="button"
+                            title="Edit Refill (Owner)"
+                            onClick={() =>
+                              setEditTarget({
+                                kind: "purchase",
+                                id: p.id,
+                                supplierName: p.supplierName || "",
+                                quantityLitres: String(Number(p.quantityLitres)),
+                                ratePerLitre: String(Number(p.ratePerLitre)),
+                                purchaseDate: p.purchaseDate.slice(0, 10),
+                                remarks: "",
+                              })
+                            }
+                            className="rounded border border-slate-200 p-1 text-slate-700 hover:bg-slate-100"
+                          >
+                            <Pencil className="h-3 w-3" />
+                          </button>
+                          <button
+                            type="button"
+                            title="Delete Refill (Owner)"
+                            onClick={() => {
+                              if (
+                                window.confirm(
+                                  `Delete refill ${p.purchaseNumber} (+${Number(
+                                    p.quantityLitres
+                                  )} L)?`
+                                )
+                              ) {
+                                ownerDeleteMut.mutate({
+                                  kind: "purchases",
+                                  id: p.id,
+                                });
+                              }
+                            }}
+                            className="rounded border border-rose-200 bg-rose-50 p-1 text-rose-700 hover:bg-rose-100"
+                          >
+                            <Trash2 className="h-3 w-3" />
+                          </button>
+                        </div>
+                      )}
                     </div>
                   </div>
                 ))}
@@ -2118,6 +2444,260 @@ function FuelContent({
           </section>
         </div>
       </div>
+
+      {/* Owner Edit Modal (Tank / Fuel Ticket / Tank Refill) */}
+      {editTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4">
+          <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl space-y-3">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-2">
+              <h3 className="text-base font-bold text-slate-900">
+                Edit{" "}
+                {editTarget.kind === "tank"
+                  ? "Fuel Tank"
+                  : editTarget.kind === "issue"
+                    ? "Fuel Slip / Ticket"
+                    : "Tank Refill"}{" "}
+                (Owner)
+              </h3>
+              <button type="button" onClick={() => setEditTarget(null)}>
+                <X className="h-5 w-5 text-slate-400" />
+              </button>
+            </div>
+
+            {editTarget.kind === "tank" && (
+              <div className="space-y-3 text-xs">
+                <div>
+                  <label className="mb-1 block font-semibold text-slate-700">
+                    Tank Name
+                  </label>
+                  <input
+                    type="text"
+                    value={editTarget.name}
+                    onChange={(e) =>
+                      setEditTarget({ ...editTarget, name: e.target.value })
+                    }
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2"
+                  />
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="mb-1 block font-semibold text-slate-700">
+                      Current Stock (L)
+                    </label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      value={editTarget.currentBalance}
+                      onChange={(e) =>
+                        setEditTarget({
+                          ...editTarget,
+                          currentBalance: e.target.value,
+                        })
+                      }
+                      className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono font-bold"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block font-semibold text-slate-700">
+                      Capacity (L)
+                    </label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      value={editTarget.capacityLitres}
+                      onChange={(e) =>
+                        setEditTarget({
+                          ...editTarget,
+                          capacityLitres: e.target.value,
+                        })
+                      }
+                      className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono"
+                    />
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {editTarget.kind === "issue" && (
+              <div className="space-y-3 text-xs">
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="mb-1 block font-semibold text-slate-700">
+                      Quantity (L)
+                    </label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      value={editTarget.quantityLitres}
+                      onChange={(e) =>
+                        setEditTarget({
+                          ...editTarget,
+                          quantityLitres: e.target.value,
+                        })
+                      }
+                      className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono font-bold"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block font-semibold text-slate-700">
+                      Date &amp; Time
+                    </label>
+                    <input
+                      type="datetime-local"
+                      value={editTarget.issuedAt}
+                      onChange={(e) =>
+                        setEditTarget({ ...editTarget, issuedAt: e.target.value })
+                      }
+                      className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono"
+                    />
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="mb-1 block font-semibold text-slate-700">
+                      Driver / Operator
+                    </label>
+                    <input
+                      type="text"
+                      value={editTarget.operatorOrDriver}
+                      onChange={(e) =>
+                        setEditTarget({
+                          ...editTarget,
+                          operatorOrDriver: e.target.value,
+                        })
+                      }
+                      className="w-full rounded-lg border border-slate-300 px-3 py-2"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block font-semibold text-slate-700">
+                      Odometer / Hour Meter
+                    </label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      value={
+                        editTarget.odometerReading || editTarget.hourMeterReading
+                      }
+                      onChange={(e) =>
+                        setEditTarget({
+                          ...editTarget,
+                          odometerReading: e.target.value,
+                        })
+                      }
+                      className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono"
+                    />
+                  </div>
+                </div>
+                <div>
+                  <label className="mb-1 block font-semibold text-slate-700">
+                    Remarks
+                  </label>
+                  <input
+                    type="text"
+                    value={editTarget.remarks}
+                    onChange={(e) =>
+                      setEditTarget({ ...editTarget, remarks: e.target.value })
+                    }
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2"
+                  />
+                </div>
+              </div>
+            )}
+
+            {editTarget.kind === "purchase" && (
+              <div className="space-y-3 text-xs">
+                <div>
+                  <label className="mb-1 block font-semibold text-slate-700">
+                    Supplier / Pump Name
+                  </label>
+                  <input
+                    type="text"
+                    value={editTarget.supplierName}
+                    onChange={(e) =>
+                      setEditTarget({
+                        ...editTarget,
+                        supplierName: e.target.value,
+                      })
+                    }
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2"
+                  />
+                </div>
+                <div className="grid grid-cols-3 gap-2">
+                  <div>
+                    <label className="mb-1 block font-semibold text-slate-700">
+                      Quantity (L)
+                    </label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      value={editTarget.quantityLitres}
+                      onChange={(e) =>
+                        setEditTarget({
+                          ...editTarget,
+                          quantityLitres: e.target.value,
+                        })
+                      }
+                      className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono font-bold"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block font-semibold text-slate-700">
+                      Rate (₹/L)
+                    </label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      value={editTarget.ratePerLitre}
+                      onChange={(e) =>
+                        setEditTarget({
+                          ...editTarget,
+                          ratePerLitre: e.target.value,
+                        })
+                      }
+                      className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block font-semibold text-slate-700">
+                      Date
+                    </label>
+                    <input
+                      type="date"
+                      value={editTarget.purchaseDate}
+                      onChange={(e) =>
+                        setEditTarget({
+                          ...editTarget,
+                          purchaseDate: e.target.value,
+                        })
+                      }
+                      className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono"
+                    />
+                  </div>
+                </div>
+              </div>
+            )}
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setEditTarget(null)}
+                className="rounded-lg border border-slate-300 px-4 py-2 text-xs font-medium"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={ownerSaveEditMut.isPending}
+                onClick={() => ownerSaveEditMut.mutate()}
+                className="rounded-lg bg-[#09435B] px-5 py-2 text-xs font-bold text-[#F58E26] hover:bg-[#0F7097] hover:text-white"
+              >
+                {ownerSaveEditMut.isPending ? "Saving..." : "Save Changes"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Printable Fuel Issue Ticket Modal (80mm Thermal + Standard) */}
       {activeTicket && (
@@ -2137,6 +2717,7 @@ export default function CrusherFuelPage() {
       {(user) => (
         <FuelContent
           canCreate={hasCrusherPermission(user.permissions, "fuel", "create")}
+          isOwner={isCrusherOwner(user)}
           issuerName={
             !user.fullName || user.fullName === "aiKODX Owner"
               ? "JB Stone Crusher"

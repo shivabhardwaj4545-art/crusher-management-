@@ -11,6 +11,7 @@ import { PrismaService } from "../prisma/prisma.service";
 import { RedisService } from "../redis/redis.service";
 import {
   PERMISSION_KEY,
+  REQUIRE_OWNER_KEY,
   RequiredPermission,
 } from "./permissions.decorator";
 
@@ -26,8 +27,13 @@ export class PermissionsGuard implements CanActivate {
     const required = this.reflector.getAllAndOverride<
       RequiredPermission | undefined
     >(PERMISSION_KEY, [context.getHandler(), context.getClass()]);
+    const requireOwner =
+      this.reflector.getAllAndOverride<boolean | undefined>(
+        REQUIRE_OWNER_KEY,
+        [context.getHandler(), context.getClass()]
+      ) === true;
 
-    if (!required) {
+    if (!required && !requireOwner) {
       return true;
     }
 
@@ -37,6 +43,22 @@ export class PermissionsGuard implements CanActivate {
     const user = req.user;
     if (!user) {
       throw new ForbiddenException("Missing authenticated user context");
+    }
+
+    if (requireOwner) {
+      const isOwner = await this.isOwnerUser(
+        user.organizationId,
+        user.userId
+      );
+      if (!isOwner) {
+        throw new ForbiddenException(
+          "Only the main OWNER account can edit or delete records"
+        );
+      }
+    }
+
+    if (!required) {
+      return true;
     }
 
     const perms = await this.getUserPermissions(
@@ -58,6 +80,23 @@ export class PermissionsGuard implements CanActivate {
     throw new ForbiddenException(
       `Insufficient permission: requires ${needed}`
     );
+  }
+
+  async isOwnerUser(
+    organizationId: string,
+    userId: string
+  ): Promise<boolean> {
+    const assignments = await this.prisma.runInTenantTransaction(
+      organizationId,
+      (tx) =>
+        tx.userRoleAssignment.findMany({
+          where: { organizationId, userId },
+          include: {
+            role: { select: { code: true } },
+          },
+        })
+    );
+    return assignments.some((a) => a.role.code === "OWNER");
   }
 
   async getUserPermissions(

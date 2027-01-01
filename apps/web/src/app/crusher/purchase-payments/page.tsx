@@ -2,10 +2,11 @@
 
 import React, { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { BookOpen, Plus, Receipt, RotateCcw } from "lucide-react";
+import { BookOpen, Pencil, Plus, Receipt, RotateCcw, Trash2, X } from "lucide-react";
 import {
   CrusherShell,
   hasCrusherPermission,
+  isCrusherOwner,
 } from "@/components/crusher/CrusherShell";
 import { apiFetch } from "@/lib/api";
 import { invalidateCrusherGroups } from "@/lib/crusher-invalidate";
@@ -67,15 +68,24 @@ interface SupplierLedgerResponse {
 function PurchasePaymentsContent({
   canFinance,
   canSourcing,
+  isOwner,
 }: {
   canFinance: boolean;
   canSourcing: boolean;
+  isOwner: boolean;
 }) {
   const queryClient = useQueryClient();
   const [selectedSupplierId, setSelectedSupplierId] = useState("");
   const [showAddInv, setShowAddInv] = useState(false);
   const [showAddPay, setShowAddPay] = useState(false);
   const [showAddReturn, setShowAddReturn] = useState(false);
+  const [editSupPay, setEditSupPay] = useState<null | {
+    id: string;
+    paymentDate: string;
+    amount: string;
+    method: string;
+    remarks: string;
+  }>(null);
 
   // Invoice form
   const [invSupplierId, setInvSupplierId] = useState("");
@@ -563,15 +573,151 @@ function PurchasePaymentsContent({
                       {p.isAdvance ? " · Advance" : ""}
                     </p>
                   </div>
-                  <p className="font-mono font-semibold text-emerald-700">
-                    ₹{Number(p.amount).toLocaleString("en-IN")}
-                  </p>
+                  <div className="flex items-center gap-2">
+                    <p className="font-mono font-semibold text-emerald-700">
+                      ₹{Number(p.amount).toLocaleString("en-IN")}
+                    </p>
+                    {isOwner && (
+                      <div className="inline-flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setEditSupPay({
+                              id: p.id,
+                              paymentDate: p.paymentDate.slice(0, 10),
+                              amount: String(Number(p.amount)),
+                              method: p.method,
+                              remarks: "",
+                            })
+                          }
+                          className="rounded border border-slate-200 p-1 text-slate-700 hover:bg-slate-100"
+                        >
+                          <Pencil className="h-3 w-3" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            if (
+                              window.confirm(
+                                `Delete supplier payment ${p.paymentNumber} (₹${Number(
+                                  p.amount
+                                ).toLocaleString("en-IN")})?`
+                              )
+                            ) {
+                              try {
+                                await apiFetch(`/api/v1/sourcing/payments/${p.id}`, {
+                                  method: "DELETE",
+                                });
+                                invalidateCrusherGroups(queryClient, [
+                                  "sourcing",
+                                  "dashboard",
+                                ]);
+                              } catch (e) {
+                                setErrorMsg(
+                                  e instanceof Error ? e.message : "Delete failed"
+                                );
+                              }
+                            }
+                          }}
+                          className="rounded border border-rose-200 bg-rose-50 p-1 text-rose-700 hover:bg-rose-100"
+                        >
+                          <Trash2 className="h-3 w-3" />
+                        </button>
+                      </div>
+                    )}
+                  </div>
                 </div>
               ))}
             </div>
           )}
         </section>
       </div>
+
+      {editSupPay && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
+          <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl space-y-3 text-xs">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-2">
+              <h3 className="text-base font-bold text-slate-900">
+                Edit Supplier Payment (Owner)
+              </h3>
+              <button type="button" onClick={() => setEditSupPay(null)}>
+                <X className="h-5 w-5 text-slate-400" />
+              </button>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="mb-1 block font-semibold">Date</label>
+                <input
+                  type="date"
+                  value={editSupPay.paymentDate}
+                  onChange={(e) =>
+                    setEditSupPay({ ...editSupPay, paymentDate: e.target.value })
+                  }
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block font-semibold">Amount (₹)</label>
+                <input
+                  type="number"
+                  step="0.01"
+                  value={editSupPay.amount}
+                  onChange={(e) =>
+                    setEditSupPay({ ...editSupPay, amount: e.target.value })
+                  }
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono font-bold"
+                />
+              </div>
+            </div>
+            <div>
+              <label className="mb-1 block font-semibold">Method</label>
+              <select
+                value={editSupPay.method}
+                onChange={(e) =>
+                  setEditSupPay({ ...editSupPay, method: e.target.value })
+                }
+                className="w-full rounded-lg border border-slate-300 px-3 py-2"
+              >
+                <option value="BANK_TRANSFER">Bank Transfer</option>
+                <option value="UPI">UPI</option>
+                <option value="CASH">Cash</option>
+                <option value="CHEQUE">Cheque</option>
+              </select>
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setEditSupPay(null)}
+                className="rounded-lg border border-slate-300 px-4 py-2"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  try {
+                    await apiFetch(`/api/v1/sourcing/payments/${editSupPay.id}`, {
+                      method: "PATCH",
+                      body: JSON.stringify({
+                        paymentDate: editSupPay.paymentDate,
+                        amount: editSupPay.amount,
+                        method: editSupPay.method,
+                      }),
+                    });
+                    setEditSupPay(null);
+                    invalidateCrusherGroups(queryClient, ["sourcing", "dashboard"]);
+                  } catch (e) {
+                    setErrorMsg(e instanceof Error ? e.message : "Update failed");
+                  }
+                }}
+                className="rounded-lg bg-[#09435B] px-5 py-2 font-bold text-[#F58E26] hover:bg-[#0F7097] hover:text-white"
+              >
+                Save Changes
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -583,6 +729,7 @@ export default function CrusherPurchasePaymentsPage() {
         <PurchasePaymentsContent
           canFinance={hasCrusherPermission(user.permissions, "finance", "create")}
           canSourcing={hasCrusherPermission(user.permissions, "sourcing", "create")}
+          isOwner={isCrusherOwner(user)}
         />
       )}
     </CrusherShell>

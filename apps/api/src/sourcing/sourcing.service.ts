@@ -1434,4 +1434,519 @@ export class SourcingService {
       data: { extractedToDate: next, version: { increment: 1 } },
     });
   }
+
+  async updateSourcingRecord(
+    organizationId: string,
+    userId: string,
+    recordId: string,
+    input: {
+      purchaseDate?: string;
+      sourcingMode?: "OWN_SOURCE" | "SELF_PICKUP" | "SUPPLIER_DELIVERY";
+      supplierId?: string;
+      supplierName?: string;
+      sourceId?: string;
+      vehicleNumber?: string;
+      sourceLocation?: string;
+      remarks?: string;
+      materialId?: string;
+      materialName?: string;
+      unitCode?: string;
+      quantity?: string;
+      unitRate?: string;
+    }
+  ) {
+    return this.prisma.runInTenantTransaction(organizationId, async (tx) => {
+      const existing = await tx.sourcingRecord.findFirst({
+        where: { id: recordId, organizationId },
+        include: {
+          items: true,
+          purchaseInvoice: true,
+        },
+      });
+      if (!existing) throw new NotFoundException("Sourcing / Purchase record not found");
+
+      let resolvedSupplierId = existing.supplierId;
+      if (input.supplierId !== undefined || input.supplierName?.trim()) {
+        if (input.supplierId) {
+          resolvedSupplierId = input.supplierId;
+        } else if (input.supplierName?.trim()) {
+          const sName = input.supplierName.trim();
+          const existingSup = await tx.businessParty.findFirst({
+            where: { organizationId, name: { equals: sName, mode: "insensitive" } },
+            select: { id: true, isSupplier: true },
+          });
+          if (existingSup) {
+            if (!existingSup.isSupplier) {
+              await tx.businessParty.update({
+                where: { id: existingSup.id },
+                data: { isSupplier: true },
+              });
+            }
+            resolvedSupplierId = existingSup.id;
+          } else {
+            const slug = sName.toUpperCase().replace(/[^A-Z0-9]+/g, "-").slice(0, 8);
+            const createdSup = await tx.businessParty.create({
+              data: {
+                organizationId,
+                code: `SUP-${slug || "NEW"}-${Math.floor(100 + Math.random() * 899)}`,
+                name: sName,
+                isSupplier: true,
+                isCustomer: false,
+                partyCategory: "SUPPLIER",
+              },
+              select: { id: true },
+            });
+            resolvedSupplierId = createdSup.id;
+          }
+        }
+      }
+
+      let nextMaterialValue = new Prisma.Decimal(existing.materialValue);
+      const firstItem = existing.items[0];
+      if (
+        firstItem &&
+        (input.quantity !== undefined ||
+          input.unitRate !== undefined ||
+          input.materialId !== undefined ||
+          input.materialName?.trim() ||
+          input.unitCode !== undefined)
+      ) {
+        const oldQty = new Prisma.Decimal(
+          Number(firstItem.receivedQty) > 0 ? firstItem.receivedQty : firstItem.orderedQty
+        );
+        const newQty = input.quantity !== undefined ? dec(input.quantity) : oldQty;
+        const newRate =
+          input.unitRate !== undefined
+            ? dec(input.unitRate).toDecimalPlaces(2)
+            : new Prisma.Decimal(firstItem.unitRate);
+        if (newQty.lte(0) || newRate.lt(0)) {
+          throw new BadRequestException("Quantity must be positive and rate non-negative");
+        }
+
+        let nextMaterialId = firstItem.materialId;
+        let nextMatName = firstItem.itemDescription || "Material";
+        const nextUnitCode = (input.unitCode || firstItem.unitCode).trim().toUpperCase();
+
+        if (input.materialId) {
+          const matRow = await tx.material.findFirst({
+            where: { id: input.materialId, organizationId },
+            select: { id: true, name: true },
+          });
+          if (!matRow) throw new NotFoundException("Material not found");
+          nextMaterialId = matRow.id;
+          nextMatName = matRow.name;
+        } else if (input.materialName?.trim()) {
+          const resolvedMat = await resolveOrCreateMaterialInTx(tx, organizationId, userId, {
+            name: input.materialName.trim(),
+            unitCode: nextUnitCode,
+            classification: "RAW_MATERIAL",
+            defaultPurchaseRate: newRate.toFixed(2),
+          });
+          nextMaterialId = resolvedMat.id;
+          nextMatName = resolvedMat.name;
+        }
+
+        if (
+          firstItem.isStockTracked &&
+          existing.warehouseId &&
+          existing.status === "RECEIVED"
+        ) {
+          if (firstItem.materialId && firstItem.materialId === nextMaterialId) {
+            const delta = newQty.minus(oldQty);
+            if (!delta.isZero()) {
+              await this.inventory.postMovementInTx(tx, {
+                organizationId,
+                warehouseId: existing.warehouseId,
+                materialId: firstItem.materialId,
+                movementType: delta.gt(0) ? "IN" : "OUT",
+                quantityDelta: delta.toString(),
+                referenceType: "SOURCING_EDIT",
+                referenceId: existing.id,
+                createdById: userId,
+              });
+            }
+          } else {
+            if (firstItem.materialId && oldQty.gt(0)) {
+              await this.inventory.postMovementInTx(tx, {
+                organizationId,
+                warehouseId: existing.warehouseId,
+                materialId: firstItem.materialId,
+                movementType: "OUT",
+                quantityDelta: oldQty.neg().toString(),
+                referenceType: "SOURCING_EDIT_REVERT",
+                referenceId: existing.id,
+                createdById: userId,
+              });
+            }
+            if (nextMaterialId && newQty.gt(0)) {
+              await this.inventory.postMovementInTx(tx, {
+                organizationId,
+                warehouseId: existing.warehouseId,
+                materialId: nextMaterialId,
+                movementType: "IN",
+                quantityDelta: newQty.toString(),
+                referenceType: "SOURCING_EDIT",
+                referenceId: existing.id,
+                createdById: userId,
+              });
+            }
+          }
+        }
+
+        const nextSourceId = input.sourceId ?? existing.sourceId;
+        if (existing.sourcingMode === "OWN_SOURCE" && existing.sourceId) {
+          const oldExt = existing.items.reduce(
+            (s, it) => s.plus(it.receivedQty),
+            new Prisma.Decimal(0)
+          );
+          if (nextSourceId === existing.sourceId) {
+            const extDiff = newQty.minus(oldQty);
+            if (!extDiff.isZero()) {
+              await tx.materialSource.update({
+                where: { id: existing.sourceId },
+                data: {
+                  extractedToDate: { increment: extDiff },
+                  version: { increment: 1 },
+                },
+              });
+            }
+          } else {
+            await tx.materialSource.update({
+              where: { id: existing.sourceId },
+              data: {
+                extractedToDate: { decrement: oldExt },
+                version: { increment: 1 },
+              },
+            });
+            if (nextSourceId) {
+              await tx.materialSource.update({
+                where: { id: nextSourceId },
+                data: {
+                  extractedToDate: { increment: newQty },
+                  version: { increment: 1 },
+                },
+              });
+            }
+          }
+        }
+
+        const newLineVal = newQty.mul(newRate).toDecimalPlaces(2);
+        const oldLineVal = new Prisma.Decimal(firstItem.lineTotal);
+        nextMaterialValue = Prisma.Decimal.max(
+          new Prisma.Decimal(0),
+          new Prisma.Decimal(existing.materialValue).minus(oldLineVal).plus(newLineVal)
+        );
+
+        await tx.sourcingRecordItem.update({
+          where: { id: firstItem.id },
+          data: {
+            materialId: nextMaterialId,
+            itemDescription: nextMatName,
+            unitCode: nextUnitCode,
+            orderedQty: newQty,
+            receivedQty: existing.status === "RECEIVED" ? newQty : firstItem.receivedQty,
+            unitRate: newRate,
+            lineTotal: newLineVal,
+          },
+        });
+      }
+
+      const extras = new Prisma.Decimal(existing.totalAcquisitionCost).minus(
+        existing.materialValue
+      );
+      const nextTotalCost = nextMaterialValue.plus(extras).toDecimalPlaces(2);
+
+      const updated = await tx.sourcingRecord.update({
+        where: { id: existing.id },
+        data: {
+          ...(input.purchaseDate ? { purchaseDate: new Date(input.purchaseDate) } : {}),
+          ...(input.sourcingMode ? { sourcingMode: input.sourcingMode } : {}),
+          supplierId: resolvedSupplierId,
+          ...(input.sourceId !== undefined ? { sourceId: input.sourceId || null } : {}),
+          ...(input.vehicleNumber !== undefined
+            ? { vehicleNumber: input.vehicleNumber.trim().toUpperCase() || null }
+            : {}),
+          ...(input.sourceLocation !== undefined
+            ? { sourceLocation: input.sourceLocation.trim() || null }
+            : {}),
+          ...(input.remarks !== undefined ? { remarks: input.remarks.trim() || null } : {}),
+          materialValue: nextMaterialValue,
+          totalAcquisitionCost: nextTotalCost,
+          version: { increment: 1 },
+        },
+        include: {
+          supplier: { select: { id: true, code: true, name: true } },
+          source: { select: { id: true, code: true, name: true } },
+          items: { include: { material: { select: { id: true, code: true, name: true } } } },
+        },
+      });
+
+      if (existing.purchaseInvoice) {
+        const inv = existing.purchaseInvoice;
+        const paid = new Prisma.Decimal(inv.paidAmount);
+        const credited = new Prisma.Decimal(inv.creditedAmount);
+        const invTotal = nextTotalCost.gt(0) ? nextTotalCost : nextMaterialValue;
+        await tx.purchaseInvoice.update({
+          where: { id: inv.id },
+          data: {
+            ...(resolvedSupplierId ? { supplierId: resolvedSupplierId } : {}),
+            subtotal: nextMaterialValue,
+            totalAmount: invTotal,
+            status: paid.plus(credited).gte(invTotal)
+              ? "PAID"
+              : paid.plus(credited).gt(0)
+              ? "PARTIAL"
+              : "OPEN",
+            version: { increment: 1 },
+          },
+        });
+      }
+
+      if (existing.tripId && input.vehicleNumber !== undefined) {
+        await tx.vehicleTrip.update({
+          where: { id: existing.tripId },
+          data: {
+            vehicleNumber: input.vehicleNumber.trim().toUpperCase() || "UNKNOWN",
+            version: { increment: 1 },
+          },
+        });
+      }
+
+      await tx.auditLog.create({
+        data: {
+          organizationId,
+          actorId: userId,
+          action: "crusher.sourcing.edited_by_owner",
+          resource: "sourcing_records",
+          resourceId: existing.id,
+        },
+      });
+
+      return updated;
+    });
+  }
+
+  async deleteSourcingRecord(
+    organizationId: string,
+    userId: string,
+    recordId: string
+  ) {
+    return this.prisma.runInTenantTransaction(organizationId, async (tx) => {
+      const existing = await tx.sourcingRecord.findFirst({
+        where: { id: recordId, organizationId },
+        include: {
+          items: true,
+          purchaseInvoice: true,
+        },
+      });
+      if (!existing) throw new NotFoundException("Sourcing / Purchase record not found");
+
+      if (
+        existing.purchaseInvoice &&
+        new Prisma.Decimal(existing.purchaseInvoice.paidAmount).gt(0)
+      ) {
+        throw new ConflictException(
+          "Cannot delete purchase with recorded supplier payments; delete the supplier payment first"
+        );
+      }
+
+      if (existing.warehouseId && existing.status === "RECEIVED") {
+        for (const it of existing.items) {
+          const recQty = new Prisma.Decimal(it.receivedQty);
+          if (it.isStockTracked && it.materialId && recQty.gt(0)) {
+            await this.inventory.postMovementInTx(tx, {
+              organizationId,
+              warehouseId: existing.warehouseId,
+              materialId: it.materialId,
+              movementType: "OUT",
+              quantityDelta: recQty.neg().toString(),
+              referenceType: "SOURCING_DELETE",
+              referenceId: existing.id,
+              createdById: userId,
+            });
+          }
+        }
+      }
+
+      if (existing.sourcingMode === "OWN_SOURCE" && existing.sourceId) {
+        const ext = existing.items.reduce(
+          (s, it) => s.plus(it.receivedQty),
+          new Prisma.Decimal(0)
+        );
+        if (ext.gt(0)) {
+          await tx.materialSource.update({
+            where: { id: existing.sourceId },
+            data: {
+              extractedToDate: { decrement: ext },
+              version: { increment: 1 },
+            },
+          });
+        }
+      }
+
+      if (existing.purchaseInvoice) {
+        await tx.purchaseInvoice.delete({ where: { id: existing.purchaseInvoice.id } });
+      }
+      await tx.sourcingRecordItem.deleteMany({ where: { sourcingRecordId: existing.id } });
+      await tx.sourcingRecord.delete({ where: { id: existing.id } });
+
+      await tx.auditLog.create({
+        data: {
+          organizationId,
+          actorId: userId,
+          action: "crusher.sourcing.deleted_by_owner",
+          resource: "sourcing_records",
+          resourceId: existing.id,
+          metadata: { referenceNo: existing.referenceNo },
+        },
+      });
+
+      return { deleted: true };
+    });
+  }
+
+  async updateSupplierPayment(
+    organizationId: string,
+    userId: string,
+    paymentId: string,
+    input: {
+      paymentDate?: string;
+      amount?: string;
+      method?: string;
+      referenceNo?: string;
+      remarks?: string;
+    }
+  ) {
+    return this.prisma.runInTenantTransaction(organizationId, async (tx) => {
+      const existing = await tx.supplierPayment.findFirst({
+        where: { id: paymentId, organizationId },
+        include: { allocations: true },
+      });
+      if (!existing) throw new NotFoundException("Supplier payment not found");
+
+      const oldAmt = new Prisma.Decimal(existing.amount);
+      const newAmt =
+        input.amount !== undefined ? dec(input.amount).toDecimalPlaces(2) : oldAmt;
+      if (newAmt.lte(0)) {
+        throw new BadRequestException("Payment amount must be positive");
+      }
+
+      if (!newAmt.eq(oldAmt) && existing.allocations.length > 0) {
+        const diff = newAmt.minus(oldAmt);
+        const firstAlloc = existing.allocations[0];
+        const nextAllocAmt = Prisma.Decimal.max(
+          new Prisma.Decimal(0),
+          new Prisma.Decimal(firstAlloc.amount).plus(diff)
+        );
+        const allocDiff = nextAllocAmt.minus(firstAlloc.amount);
+        await tx.supplierPaymentAllocation.update({
+          where: { id: firstAlloc.id },
+          data: { amount: nextAllocAmt },
+        });
+        const inv = await tx.purchaseInvoice.findUnique({
+          where: { id: firstAlloc.invoiceId },
+        });
+        if (inv) {
+          const nextPaid = Prisma.Decimal.max(
+            new Prisma.Decimal(0),
+            new Prisma.Decimal(inv.paidAmount).plus(allocDiff)
+          );
+          await tx.purchaseInvoice.update({
+            where: { id: inv.id },
+            data: {
+              paidAmount: nextPaid,
+              status: nextPaid.plus(inv.creditedAmount).gte(inv.totalAmount)
+                ? "PAID"
+                : nextPaid.plus(inv.creditedAmount).gt(0)
+                ? "PARTIAL"
+                : "OPEN",
+              version: { increment: 1 },
+            },
+          });
+        }
+      }
+
+      const updated = await tx.supplierPayment.update({
+        where: { id: paymentId },
+        data: {
+          ...(input.paymentDate ? { paymentDate: new Date(input.paymentDate) } : {}),
+          amount: newAmt,
+          ...(input.method ? { method: input.method } : {}),
+          ...(input.referenceNo !== undefined
+            ? { referenceNo: input.referenceNo.trim() || null }
+            : {}),
+          ...(input.remarks !== undefined
+            ? { remarks: input.remarks.trim() || null }
+            : {}),
+        },
+      });
+
+      await tx.auditLog.create({
+        data: {
+          organizationId,
+          actorId: userId,
+          action: "crusher.supplier_payment.edited_by_owner",
+          resource: "supplier_payments",
+          resourceId: paymentId,
+        },
+      });
+
+      return updated;
+    });
+  }
+
+  async deleteSupplierPayment(
+    organizationId: string,
+    userId: string,
+    paymentId: string
+  ) {
+    return this.prisma.runInTenantTransaction(organizationId, async (tx) => {
+      const existing = await tx.supplierPayment.findFirst({
+        where: { id: paymentId, organizationId },
+        include: { allocations: true },
+      });
+      if (!existing) throw new NotFoundException("Supplier payment not found");
+
+      for (const alloc of existing.allocations) {
+        const inv = await tx.purchaseInvoice.findUnique({
+          where: { id: alloc.invoiceId },
+        });
+        if (inv) {
+          const nextPaid = Prisma.Decimal.max(
+            new Prisma.Decimal(0),
+            new Prisma.Decimal(inv.paidAmount).minus(alloc.amount)
+          );
+          await tx.purchaseInvoice.update({
+            where: { id: inv.id },
+            data: {
+              paidAmount: nextPaid,
+              status: nextPaid.plus(inv.creditedAmount).gte(inv.totalAmount)
+                ? "PAID"
+                : nextPaid.plus(inv.creditedAmount).gt(0)
+                ? "PARTIAL"
+                : "OPEN",
+              version: { increment: 1 },
+            },
+          });
+        }
+      }
+
+      await tx.supplierPaymentAllocation.deleteMany({
+        where: { paymentId },
+      });
+      await tx.supplierPayment.delete({ where: { id: paymentId } });
+
+      await tx.auditLog.create({
+        data: {
+          organizationId,
+          actorId: userId,
+          action: "crusher.supplier_payment.deleted_by_owner",
+          resource: "supplier_payments",
+          resourceId: paymentId,
+        },
+      });
+
+      return { deleted: true };
+    });
+  }
 }

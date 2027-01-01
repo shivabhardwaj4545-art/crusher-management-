@@ -1121,4 +1121,71 @@ export class CrusherConfigService implements OnModuleInit, OnModuleDestroy {
       };
     });
   }
+
+  async deleteMaterial(
+    organizationId: string,
+    actorId: string,
+    materialId: string
+  ) {
+    return this.prisma.runInTenantTransaction(organizationId, async (tx) => {
+      const existing = await tx.material.findFirst({
+        where: { id: materialId, organizationId },
+        select: { id: true, code: true, name: true },
+      });
+      if (!existing) throw new NotFoundException("Material not found");
+
+      try {
+        await tx.material.delete({ where: { id: materialId } });
+      } catch {
+        await tx.material.update({
+          where: { id: materialId },
+          data: { isActive: false, version: { increment: 1 } },
+        });
+      }
+
+      await tx.auditLog.create({
+        data: {
+          organizationId,
+          actorId,
+          action: "crusher.material.deleted_by_owner",
+          resource: "materials",
+          resourceId: materialId,
+          metadata: { code: existing.code, name: existing.name },
+        },
+      });
+      return { deleted: true };
+    });
+  }
+
+  async deleteSource(organizationId: string, actorId: string, sourceId: string) {
+    return this.prisma.runInTenantTransaction(organizationId, async (tx) => {
+      const existing = await tx.materialSource.findFirst({
+        where: { id: sourceId, organizationId },
+        select: { id: true, code: true, name: true },
+      });
+      if (!existing) throw new NotFoundException("Source not found");
+
+      try {
+        await tx.materialSourceItem.deleteMany({ where: { sourceId } });
+        await tx.materialSource.delete({ where: { id: sourceId } });
+      } catch {
+        await tx.materialSource.update({
+          where: { id: sourceId },
+          data: { isActive: false, version: { increment: 1 } },
+        });
+      }
+
+      await tx.auditLog.create({
+        data: {
+          organizationId,
+          actorId,
+          action: "crusher.source.deleted_by_owner",
+          resource: "material_sources",
+          resourceId: sourceId,
+          metadata: { code: existing.code, name: existing.name },
+        },
+      });
+      return { deleted: true };
+    });
+  }
 }

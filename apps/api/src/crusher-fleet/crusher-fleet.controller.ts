@@ -1,9 +1,11 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   Header,
   Param,
+  Patch,
   Post,
   Query,
   Req,
@@ -24,7 +26,7 @@ import {
 import { Request, Response } from "express";
 import { AuthenticatedUser, AuthGuard } from "../auth/auth.guard";
 import { CsrfGuard } from "../auth/csrf.guard";
-import { RequirePermission } from "../rbac/permissions.decorator";
+import { RequireOwner, RequirePermission } from "../rbac/permissions.decorator";
 import { PermissionsGuard } from "../rbac/permissions.guard";
 import { CrusherFleetService } from "./crusher-fleet.service";
 
@@ -515,6 +517,53 @@ class RecordMaintenanceDto {
   remarks?: string;
 }
 
+class UpdateCrusherVehicleDto {
+  @IsOptional() @IsString() registrationNo?: string;
+  @IsOptional() @IsString() vehicleCategory?: string;
+  @IsOptional() @IsString() make?: string;
+  @IsOptional() @IsString() model?: string;
+  @IsOptional() @IsString() ownershipType?: string;
+  @IsOptional() @IsString() ownerName?: string;
+  @IsOptional() @IsString() ownerContact?: string;
+  @IsOptional() @IsString() loadCapacity?: string;
+  @IsOptional() @IsString() capacityUnitCode?: string;
+  @IsOptional() @IsString() fuelType?: string;
+  @IsOptional() @IsString() currentOdometer?: string;
+}
+
+class UpdateDriverDto {
+  @IsOptional() @IsString() fullName?: string;
+  @IsOptional() @IsString() phone?: string;
+  @IsOptional() @IsString() licenseNumber?: string;
+  @IsOptional() @IsString() salaryType?: string;
+}
+
+class UpdateCrusherMachineryDto {
+  @IsOptional() @IsString() name?: string;
+  @IsOptional() @IsString() category?: string;
+  @IsOptional() @IsString() fuelType?: string;
+  @IsOptional() @IsString() currentHourMeter?: string;
+}
+
+class UpdateTripDto {
+  @IsOptional() @IsString() vehicleNumber?: string;
+  @IsOptional() @IsString() driverName?: string;
+  @IsOptional() @IsString() sourceLocation?: string;
+  @IsOptional() @IsString() destinationLocation?: string;
+  @IsOptional() @IsString() quantityCarried?: string;
+  @IsOptional() @IsString() unitCode?: string;
+  @IsOptional() @IsString() startOdometer?: string;
+  @IsOptional() @IsString() endOdometer?: string;
+  @IsOptional() @IsString() loadingCharges?: string;
+  @IsOptional() @IsString() unloadingCharges?: string;
+  @IsOptional() @IsString() tollCharges?: string;
+  @IsOptional() @IsString() driverExpenses?: string;
+  @IsOptional() @IsString() vehicleRentalCost?: string;
+  @IsOptional() @IsString() otherExpenses?: string;
+  @IsOptional() @IsString() status?: string;
+  @IsOptional() @IsString() remarks?: string;
+}
+
 @Controller("api/v1/crusher-fleet")
 @UseGuards(AuthGuard, PermissionsGuard)
 export class CrusherFleetController {
@@ -697,5 +746,97 @@ export class CrusherFleetController {
       req.user.userId,
       dto
     );
+  }
+
+  @Patch("vehicles/:id")
+  @UseGuards(CsrfGuard)
+  @RequireOwner()
+  @Header("Cache-Control", "private, no-store")
+  updateVehicle(
+    @Req() req: Request & { user: AuthenticatedUser },
+    @Param("id") id: string,
+    @Body() body: UpdateCrusherVehicleDto
+  ) {
+    return this.fleetService.updateVehicle(req.user.organizationId, id, body);
+  }
+
+  @Delete("vehicles/:id")
+  @UseGuards(CsrfGuard)
+  @RequireOwner()
+  @Header("Cache-Control", "private, no-store")
+  deleteVehicle(
+    @Req() req: Request & { user: AuthenticatedUser },
+    @Param("id") id: string
+  ) {
+    return this.fleetService.deleteVehicle(req.user.organizationId, id);
+  }
+
+  @Patch("drivers/:id")
+  @UseGuards(CsrfGuard)
+  @RequireOwner()
+  @Header("Cache-Control", "private, no-store")
+  updateDriver(
+    @Req() req: Request & { user: AuthenticatedUser },
+    @Param("id") id: string,
+    @Body() body: UpdateDriverDto
+  ) {
+    return this.fleetService.updateDriver(req.user.organizationId, id, body);
+  }
+
+  @Delete("drivers/:id")
+  @UseGuards(CsrfGuard)
+  @RequireOwner()
+  @Header("Cache-Control", "private, no-store")
+  deleteDriver(
+    @Req() req: Request & { user: AuthenticatedUser },
+    @Param("id") id: string
+  ) {
+    return this.fleetService.deleteDriver(req.user.organizationId, id);
+  }
+
+  @Patch("machinery/:id")
+  @UseGuards(CsrfGuard)
+  @RequireOwner()
+  @Header("Cache-Control", "private, no-store")
+  updateMachinery(
+    @Req() req: Request & { user: AuthenticatedUser },
+    @Param("id") id: string,
+    @Body() body: UpdateCrusherMachineryDto
+  ) {
+    return this.fleetService.updateMachinery(req.user.organizationId, id, body);
+  }
+
+  @Delete("machinery/:id")
+  @UseGuards(CsrfGuard)
+  @RequireOwner()
+  @Header("Cache-Control", "private, no-store")
+  deleteMachinery(
+    @Req() req: Request & { user: AuthenticatedUser },
+    @Param("id") id: string
+  ) {
+    return this.fleetService.deleteMachinery(req.user.organizationId, id);
+  }
+
+  @Patch("trips/:id")
+  @UseGuards(CsrfGuard)
+  @RequireOwner()
+  @Header("Cache-Control", "private, no-store")
+  updateTrip(
+    @Req() req: Request & { user: AuthenticatedUser },
+    @Param("id") id: string,
+    @Body() body: UpdateTripDto
+  ) {
+    return this.fleetService.updateTrip(req.user.organizationId, id, body);
+  }
+
+  @Delete("trips/:id")
+  @UseGuards(CsrfGuard)
+  @RequireOwner()
+  @Header("Cache-Control", "private, no-store")
+  deleteTrip(
+    @Req() req: Request & { user: AuthenticatedUser },
+    @Param("id") id: string
+  ) {
+    return this.fleetService.deleteTrip(req.user.organizationId, id);
   }
 }

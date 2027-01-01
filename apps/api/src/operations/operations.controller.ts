@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   Header,
   NotFoundException,
@@ -26,7 +27,7 @@ import { Request } from "express";
 import { AuthenticatedUser, AuthGuard } from "../auth/auth.guard";
 import { CsrfGuard } from "../auth/csrf.guard";
 import { PrismaService } from "../prisma/prisma.service";
-import { RequirePermission } from "../rbac/permissions.decorator";
+import { RequireOwner, RequirePermission } from "../rbac/permissions.decorator";
 import { PermissionsGuard } from "../rbac/permissions.guard";
 
 class CreatePartyDto {
@@ -368,6 +369,35 @@ export class OperationsController {
         taxPct = v?.taxPercent !== undefined ? String(v.taxPercent) : "0";
       }
       return { ...updated, defaultTaxPercent: taxPct ?? "0" };
+    });
+  }
+
+  @Delete("parties/:id")
+  @UseGuards(CsrfGuard)
+  @RequireOwner()
+  @Header("Cache-Control", "private, no-store")
+  deleteParty(
+    @Req() req: Request & { user: AuthenticatedUser },
+    @Param("id") id: string
+  ) {
+    const orgId = req.user.organizationId;
+    return this.prisma.runInTenantTransaction(orgId, async (tx) => {
+      const existing = await tx.businessParty.findFirst({
+        where: { id, organizationId: orgId },
+        select: { id: true },
+      });
+      if (!existing) throw new NotFoundException("Party not found");
+
+      try {
+        await tx.businessParty.delete({ where: { id } });
+        return { deleted: true, softDeactivated: false };
+      } catch {
+        await tx.businessParty.update({
+          where: { id },
+          data: { isActive: false, version: { increment: 1 } },
+        });
+        return { deleted: true, softDeactivated: true };
+      }
     });
   }
 

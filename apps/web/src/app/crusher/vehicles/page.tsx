@@ -3,10 +3,11 @@
 import React, { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
-import { ArrowLeft, Fuel, Navigation, Plus, Truck, Users } from "lucide-react";
+import { ArrowLeft, Fuel, Navigation, Pencil, Plus, Trash2, Truck, Users, X } from "lucide-react";
 import {
   CrusherShell,
   hasCrusherPermission,
+  isCrusherOwner,
 } from "@/components/crusher/CrusherShell";
 import { apiFetch } from "@/lib/api";
 
@@ -115,9 +116,11 @@ interface VehicleProfileData {
 function VehiclesTripsContent({
   canFleet,
   canTrips,
+  isOwner,
 }: {
   canFleet: boolean;
   canTrips: boolean;
+  isOwner: boolean;
 }) {
   const queryClient = useQueryClient();
   const [tab, setTab] = useState<"vehicles" | "trips" | "drivers">("vehicles");
@@ -126,6 +129,35 @@ function VehiclesTripsContent({
   const [showAddTrip, setShowAddTrip] = useState(false);
   const [showAddDriver, setShowAddDriver] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [editItem, setEditItem] = useState<
+    | null
+    | {
+        kind: "vehicle";
+        id: string;
+        registrationNo: string;
+        model: string;
+        vehicleCategory: string;
+        ownershipType: string;
+        currentOdometer: string;
+      }
+    | {
+        kind: "driver";
+        id: string;
+        fullName: string;
+        phone: string;
+        licenseNumber: string;
+        salaryType: string;
+      }
+    | {
+        kind: "trip";
+        id: string;
+        vehicleNumber: string;
+        sourceLocation: string;
+        destinationLocation: string;
+        quantityCarried: string;
+        status: string;
+      }
+  >(null);
 
   // Add Vehicle form
   const [regNo, setRegNo] = useState("");
@@ -732,14 +764,16 @@ function VehiclesTripsContent({
       {tab === "vehicles" && (
         <div className="grid gap-4 md:grid-cols-2">
           {(overview?.vehicles ?? []).map((v) => (
-            <button
+            <div
               key={v.id}
-              type="button"
-              onClick={() => setSelectedVehicleId(v.id)}
               className="rounded-2xl border border-slate-200 bg-white p-5 text-left shadow-xs hover:border-teal-400"
             >
               <div className="flex items-start justify-between">
-                <div>
+                <button
+                  type="button"
+                  onClick={() => setSelectedVehicleId(v.id)}
+                  className="text-left"
+                >
                   <span className="font-mono text-[11px] font-semibold text-slate-500">
                     {v.vehicleCategory} · {v.ownershipType}
                   </span>
@@ -750,20 +784,74 @@ function VehiclesTripsContent({
                     Driver: {v.assignedDriver?.fullName || "Unassigned"} · Odo:{" "}
                     {Number(v.currentOdometer)} km
                   </p>
-                </div>
+                </button>
                 <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 text-[10px] font-semibold text-emerald-700">
                   {v.operationalStatus}
                 </span>
               </div>
-              <div className="mt-3 flex justify-between border-t border-slate-100 pt-2 text-xs text-slate-600">
+              <div className="mt-3 flex items-center justify-between border-t border-slate-100 pt-2 text-xs text-slate-600">
                 <span>
                   {v._count.trips} trips · {v._count.documents} docs
                 </span>
-                <span className="font-semibold text-teal-700">
-                  View Profile →
-                </span>
+                <div className="flex items-center gap-2">
+                  {isOwner && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setEditItem({
+                            kind: "vehicle",
+                            id: v.id,
+                            registrationNo: v.registrationNo,
+                            model: v.model,
+                            vehicleCategory: v.vehicleCategory,
+                            ownershipType: v.ownershipType,
+                            currentOdometer: String(Number(v.currentOdometer)),
+                          })
+                        }
+                        className="rounded border border-slate-200 p-1 text-slate-700 hover:bg-slate-100"
+                      >
+                        <Pencil className="h-3 w-3" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          if (
+                            window.confirm(
+                              `Delete or retire vehicle ${v.registrationNo}?`
+                            )
+                          ) {
+                            try {
+                              await apiFetch(
+                                `/api/v1/crusher-fleet/vehicles/${v.id}`,
+                                { method: "DELETE" }
+                              );
+                              queryClient.invalidateQueries({
+                                queryKey: ["crusher-fleet"],
+                              });
+                            } catch (e) {
+                              setErrorMsg(
+                                e instanceof Error ? e.message : "Delete failed"
+                              );
+                            }
+                          }
+                        }}
+                        className="rounded border border-rose-200 bg-rose-50 p-1 text-rose-700 hover:bg-rose-100"
+                      >
+                        <Trash2 className="h-3 w-3" />
+                      </button>
+                    </>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setSelectedVehicleId(v.id)}
+                    className="font-semibold text-teal-700 hover:underline"
+                  >
+                    View Profile →
+                  </button>
+                </div>
               </div>
-            </button>
+            </div>
           ))}
         </div>
       )}
@@ -804,6 +892,52 @@ function VehiclesTripsContent({
                       {t.status}
                     </span>
                   )}
+                  {isOwner && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setEditItem({
+                            kind: "trip",
+                            id: t.id,
+                            vehicleNumber: t.vehicleNumber,
+                            sourceLocation: t.sourceLocation || "",
+                            destinationLocation: t.destinationLocation || "",
+                            quantityCarried: t.quantityCarried
+                              ? String(Number(t.quantityCarried))
+                              : "",
+                            status: t.status,
+                          })
+                        }
+                        className="rounded border border-slate-200 p-1 text-slate-700 hover:bg-slate-100"
+                      >
+                        <Pencil className="h-3 w-3" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          if (window.confirm(`Delete trip ${t.tripNumber}?`)) {
+                            try {
+                              await apiFetch(
+                                `/api/v1/crusher-fleet/trips/${t.id}`,
+                                { method: "DELETE" }
+                              );
+                              queryClient.invalidateQueries({
+                                queryKey: ["crusher-fleet"],
+                              });
+                            } catch (e) {
+                              setErrorMsg(
+                                e instanceof Error ? e.message : "Delete failed"
+                              );
+                            }
+                          }
+                        }}
+                        className="rounded border border-rose-200 bg-rose-50 p-1 text-rose-700 hover:bg-rose-100"
+                      >
+                        <Trash2 className="h-3 w-3" />
+                      </button>
+                    </>
+                  )}
                 </div>
               </div>
             ))}
@@ -824,11 +958,256 @@ function VehiclesTripsContent({
                     Phone: {d.phone || "N/A"} · Licence: {d.licenseNumber || "N/A"}
                   </p>
                 </div>
-                <span className="rounded-full bg-slate-100 px-2.5 py-0.5 font-semibold text-slate-700">
-                  {d.salaryType}
-                </span>
+                <div className="flex items-center gap-2">
+                  <span className="rounded-full bg-slate-100 px-2.5 py-0.5 font-semibold text-slate-700">
+                    {d.salaryType}
+                  </span>
+                  {isOwner && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setEditItem({
+                            kind: "driver",
+                            id: d.id,
+                            fullName: d.fullName,
+                            phone: d.phone || "",
+                            licenseNumber: d.licenseNumber || "",
+                            salaryType: d.salaryType,
+                          })
+                        }
+                        className="rounded border border-slate-200 p-1 text-slate-700 hover:bg-slate-100"
+                      >
+                        <Pencil className="h-3 w-3" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          if (
+                            window.confirm(`Delete or deactivate driver ${d.fullName}?`)
+                          ) {
+                            try {
+                              await apiFetch(
+                                `/api/v1/crusher-fleet/drivers/${d.id}`,
+                                { method: "DELETE" }
+                              );
+                              queryClient.invalidateQueries({
+                                queryKey: ["crusher-fleet"],
+                              });
+                            } catch (e) {
+                              setErrorMsg(
+                                e instanceof Error ? e.message : "Delete failed"
+                              );
+                            }
+                          }
+                        }}
+                        className="rounded border border-rose-200 bg-rose-50 p-1 text-rose-700 hover:bg-rose-100"
+                      >
+                        <Trash2 className="h-3 w-3" />
+                      </button>
+                    </>
+                  )}
+                </div>
               </div>
             ))}
+          </div>
+        </div>
+      )}
+
+      {editItem && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
+          <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl space-y-3 text-xs">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-2">
+              <h3 className="text-base font-bold text-slate-900">
+                Edit {editItem.kind} (Owner)
+              </h3>
+              <button type="button" onClick={() => setEditItem(null)}>
+                <X className="h-5 w-5 text-slate-400" />
+              </button>
+            </div>
+            {editItem.kind === "vehicle" && (
+              <div className="space-y-3">
+                <div>
+                  <label className="mb-1 block font-semibold">Vehicle Number</label>
+                  <input
+                    type="text"
+                    value={editItem.registrationNo}
+                    onChange={(e) =>
+                      setEditItem({
+                        ...editItem,
+                        registrationNo: e.target.value.toUpperCase(),
+                      })
+                    }
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 uppercase"
+                  />
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="mb-1 block font-semibold">Model</label>
+                    <input
+                      type="text"
+                      value={editItem.model}
+                      onChange={(e) =>
+                        setEditItem({ ...editItem, model: e.target.value })
+                      }
+                      className="w-full rounded-lg border border-slate-300 px-3 py-2"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block font-semibold">Odometer (km)</label>
+                    <input
+                      type="number"
+                      value={editItem.currentOdometer}
+                      onChange={(e) =>
+                        setEditItem({
+                          ...editItem,
+                          currentOdometer: e.target.value,
+                        })
+                      }
+                      className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono"
+                    />
+                  </div>
+                </div>
+              </div>
+            )}
+            {editItem.kind === "trip" && (
+              <div className="space-y-3">
+                <div>
+                  <label className="mb-1 block font-semibold">Vehicle No.</label>
+                  <input
+                    type="text"
+                    value={editItem.vehicleNumber}
+                    onChange={(e) =>
+                      setEditItem({
+                        ...editItem,
+                        vehicleNumber: e.target.value.toUpperCase(),
+                      })
+                    }
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 uppercase"
+                  />
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="mb-1 block font-semibold">From</label>
+                    <input
+                      type="text"
+                      value={editItem.sourceLocation}
+                      onChange={(e) =>
+                        setEditItem({ ...editItem, sourceLocation: e.target.value })
+                      }
+                      className="w-full rounded-lg border border-slate-300 px-3 py-2"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block font-semibold">To</label>
+                    <input
+                      type="text"
+                      value={editItem.destinationLocation}
+                      onChange={(e) =>
+                        setEditItem({
+                          ...editItem,
+                          destinationLocation: e.target.value,
+                        })
+                      }
+                      className="w-full rounded-lg border border-slate-300 px-3 py-2"
+                    />
+                  </div>
+                </div>
+              </div>
+            )}
+            {editItem.kind === "driver" && (
+              <div className="space-y-3">
+                <div>
+                  <label className="mb-1 block font-semibold">Full Name</label>
+                  <input
+                    type="text"
+                    value={editItem.fullName}
+                    onChange={(e) =>
+                      setEditItem({ ...editItem, fullName: e.target.value })
+                    }
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2"
+                  />
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="mb-1 block font-semibold">Phone</label>
+                    <input
+                      type="text"
+                      value={editItem.phone}
+                      onChange={(e) =>
+                        setEditItem({ ...editItem, phone: e.target.value })
+                      }
+                      className="w-full rounded-lg border border-slate-300 px-3 py-2"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block font-semibold">Licence #</label>
+                    <input
+                      type="text"
+                      value={editItem.licenseNumber}
+                      onChange={(e) =>
+                        setEditItem({
+                          ...editItem,
+                          licenseNumber: e.target.value,
+                        })
+                      }
+                      className="w-full rounded-lg border border-slate-300 px-3 py-2"
+                    />
+                  </div>
+                </div>
+              </div>
+            )}
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setEditItem(null)}
+                className="rounded-lg border border-slate-300 px-4 py-2"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  try {
+                    const url =
+                      editItem.kind === "vehicle"
+                        ? `/api/v1/crusher-fleet/vehicles/${editItem.id}`
+                        : editItem.kind === "trip"
+                          ? `/api/v1/crusher-fleet/trips/${editItem.id}`
+                          : `/api/v1/crusher-fleet/drivers/${editItem.id}`;
+                    const payload =
+                      editItem.kind === "vehicle"
+                        ? {
+                            registrationNo: editItem.registrationNo,
+                            model: editItem.model,
+                            currentOdometer: editItem.currentOdometer,
+                          }
+                        : editItem.kind === "trip"
+                          ? {
+                              vehicleNumber: editItem.vehicleNumber,
+                              sourceLocation: editItem.sourceLocation,
+                              destinationLocation: editItem.destinationLocation,
+                            }
+                          : {
+                              fullName: editItem.fullName,
+                              phone: editItem.phone,
+                              licenseNumber: editItem.licenseNumber,
+                            };
+                    await apiFetch(url, {
+                      method: "PATCH",
+                      body: JSON.stringify(payload),
+                    });
+                    setEditItem(null);
+                    queryClient.invalidateQueries({ queryKey: ["crusher-fleet"] });
+                  } catch (e) {
+                    setErrorMsg(e instanceof Error ? e.message : "Update failed");
+                  }
+                }}
+                className="rounded-lg bg-[#09435B] px-5 py-2 font-bold text-[#F58E26] hover:bg-[#0F7097] hover:text-white"
+              >
+                Save Changes
+              </button>
+            </div>
           </div>
         </div>
       )}
@@ -843,6 +1222,7 @@ export default function CrusherVehiclesPage() {
         <VehiclesTripsContent
           canFleet={hasCrusherPermission(user.permissions, "fleet", "manage")}
           canTrips={hasCrusherPermission(user.permissions, "trips", "create")}
+          isOwner={isCrusherOwner(user)}
         />
       )}
     </CrusherShell>

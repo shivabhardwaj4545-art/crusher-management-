@@ -909,6 +909,44 @@ export class CrusherFleetService {
         });
       }
 
+      const dieselQty = dec(input.dieselIssuedLitres);
+      if (dieselQty.gt(0) && tx.fuelTank && tx.fuelIssue) {
+        const tank = await tx.fuelTank.findFirst({
+          where: {
+            organizationId,
+            isActive: true,
+            currentBalance: { gte: dieselQty },
+          },
+          orderBy: { currentBalance: "desc" },
+        });
+        if (tank) {
+          await tx.fuelTank.update({
+            where: { id: tank.id },
+            data: {
+              currentBalance: { decrement: dieselQty },
+              version: { increment: 1 },
+            },
+          });
+          await tx.fuelIssue.create({
+            data: {
+              organizationId,
+              issueNumber: `FI-M-${Date.now().toString().slice(-6)}`,
+              tankId: tank.id,
+              targetType: "MACHINERY",
+              machineryId: mach.id,
+              operatorOrDriver: input.operatorName?.trim() || null,
+              issuedAt: new Date(input.logDate),
+              quantityLitres: dieselQty,
+              hourMeterReading: endHm ?? undefined,
+              estimatedCost: dieselQty.mul("91.50").toDecimalPlaces(2),
+              abnormalFlag: false,
+              remarks: `Auto from machinery log (${mach.name})`,
+              issuedById: userId,
+            },
+          });
+        }
+      }
+
       return log;
     });
   }
@@ -1041,6 +1079,288 @@ export class CrusherFleetService {
       }
 
       return rec;
+    });
+  }
+
+  async updateVehicle(
+    organizationId: string,
+    vehicleId: string,
+    input: {
+      registrationNo?: string;
+      vehicleCategory?: string;
+      make?: string;
+      model?: string;
+      ownershipType?: string;
+      ownerName?: string;
+      ownerContact?: string;
+      loadCapacity?: string;
+      capacityUnitCode?: string;
+      fuelType?: string;
+      currentOdometer?: string;
+    }
+  ) {
+    return this.prisma.runInTenantTransaction(organizationId, async (tx) => {
+      const existing = await tx.vehicle.findFirst({
+        where: { id: vehicleId, organizationId },
+      });
+      if (!existing) throw new NotFoundException("Vehicle not found");
+
+      return tx.vehicle.update({
+        where: { id: vehicleId },
+        data: {
+          ...(input.registrationNo?.trim()
+            ? { registrationNo: input.registrationNo.trim().toUpperCase() }
+            : {}),
+          ...(input.vehicleCategory ? { vehicleCategory: input.vehicleCategory } : {}),
+          ...(input.make !== undefined ? { make: input.make.trim() || null } : {}),
+          ...(input.model?.trim() ? { model: input.model.trim() } : {}),
+          ...(input.ownershipType ? { ownershipType: input.ownershipType } : {}),
+          ...(input.ownerName !== undefined
+            ? { ownerName: input.ownerName.trim() || null }
+            : {}),
+          ...(input.ownerContact !== undefined
+            ? { ownerContact: input.ownerContact.trim() || null }
+            : {}),
+          ...(input.loadCapacity !== undefined
+            ? { loadCapacity: input.loadCapacity ? dec(input.loadCapacity) : null }
+            : {}),
+          ...(input.capacityUnitCode !== undefined
+            ? {
+                capacityUnitCode: input.capacityUnitCode.trim().toUpperCase() || null,
+              }
+            : {}),
+          ...(input.fuelType ? { fuelType: input.fuelType } : {}),
+          ...(input.currentOdometer !== undefined
+            ? { currentOdometer: dec(input.currentOdometer) }
+            : {}),
+          version: { increment: 1 },
+        },
+      });
+    });
+  }
+
+  async deleteVehicle(organizationId: string, vehicleId: string) {
+    return this.prisma.runInTenantTransaction(organizationId, async (tx) => {
+      const existing = await tx.vehicle.findFirst({
+        where: { id: vehicleId, organizationId },
+      });
+      if (!existing) throw new NotFoundException("Vehicle not found");
+
+      await tx.vehicleDocument.deleteMany({ where: { vehicleId, organizationId } });
+      try {
+        await tx.vehicle.delete({ where: { id: vehicleId } });
+      } catch {
+        await tx.vehicle.update({
+          where: { id: vehicleId },
+          data: { operationalStatus: "RETIRED", version: { increment: 1 } },
+        });
+      }
+      return { deleted: true };
+    });
+  }
+
+  async updateDriver(
+    organizationId: string,
+    driverId: string,
+    input: {
+      fullName?: string;
+      phone?: string;
+      licenseNumber?: string;
+      salaryType?: string;
+    }
+  ) {
+    return this.prisma.runInTenantTransaction(organizationId, async (tx) => {
+      const existing = await tx.driver.findFirst({
+        where: { id: driverId, organizationId },
+      });
+      if (!existing) throw new NotFoundException("Driver not found");
+
+      return tx.driver.update({
+        where: { id: driverId },
+        data: {
+          ...(input.fullName?.trim() ? { fullName: input.fullName.trim() } : {}),
+          ...(input.phone !== undefined ? { phone: input.phone.trim() || null } : {}),
+          ...(input.licenseNumber !== undefined
+            ? { licenseNumber: input.licenseNumber.trim() || null }
+            : {}),
+          ...(input.salaryType ? { salaryType: input.salaryType } : {}),
+        },
+      });
+    });
+  }
+
+  async deleteDriver(organizationId: string, driverId: string) {
+    return this.prisma.runInTenantTransaction(organizationId, async (tx) => {
+      const existing = await tx.driver.findFirst({
+        where: { id: driverId, organizationId },
+      });
+      if (!existing) throw new NotFoundException("Driver not found");
+      try {
+        await tx.driver.delete({ where: { id: driverId } });
+      } catch {
+        await tx.driver.update({
+          where: { id: driverId },
+          data: { isActive: false },
+        });
+      }
+      return { deleted: true };
+    });
+  }
+
+  async updateMachinery(
+    organizationId: string,
+    machineryId: string,
+    input: {
+      name?: string;
+      category?: string;
+      fuelType?: string;
+      currentHourMeter?: string;
+    }
+  ) {
+    return this.prisma.runInTenantTransaction(organizationId, async (tx) => {
+      const existing = await tx.machinery.findFirst({
+        where: { id: machineryId, organizationId },
+      });
+      if (!existing) throw new NotFoundException("Machinery not found");
+
+      return tx.machinery.update({
+        where: { id: machineryId },
+        data: {
+          ...(input.name?.trim() ? { name: input.name.trim() } : {}),
+          ...(input.category ? { category: input.category } : {}),
+          ...(input.fuelType ? { fuelType: input.fuelType } : {}),
+          ...(input.currentHourMeter !== undefined
+            ? { currentHourMeter: dec(input.currentHourMeter) }
+            : {}),
+          version: { increment: 1 },
+        },
+      });
+    });
+  }
+
+  async deleteMachinery(organizationId: string, machineryId: string) {
+    return this.prisma.runInTenantTransaction(organizationId, async (tx) => {
+      const existing = await tx.machinery.findFirst({
+        where: { id: machineryId, organizationId },
+      });
+      if (!existing) throw new NotFoundException("Machinery not found");
+      try {
+        await tx.machinery.delete({ where: { id: machineryId } });
+      } catch {
+        await tx.machinery.update({
+          where: { id: machineryId },
+          data: { status: "RETIRED", version: { increment: 1 } },
+        });
+      }
+      return { deleted: true };
+    });
+  }
+
+  async updateTrip(
+    organizationId: string,
+    tripId: string,
+    input: {
+      vehicleNumber?: string;
+      driverName?: string;
+      sourceLocation?: string;
+      destinationLocation?: string;
+      quantityCarried?: string;
+      unitCode?: string;
+      startOdometer?: string;
+      endOdometer?: string;
+      loadingCharges?: string;
+      unloadingCharges?: string;
+      tollCharges?: string;
+      driverExpenses?: string;
+      vehicleRentalCost?: string;
+      otherExpenses?: string;
+      status?: string;
+      remarks?: string;
+    }
+  ) {
+    return this.prisma.runInTenantTransaction(organizationId, async (tx) => {
+      const existing = await tx.vehicleTrip.findFirst({
+        where: { id: tripId, organizationId },
+      });
+      if (!existing) throw new NotFoundException("Vehicle trip not found");
+
+      const startOdo =
+        input.startOdometer !== undefined
+          ? input.startOdometer
+            ? dec(input.startOdometer)
+            : null
+          : existing.startOdometer;
+      const endOdo =
+        input.endOdometer !== undefined
+          ? input.endOdometer
+            ? dec(input.endOdometer)
+            : null
+          : existing.endOdometer;
+      const dist =
+        startOdo !== null && endOdo !== null && endOdo.gte(startOdo)
+          ? endOdo.minus(startOdo)
+          : existing.distanceTravelled;
+
+      return tx.vehicleTrip.update({
+        where: { id: tripId },
+        data: {
+          ...(input.vehicleNumber?.trim()
+            ? { vehicleNumber: input.vehicleNumber.trim().toUpperCase() }
+            : {}),
+          ...(input.driverName !== undefined
+            ? { driverName: input.driverName.trim() || null }
+            : {}),
+          ...(input.sourceLocation !== undefined
+            ? { sourceLocation: input.sourceLocation.trim() || null }
+            : {}),
+          ...(input.destinationLocation !== undefined
+            ? { destinationLocation: input.destinationLocation.trim() || null }
+            : {}),
+          ...(input.quantityCarried !== undefined
+            ? { quantityCarried: input.quantityCarried ? dec(input.quantityCarried) : null }
+            : {}),
+          ...(input.unitCode !== undefined
+            ? { unitCode: input.unitCode.trim().toUpperCase() || null }
+            : {}),
+          startOdometer: startOdo,
+          endOdometer: endOdo,
+          distanceTravelled: dist,
+          ...(input.loadingCharges !== undefined
+            ? { loadingCharges: dec(input.loadingCharges) }
+            : {}),
+          ...(input.unloadingCharges !== undefined
+            ? { unloadingCharges: dec(input.unloadingCharges) }
+            : {}),
+          ...(input.tollCharges !== undefined
+            ? { tollCharges: dec(input.tollCharges) }
+            : {}),
+          ...(input.driverExpenses !== undefined
+            ? { driverExpenses: dec(input.driverExpenses) }
+            : {}),
+          ...(input.vehicleRentalCost !== undefined
+            ? { vehicleRentalCost: dec(input.vehicleRentalCost) }
+            : {}),
+          ...(input.otherExpenses !== undefined
+            ? { otherExpenses: dec(input.otherExpenses) }
+            : {}),
+          ...(input.status ? { status: input.status } : {}),
+          ...(input.remarks !== undefined
+            ? { remarks: input.remarks.trim() || null }
+            : {}),
+          version: { increment: 1 },
+        },
+      });
+    });
+  }
+
+  async deleteTrip(organizationId: string, tripId: string) {
+    return this.prisma.runInTenantTransaction(organizationId, async (tx) => {
+      const existing = await tx.vehicleTrip.findFirst({
+        where: { id: tripId, organizationId },
+      });
+      if (!existing) throw new NotFoundException("Vehicle trip not found");
+      await tx.vehicleTrip.delete({ where: { id: tripId } });
+      return { deleted: true };
     });
   }
 }

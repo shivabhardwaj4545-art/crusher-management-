@@ -2297,4 +2297,404 @@ export class SalesService {
       slipNumber: String(slipNo),
     };
   }
+
+  async updateDispatch(
+    organizationId: string,
+    userId: string,
+    dispatchId: string,
+    input: {
+      customerId?: string;
+      customerName?: string;
+      customerPhone?: string;
+      dispatchDate?: string;
+      dispatchTime?: string;
+      serialNo?: string;
+      supplyChallanNo?: string;
+      fromLocation?: string;
+      vehicleNumber?: string;
+      driverName?: string;
+      transitDocNo?: string;
+      dispatchOperatorName?: string;
+      gstPercent?: string;
+      remarks?: string;
+      items?: Array<{
+        warehouseId?: string;
+        materialId: string;
+        unitCode: string;
+        dispatchedQty: string;
+        unitRate?: string;
+        lineAmount?: string;
+        taxPercent?: string;
+      }>;
+    }
+  ) {
+    return this.prisma.runInTenantTransaction(organizationId, async (tx) => {
+      const existing = await tx.salesDispatch.findFirst({
+        where: { id: dispatchId, organizationId },
+        include: {
+          items: true,
+          invoiceAllocations: {
+            include: { invoice: true },
+          },
+        },
+      });
+      if (!existing) throw new NotFoundException("Dispatch slip not found");
+
+      let nextCustomerId = existing.customerId;
+      if (input.customerId || input.customerName?.trim()) {
+        const cust = await this.resolveOrCreateCustomerInTx(
+          tx,
+          organizationId,
+          input.customerId,
+          input.customerName,
+          input.customerPhone
+        );
+        nextCustomerId = cust.id;
+      }
+
+      if (input.items && input.items.length > 0 && existing.status !== "CANCELLED") {
+        // 1. Restore old dispatched stock back to original yards
+        for (const oldItem of existing.items) {
+          await this.inventory.postMovementInTx(tx, {
+            organizationId,
+            warehouseId: oldItem.warehouseId,
+            materialId: oldItem.materialId,
+            movementType: "ADJUSTMENT",
+            quantityDelta: new Prisma.Decimal(oldItem.dispatchedQty).toString(),
+            referenceType: "SALES_DISPATCH_EDIT_REVERT",
+            referenceId: existing.id,
+            createdById: userId,
+          });
+        }
+
+        const matRows = await tx.material.findMany({
+          where: { organizationId, id: { in: input.items.map((i) => i.materialId) } },
+          select: { id: true, name: true, defaultSellingRate: true, tripSellingRate: true },
+        });
+        const matMap = new Map(matRows.map((m) => [m.id, m]));
+
+        const allWhs = await tx.warehouse.findMany({
+          where: { organizationId },
+          select: { id: true, warehouseType: true },
+        });
+        const defaultWhId =
+          allWhs.find((w) => w.warehouseType === "FINISHED_YARD")?.id ?? allWhs[0]?.id;
+
+        const rawBalances = await tx.inventoryBalance.findMany({
+          where: {
+            organizationId,
+            materialId: { in: input.items.map((i) => i.materialId) },
+          },
+          select: {
+            warehouseId: true,
+            materialId: true,
+            quantityOnHand: true,
+            warehouse: { select: { warehouseType: true } },
+          },
+        });
+        const slotsByMat = new Map<
+          string,
+          Array<{ warehouseId: string; warehouseType: string; remaining: Prisma.Decimal }>
+        >();
+        for (const b of rawBalances) {
+          const list = slotsByMat.get(b.materialId) ?? [];
+          list.push({
+            warehouseId: b.warehouseId,
+            warehouseType: b.warehouse?.warehouseType ?? "",
+            remaining: new Prisma.Decimal(b.quantityOnHand),
+          });
+          slotsByMat.set(b.materialId, list);
+        }
+
+        await tx.salesDispatchItem.deleteMany({ where: { dispatchId: existing.id } });
+
+        const gstPct =
+          input.gstPercent !== undefined ? dec(input.gstPercent) : new Prisma.Decimal(0);
+        const newPrepared: Array<{
+          warehouseId: string;
+          materialId: string;
+          unitCode: string;
+          orderedQty: Prisma.Decimal | null;
+          loadedQty: Prisma.Decimal;
+          dispatchedQty: Prisma.Decimal;
+          approvedRate: Prisma.Decimal;
+          lineAmount: Prisma.Decimal;
+          discountAmount: Prisma.Decimal;
+          taxPercent: Prisma.Decimal;
+          taxAmount: Prisma.Decimal;
+          totalLineAmount: Prisma.Decimal;
+        }> = [];
+
+        for (const line of input.items) {
+          const qty = dec(line.dispatchedQty);
+          if (qty.lte(0)) {
+            throw new BadRequestException("Dispatched quantity must be positive");
+          }
+          const mat = matMap.get(line.materialId);
+          if (!mat) throw new NotFoundException(`Material ${line.materialId} not found`);
+
+          const unitUpper = line.unitCode.trim().toUpperCase();
+          const unitFallback =
+            unitUpper === "TRIP" || unitUpper === "TRIPS"
+              ? new Prisma.Decimal(mat.tripSellingRate ?? 0)
+              : new Prisma.Decimal(mat.defaultSellingRate ?? 0);
+          const rate = line.unitRate
+            ? dec(line.unitRate).toDecimalPlaces(2)
+            : line.lineAmount
+            ? dec(line.lineAmount).div(qty).toDecimalPlaces(2)
+            : unitFallback.toDecimalPlaces(2);
+          if (rate.lte(0)) {
+            throw new BadRequestException("Selling rate must be positive");
+          }
+
+          const lineAmt = line.lineAmount
+            ? dec(line.lineAmount).toDecimalPlaces(2)
+            : qty.mul(rate).toDecimalPlaces(2);
+          const taxPct = line.taxPercent !== undefined ? dec(line.taxPercent) : gstPct;
+          const taxAmt = lineAmt.mul(taxPct).div(100).toDecimalPlaces(2);
+          const totalLine = lineAmt.plus(taxAmt).toDecimalPlaces(2);
+
+          const prefWh = line.warehouseId || defaultWhId || existing.items[0]?.warehouseId;
+          const slots = (slotsByMat.get(line.materialId) ?? [])
+            .filter((s) => s.remaining.gt(0))
+            .sort((a, b) => {
+              const aPref = a.warehouseId === prefWh ? 0 : 1;
+              const bPref = b.warehouseId === prefWh ? 0 : 1;
+              if (aPref !== bPref) return aPref - bPref;
+              return b.remaining.comparedTo(a.remaining);
+            });
+          const totalAvail = slots.reduce((s, x) => s.plus(x.remaining), new Prisma.Decimal(0));
+          if (totalAvail.lt(qty)) {
+            throw new ConflictException(
+              `Insufficient stock for ${mat.name}: available ${totalAvail.toFixed(
+                4
+              )} across all yards, requested ${qty.toFixed(4)}`
+            );
+          }
+
+          let need = qty;
+          let remAmt = lineAmt;
+          let remTax = taxAmt;
+          let remTot = totalLine;
+          const picks: Array<{ warehouseId: string; qty: Prisma.Decimal }> = [];
+          for (const slot of slots) {
+            if (need.lte(0)) break;
+            const take = Prisma.Decimal.min(need, slot.remaining);
+            if (take.lte(0)) continue;
+            slot.remaining = slot.remaining.minus(take);
+            need = need.minus(take);
+            picks.push({ warehouseId: slot.warehouseId, qty: take });
+          }
+
+          picks.forEach((p, idx) => {
+            const isLast = idx === picks.length - 1;
+            const ratio = p.qty.div(qty);
+            const sAmt = isLast ? remAmt : lineAmt.mul(ratio).toDecimalPlaces(2);
+            const sTax = isLast ? remTax : taxAmt.mul(ratio).toDecimalPlaces(2);
+            const sTot = isLast ? remTot : totalLine.mul(ratio).toDecimalPlaces(2);
+            remAmt = remAmt.minus(sAmt);
+            remTax = remTax.minus(sTax);
+            remTot = remTot.minus(sTot);
+            newPrepared.push({
+              warehouseId: p.warehouseId,
+              materialId: line.materialId,
+              unitCode: unitUpper,
+              orderedQty: null,
+              loadedQty: p.qty,
+              dispatchedQty: p.qty,
+              approvedRate: rate,
+              lineAmount: sAmt,
+              discountAmount: new Prisma.Decimal(0),
+              taxPercent: taxPct,
+              taxAmount: sTax,
+              totalLineAmount: sTot,
+            });
+          });
+        }
+
+        for (const item of newPrepared) {
+          await tx.salesDispatchItem.create({
+            data: {
+              dispatchId: existing.id,
+              warehouseId: item.warehouseId,
+              materialId: item.materialId,
+              unitCode: item.unitCode,
+              orderedQty: item.orderedQty,
+              loadedQty: item.loadedQty,
+              dispatchedQty: item.dispatchedQty,
+              approvedRate: item.approvedRate,
+              lineAmount: item.lineAmount,
+              discountAmount: item.discountAmount,
+              taxPercent: item.taxPercent,
+              taxAmount: item.taxAmount,
+              totalLineAmount: item.totalLineAmount,
+            },
+          });
+
+          await this.inventory.postMovementInTx(tx, {
+            organizationId,
+            warehouseId: item.warehouseId,
+            materialId: item.materialId,
+            movementType: "OUT",
+            quantityDelta: item.dispatchedQty.neg().toString(),
+            referenceType: "SALES_DISPATCH",
+            referenceId: existing.id,
+            createdById: userId,
+          });
+        }
+
+        // Sync linked single-slip auto-invoice if present
+        if (existing.invoiceAllocations.length === 1) {
+          const inv = existing.invoiceAllocations[0].invoice;
+          const subtotal = newPrepared.reduce((s, i) => s.plus(i.lineAmount), new Prisma.Decimal(0));
+          const taxSum = newPrepared.reduce((s, i) => s.plus(i.taxAmount), new Prisma.Decimal(0));
+          const grandTot = subtotal.plus(taxSum).plus(existing.transportCharges).plus(existing.royaltyCharges);
+          const paid = new Prisma.Decimal(inv.paidAmount);
+          await tx.invoiceItem.deleteMany({ where: { invoiceId: inv.id } });
+          await tx.invoiceItem.createMany({
+            data: newPrepared.map((np) => ({
+              organizationId,
+              invoiceId: inv.id,
+              materialId: np.materialId,
+              description: `${matMap.get(np.materialId)?.name ?? "Aggregate"} (${np.unitCode})`,
+              quantity: np.dispatchedQty,
+              unitCode: np.unitCode,
+              unitRate: np.approvedRate,
+              taxableAmount: np.lineAmount,
+              discountAmount: np.discountAmount,
+              taxPercent: np.taxPercent,
+              taxAmount: np.taxAmount,
+              lineTotal: np.totalLineAmount,
+            })),
+          });
+          await tx.invoice.update({
+            where: { id: inv.id },
+            data: {
+              customerId: nextCustomerId,
+              subtotal,
+              taxAmount: taxSum,
+              totalAmount: grandTot,
+              status: paid.gte(grandTot) ? "PAID" : paid.gt(0) ? "PARTIAL" : "ISSUED",
+              version: { increment: 1 },
+            },
+          });
+        }
+      } else if (existing.invoiceAllocations.length === 1 && nextCustomerId !== existing.customerId) {
+        await tx.invoice.update({
+          where: { id: existing.invoiceAllocations[0].invoiceId },
+          data: { customerId: nextCustomerId, version: { increment: 1 } },
+        });
+      }
+
+      const updated = await tx.salesDispatch.update({
+        where: { id: existing.id },
+        data: {
+          customerId: nextCustomerId,
+          ...(input.dispatchDate ? { dispatchDate: new Date(input.dispatchDate) } : {}),
+          ...(input.dispatchTime !== undefined ? { dispatchTime: input.dispatchTime.trim() || null } : {}),
+          ...(input.serialNo !== undefined ? { serialNo: input.serialNo.trim() || null } : {}),
+          ...(input.supplyChallanNo !== undefined ? { supplyChallanNo: input.supplyChallanNo.trim() || null } : {}),
+          ...(input.fromLocation !== undefined ? { fromLocation: input.fromLocation.trim() || null } : {}),
+          ...(input.vehicleNumber?.trim() ? { vehicleNumber: input.vehicleNumber.trim().toUpperCase() } : {}),
+          ...(input.driverName !== undefined ? { driverName: input.driverName.trim() || null } : {}),
+          ...(input.transitDocNo !== undefined ? { transitDocNo: input.transitDocNo.trim() || null } : {}),
+          ...(input.dispatchOperatorName !== undefined ? { dispatchOperatorName: input.dispatchOperatorName.trim() || null } : {}),
+          ...(input.remarks !== undefined ? { remarks: input.remarks.trim() || null } : {}),
+          version: { increment: 1 },
+        },
+        include: {
+          customer: { select: { id: true, name: true, code: true, phone: true } },
+          items: { include: { material: { select: { code: true, name: true } } } },
+        },
+      });
+
+      await tx.auditLog.create({
+        data: {
+          organizationId,
+          actorId: userId,
+          action: "crusher.dispatch.edited_by_owner",
+          resource: "sales_dispatches",
+          resourceId: existing.id,
+        },
+      });
+
+      return updated;
+    });
+  }
+
+  async deleteDispatch(
+    organizationId: string,
+    userId: string,
+    dispatchId: string
+  ) {
+    return this.prisma.runInTenantTransaction(organizationId, async (tx) => {
+      const dispatch = await tx.salesDispatch.findFirst({
+        where: { id: dispatchId, organizationId },
+        include: {
+          items: true,
+          invoiceAllocations: {
+            include: { invoice: { include: { dispatchAllocations: true } } },
+          },
+        },
+      });
+      if (!dispatch) throw new NotFoundException("Dispatch slip not found");
+
+      for (const alloc of dispatch.invoiceAllocations) {
+        const inv = alloc.invoice;
+        if (new Prisma.Decimal(inv.paidAmount).gt(0)) {
+          throw new ConflictException(
+            "Cannot delete slip with recorded payments; delete or reverse the customer payment first"
+          );
+        }
+        if (inv.dispatchAllocations.length > 1) {
+          throw new ConflictException(
+            "Slip is part of a multi-slip consolidated invoice; cancel/delete the invoice first"
+          );
+        }
+      }
+
+      if (dispatch.status !== "CANCELLED") {
+        for (const line of dispatch.items) {
+          await this.inventory.postMovementInTx(tx, {
+            organizationId,
+            warehouseId: line.warehouseId,
+            materialId: line.materialId,
+            movementType: "ADJUSTMENT",
+            quantityDelta: new Prisma.Decimal(line.dispatchedQty).toString(),
+            referenceType: "SALES_DISPATCH_DELETE",
+            referenceId: dispatch.id,
+            createdById: userId,
+          });
+          if (line.orderItemId) {
+            await tx.customerOrderItem.update({
+              where: { id: line.orderItemId },
+              data: { fulfilledQty: { decrement: line.dispatchedQty } },
+            });
+          }
+        }
+      }
+
+      for (const alloc of dispatch.invoiceAllocations) {
+        await tx.invoiceDispatchAllocation.deleteMany({ where: { invoiceId: alloc.invoiceId } });
+        await tx.invoiceItem.deleteMany({ where: { invoiceId: alloc.invoiceId } });
+        await tx.invoice.delete({ where: { id: alloc.invoiceId } });
+      }
+
+      await tx.salesDispatchItem.deleteMany({ where: { dispatchId: dispatch.id } });
+      await tx.salesDispatch.delete({ where: { id: dispatch.id } });
+
+      await tx.auditLog.create({
+        data: {
+          organizationId,
+          actorId: userId,
+          action: "crusher.dispatch.deleted_by_owner",
+          resource: "sales_dispatches",
+          resourceId: dispatch.id,
+          metadata: { dispatchNumber: dispatch.dispatchNumber },
+        },
+      });
+
+      return { deleted: true };
+    });
+  }
 }
